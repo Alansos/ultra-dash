@@ -5,6 +5,117 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 
+def format_pace(duration_s, distance_km):
+    """Pace as M:SS per km, or '—' when there is no distance to divide by."""
+    if not distance_km:
+        return "—"
+    total_seconds = duration_s / distance_km
+    minutes = int(total_seconds // 60)
+    seconds = int(round(total_seconds % 60))
+    if seconds == 60:
+        minutes += 1
+        seconds = 0
+    return f"{minutes}:{seconds:02d}"
+
+
+def dashboard_stats(activities, today=None):
+    """Headline numbers for the dashboard: this week vs last week,
+    longest run, and all-time totals."""
+    if today is None:
+        today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    last_monday = monday - timedelta(days=7)
+
+    def km_between(start, end):
+        total = 0.0
+        for a in activities:
+            day = datetime.fromisoformat(a["start_time"]).date()
+            if start <= day < end:
+                total += a["distance_km"]
+        return total
+
+    this_week = km_between(monday, today + timedelta(days=1))
+    last_week = km_between(last_monday, monday)
+    change_pct = round((this_week - last_week) / last_week * 100, 1) if last_week > 0 else None
+    longest = max(activities, key=lambda a: a["distance_km"], default=None)
+    return {
+        "this_week_km": round(this_week, 1),
+        "last_week_km": round(last_week, 1),
+        "change_pct": change_pct,
+        "longest_run": (
+            {"km": longest["distance_km"], "date": longest["start_time"][:10]}
+            if longest else None
+        ),
+        "total_km": round(sum(a["distance_km"] for a in activities), 1),
+        "total_runs": len(activities),
+    }
+
+
+def acwr_gauge(acwr):
+    """Zone + marker position for the ACWR gauge (0–2 scale).
+    Returns None when there is no ACWR to show."""
+    if acwr is None:
+        return None
+    if acwr < 0.8:
+        label, zone = "Easing off", "low"
+    elif acwr <= 1.3:
+        label, zone = "Sweet spot", "good"
+    elif acwr <= 1.5:
+        label, zone = "Climbing fast", "warn"
+    else:
+        label, zone = "Danger zone", "high"
+    return {"value": acwr, "label": label, "zone": zone,
+            "marker_pct": round(min(max(acwr, 0.0), 2.0) / 2 * 100, 1)}
+
+
+def weekly_heatmap(activities, weeks=16, today=None):
+    """Daily km grouped into Mon–Sun weeks for a GitHub-style heatmap.
+    Returns {"weeks": [[{date, km, level} x7] ...], "max_km": float}.
+    Level 0 is a rest day; 1–4 are quartiles of the biggest day."""
+    if today is None:
+        today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    start = monday - timedelta(weeks=weeks - 1)
+    by_date = defaultdict(float)
+    for a in activities:
+        day = datetime.fromisoformat(a["start_time"]).date()
+        by_date[day] += a["distance_km"]
+    max_km = max(by_date.values(), default=0.0)
+    out_weeks = []
+    day = start
+    for _ in range(weeks):
+        week = []
+        for _ in range(7):
+            km = round(by_date.get(day, 0.0), 1)
+            if km == 0 or max_km == 0:
+                level = 0
+            else:
+                ratio = km / max_km
+                level = 1 if ratio <= 0.25 else 2 if ratio <= 0.5 else 3 if ratio <= 0.75 else 4
+            week.append({"date": str(day), "km": km, "level": level})
+            day += timedelta(days=1)
+        out_weeks.append(week)
+    return {"weeks": out_weeks, "max_km": round(max_km, 1)}
+
+
+def weekly_detail(activities):
+    """Runs grouped by ISO week, ascending — same order as weekly_load,
+    so the chart's bar index lines up with this list."""
+    by_week = defaultdict(list)
+    for a in activities:
+        dt = datetime.fromisoformat(a["start_time"])
+        year, week, _ = dt.isocalendar()
+        by_week[f"{year}-W{week:02d}"].append(a)
+    return [
+        {"week": w,
+         "runs": [{"date": a["start_time"][:10], "km": a["distance_km"],
+                   "hours": round(a["duration_s"] / 3600, 1),
+                   "elev_m": a["elev_gain_m"]}
+                  for a in sorted(acts, key=lambda x: x["start_time"])]}
+        for w, acts in sorted(by_week.items())
+    ]
+
+
 def weekly_load(activities):
     """Group activities by ISO week -> km and hours (time on feet)."""
     weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})

@@ -1,25 +1,19 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Ultra Dash</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<style>
-  body { background:#141414; color:#e8e8e8; font-family:system-ui,sans-serif; max-width:960px; margin:2rem auto; padding:0 1rem; }
-  .card { background:#1f1f1f; border-radius:10px; padding:1.25rem; margin-bottom:1.25rem; }
-  table { width:100%; border-collapse:collapse; }
-  th,td { padding:.5rem .25rem; text-align:left; border-bottom:1px solid #333; }
-  .flag { color:#ff8787; } .good { color:#69db7c; } .muted { color:#999; } .warn { color:#ffd43b; }
-  button { background:#4dabf7; border:none; padding:.5rem 1rem; border-radius:6px; cursor:pointer; font-size:1rem; color:#111; }
-</style>
-</head>
-<body>
+{% extends "base.html" %}
+{% block content %}
 <h1>🏃 Ultra Dash</h1>
 <p class="muted">Training-load analytics for ultrarunners.</p>
 {% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
 
+<div class="stats">
+  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} km</div></div>
+  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{% if stats.longest_run %}{{ stats.longest_run.km }} km{% else %}—{% endif %}</div><div class="muted">{% if stats.longest_run %}{{ stats.longest_run.date }}{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} km</div><div class="muted">{{ stats.total_runs }} runs</div></div>
+</div>
+
 <div class="card">
   <h2>Upload a run</h2>
+  {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
   <form action="/upload" method="post" enctype="multipart/form-data">
     <input type="file" name="file" accept=".gpx" required>
     <button type="submit">Upload</button>
@@ -33,6 +27,13 @@
     <button type="submit">Save</button>
   </form>
   {% if guidance %}
+    {% if guidance.days_to_race is not none and guidance.days_to_race >= 0 %}
+    <p style="font-size:2rem; margin:.25rem 0;">{{ guidance.days_to_race }} days to race day</p>
+    {% if taper_pct is not none %}
+    <div class="progress"><div class="progress-fill" style="width: {{ taper_pct }}%"></div></div>
+    <p class="muted">Taper progress: {{ taper_pct }}% through the 3-week taper window</p>
+    {% endif %}
+    {% endif %}
     <p class="{{ 'good' if guidance.status == 'on_track' else 'flag' if guidance.status in ['cut_more', 'cut_too_much'] else 'muted' }}">{{ guidance.message }}</p>
     {% if guidance.drop_pct is not none %}
     <p class="muted">Build block: {{ guidance.base_km }} km · Taper so far: {{ guidance.taper_km }} km · Drop: {{ guidance.drop_pct }}%</p>
@@ -70,8 +71,38 @@
 </div>
 
 <div class="card">
+  <h2>Workload gauge</h2>
+  {% if acwr_gauge %}
+    <p>Last 7 days vs 4-week average: <strong>{{ acwr_gauge.value }}x</strong> — {{ acwr_gauge.label }}</p>
+    <div class="gauge"><div class="gauge-zone zone-low"></div><div class="gauge-zone zone-good"></div><div class="gauge-zone zone-warn"></div><div class="gauge-zone zone-high"></div><div class="gauge-marker" style="left: {{ acwr_gauge.marker_pct }}%"></div></div>
+    <p class="muted">0.8–1.3 is the sweet spot · over 1.5 is the danger zone</p>
+  {% else %}
+    <p class="muted">Not enough training logged yet to measure workload.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Training heatmap</h2>
+  {% if heatmap.max_km > 0 %}
+  <div class="heatmap">
+    {% for week in heatmap.weeks %}
+    <div class="heat-col">
+      {% for d in week %}
+      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} km"></div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted">Less <span class="heat heat-0"></span> <span class="heat heat-1"></span> <span class="heat heat-2"></span> <span class="heat heat-3"></span> <span class="heat heat-4"></span> More · last 16 weeks · hover a square for the day's distance</p>
+  {% else %}
+  <p class="muted">No runs logged yet — upload a GPX to fill in your heatmap.</p>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>Weekly volume</h2>
   <canvas id="weeklyChart"></canvas>
+  <div id="weekDetail" class="muted"><p>Click a bar to see that week's runs.</p></div>
 </div>
 
 <div class="card">
@@ -97,17 +128,27 @@
     <tr><td>{{ a.start_time[:10] }}</td><td>{{ a.distance_km }} km</td><td>{{ (a.duration_s/3600)|round(1) }} h</td><td>{{ a.elev_gain_m }} m</td></tr>
     {% endfor %}
   </table>
+  <p><a href="/activities" style="color:#4dabf7;">See all activities →</a></p>
 </div>
 
 <script>
 const weekly = {{ weekly | tojson }};
 const rolling = {{ rolling | tojson }};
+const weeklyDetail = {{ weekly_detail | tojson }};
+
+function showWeek(i) {
+  const w = weeklyDetail[i];
+  if (!w) return;
+  const rows = w.runs.map(r => `<p>${r.date} — ${r.km} km · ${r.hours} h · ${r.elev_m} m</p>`).join('');
+  document.getElementById('weekDetail').innerHTML = `<h3>${w.week}</h3>` + rows;
+}
 
 new Chart(document.getElementById('weeklyChart'), {
   type: 'bar',
   data: { labels: weekly.map(w => w.week),
     datasets: [{ data: weekly.map(w => w.km), backgroundColor: '#4dabf7' }] },
-  options: { plugins: { legend: { display: false } },
+  options: { onClick: (e, elements) => { if (elements.length) showWeek(elements[0].index); },
+    plugins: { legend: { display: false } },
     scales: { x: { ticks: { color: '#999' } }, y: { ticks: { color: '#999' } } } }
 });
 
@@ -119,5 +160,4 @@ new Chart(document.getElementById('rollingChart'), {
     scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
 });
 </script>
-</body>
-</html>
+{% endblock %}

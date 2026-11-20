@@ -1,6 +1,6 @@
 from datetime import date 
 
-from app.metrics import acute_chronic_ratio, detect_back_to_backs, detect_spikes, overtraining_alerts, taper_guidance, taper_score, weekly_load
+from app.metrics import acute_chronic_ratio, detect_back_to_backs, detect_spikes, format_pace, overtraining_alerts, taper_guidance, taper_score, weekly_load
 
 
 def test_weekly_load_groups_by_week():
@@ -143,3 +143,101 @@ def test_no_alerts_on_steady_load():
 def test_no_alerts_without_data():
     assert acute_chronic_ratio([], today=date(2026, 7, 1)) is None
     assert overtraining_alerts([], today=date(2026, 7, 1)) == []
+
+
+def test_format_pace():
+    assert format_pace(3600, 10) == "6:00"
+    assert format_pace(1800, 5) == "6:00"
+    assert format_pace(3660, 10) == "6:06"
+    assert format_pace(0, 0) == "—"
+    assert format_pace(3600, 0) == "—"
+
+
+def test_format_pace_rounds_seconds_up():
+    # 359.9 s/km -> 5:60, which rolls over to 6:00, not 5:60.
+    assert format_pace(3599, 10) == "6:00"
+
+
+def test_dashboard_stats():
+    from datetime import date
+    from app.metrics import dashboard_stats
+    acts = [
+        {"start_time": "2026-11-16T08:00:00+00:00", "distance_km": 20.0, "duration_s": 7200, "elev_gain_m": 0},
+        {"start_time": "2026-11-18T08:00:00+00:00", "distance_km": 30.0, "duration_s": 10800, "elev_gain_m": 0},
+        {"start_time": "2026-11-10T08:00:00+00:00", "distance_km": 40.0, "duration_s": 14400, "elev_gain_m": 0},
+    ]
+    stats = dashboard_stats(acts, today=date(2026, 11, 20))
+    assert stats["this_week_km"] == 50.0
+    assert stats["last_week_km"] == 40.0
+    assert stats["change_pct"] == 25.0
+    assert stats["longest_run"] == {"km": 40.0, "date": "2026-11-10"}
+    assert stats["total_km"] == 90.0
+    assert stats["total_runs"] == 3
+
+
+def test_dashboard_stats_empty():
+    from datetime import date
+    from app.metrics import dashboard_stats
+    stats = dashboard_stats([], today=date(2026, 11, 20))
+    assert stats == {"this_week_km": 0.0, "last_week_km": 0.0, "change_pct": None,
+                     "longest_run": None, "total_km": 0.0, "total_runs": 0}
+
+
+def test_acwr_gauge_zones():
+    from app.metrics import acwr_gauge
+    assert acwr_gauge(None) is None
+    assert acwr_gauge(0.5)["label"] == "Easing off"
+    assert acwr_gauge(0.5)["marker_pct"] == 25.0
+    assert acwr_gauge(1.0)["label"] == "Sweet spot"
+    assert acwr_gauge(1.0)["marker_pct"] == 50.0
+    assert acwr_gauge(1.4)["label"] == "Climbing fast"
+    assert acwr_gauge(1.4)["marker_pct"] == 70.0
+    assert acwr_gauge(1.8)["label"] == "Danger zone"
+    assert acwr_gauge(1.8)["marker_pct"] == 90.0
+    # Marker clamps at the 2.0 end of the gauge.
+    assert acwr_gauge(3.0)["marker_pct"] == 100.0
+
+
+def test_weekly_heatmap_levels():
+    from datetime import date
+    from app.metrics import weekly_heatmap
+    acts = [
+        {"start_time": "2026-08-03T08:00:00+00:00", "distance_km": 40.0, "duration_s": 14400, "elev_gain_m": 0},
+        {"start_time": "2026-08-04T08:00:00+00:00", "distance_km": 10.0, "duration_s": 3600, "elev_gain_m": 0},
+        {"start_time": "2026-08-05T08:00:00+00:00", "distance_km": 20.0, "duration_s": 7200, "elev_gain_m": 0},
+        {"start_time": "2026-08-06T08:00:00+00:00", "distance_km": 30.0, "duration_s": 10800, "elev_gain_m": 0},
+    ]
+    heat = weekly_heatmap(acts, today=date(2026, 11, 20))
+    assert heat["max_km"] == 40.0
+    assert len(heat["weeks"]) == 16
+    assert all(len(w) == 7 for w in heat["weeks"])
+    assert heat["weeks"][0][0]["date"] == "2026-08-03"
+    assert heat["weeks"][0][0]["level"] == 4  # biggest day
+    assert heat["weeks"][0][1]["level"] == 1  # 25% of max
+    assert heat["weeks"][0][2]["level"] == 2  # 50% of max
+    assert heat["weeks"][0][3]["level"] == 3  # 75% of max
+    assert heat["weeks"][0][4]["level"] == 0  # rest day
+
+
+def test_weekly_heatmap_empty():
+    from datetime import date
+    from app.metrics import weekly_heatmap
+    heat = weekly_heatmap([], today=date(2026, 11, 20))
+    assert heat["max_km"] == 0.0
+    assert len(heat["weeks"]) == 16
+    assert all(d["level"] == 0 for w in heat["weeks"] for d in w)
+
+
+def test_weekly_detail_groups_ascending():
+    from app.metrics import weekly_detail
+    acts = [
+        {"start_time": "2026-11-10T08:00:00+00:00", "distance_km": 40.0, "duration_s": 14400, "elev_gain_m": 500.0},
+        {"start_time": "2026-11-16T08:00:00+00:00", "distance_km": 20.0, "duration_s": 7200, "elev_gain_m": 100.0},
+        {"start_time": "2026-11-18T08:00:00+00:00", "distance_km": 30.0, "duration_s": 10800, "elev_gain_m": 200.0},
+    ]
+    detail = weekly_detail(acts)
+    assert [w["week"] for w in detail] == ["2026-W46", "2026-W47"]
+    assert len(detail[0]["runs"]) == 1
+    assert len(detail[1]["runs"]) == 2
+    assert detail[1]["runs"][0]["date"] == "2026-11-16"
+    assert detail[0]["runs"][0]["km"] == 40.0

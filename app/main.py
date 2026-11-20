@@ -6,12 +6,12 @@ import os
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from httpx import request
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, disable_sharing, verify_password, set_race_date
 from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user 
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts
+from app.gpx_parser import parse_gpx
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -24,8 +24,25 @@ async def lifespan(app):
     yield
 
 
+def _secret_key():
+    """Session signing key. A real SECRET_KEY must be set on Fly — without
+    one, anyone could forge session cookies. Locally (no FLY_APP_NAME),
+    fall back to a dev-only key with a loud warning."""
+    key = os.environ.get("SECRET_KEY")
+    if key:
+        return key
+    if os.environ.get("FLY_APP_NAME"):
+        raise RuntimeError(
+            "SECRET_KEY is not set. Set it with: "
+            "flyctl secrets set SECRET_KEY=<a long random value>"
+        )
+    print("WARNING: SECRET_KEY is not set — using a dev-only key. "
+          "Set SECRET_KEY before sharing this deployment.")
+    return "dev-only-change-me"
+
+
 app = FastAPI(title="Ultra Dash", lifespan=lifespan)
-app.add_middleware(SessionMiddleware, secret_key=os.environ.get("SECRET_KEY", "dev-only-change-me"))
+app.add_middleware(SessionMiddleware, secret_key=_secret_key())
 
 def current_user(request: Request):
     """Return the logged-in user, or None."""
@@ -46,6 +63,9 @@ def dashboard(request: Request):
     guidance = taper_guidance(acts, race_date) if race_date else None
     share_token = user.get("share_token")
     share_url = f"{request.base_url}share/{share_token}" if share_token else None
+    taper_pct = None
+    if guidance and 0 <= guidance["days_to_race"] <= 21:
+        taper_pct = round((21 - guidance["days_to_race"]) / 21 * 100)
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
@@ -58,6 +78,12 @@ def dashboard(request: Request):
     "guidance": guidance,
     "alerts": overtraining_alerts(acts),
     "share_url": share_url,
+    "upload_error": request.session.pop("upload_error", None),
+    "stats": dashboard_stats(acts),
+    "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
+    "taper_pct": taper_pct,
+    "heatmap": weekly_heatmap(acts),
+    "weekly_detail": weekly_detail(acts),
 
 })
 
@@ -79,11 +105,23 @@ def upload(request: Request, file: UploadFile):
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    dest = UPLOAD_DIR / file.filename
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(file.filename).name
+    dest = UPLOAD_DIR / safe_name
     with open(dest, "wb") as f:
         shutil.copyfileobj(file.file, f)
-    parsed = parse_gpx(str(dest))
-    insert_activity(file.filename, parsed, user["id"])
+    try:
+        parsed = parse_gpx(str(dest))
+        if not parsed["distance_km"]:
+            raise ValueError("no track points found")
+    except Exception:
+        dest.unlink(missing_ok=True)
+        request.session["upload_error"] = (
+            "That file couldn't be read as a run — check it's a .gpx export "
+            "from Strava or Garmin and try again."
+        )
+        return RedirectResponse("/", status_code=303)
+    insert_activity(safe_name, parsed, user["id"])
     return RedirectResponse("/", status_code=303)
 
 
@@ -93,7 +131,13 @@ def activities(request: Request):
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    return get_activities_for_user(user["id"])
+    acts = get_activities_for_user(user["id"])[::-1]
+    for a in acts:
+        a["pace"] = format_pace(a["duration_s"], a["distance_km"])
+    return templates.TemplateResponse(request, "activities.html", {
+        "user": user,
+        "activities": acts,
+    })
 
 
 @app.get("/api/weekly")
