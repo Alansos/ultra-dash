@@ -107,8 +107,10 @@ def test_fit_upload_saves_activity_with_ngp_rtss(client):
     acts = db.get_all_activities()
     assert len(acts) == 1
     assert acts[0]["filename"] == "steady.fit"
-    assert abs(acts[0]["ngp_s_per_km"] - 300) < 3
-    assert abs(acts[0]["rtss"] - 100) < 3
+    # The fixture climbs 60 m over 12 km (a 0.5% grade), so since slice 12
+    # the grade-adjusted NGP is ~292, not the raw 300 - and rTSS follows.
+    assert abs(acts[0]["ngp_s_per_km"] - 292) < 3
+    assert abs(acts[0]["rtss"] - 105.5) < 3
 
 
 def test_fit_upload_without_threshold_saves_ngp_not_rtss(client):
@@ -120,7 +122,8 @@ def test_fit_upload_without_threshold_saves_ngp_not_rtss(client):
     )
     acts = db.get_all_activities()
     assert len(acts) == 1
-    assert abs(acts[0]["ngp_s_per_km"] - 300) < 3
+    # Grade-adjusted for the fixture's 0.5% climb (see above).
+    assert abs(acts[0]["ngp_s_per_km"] - 292) < 3
     assert acts[0]["rtss"] is None
 
 

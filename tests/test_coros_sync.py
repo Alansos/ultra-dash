@@ -154,7 +154,7 @@ def test_register_client_returns_client_id():
         assert body["redirect_uris"] == ["http://127.0.0.1:8000/coros/callback"]
         assert body["grant_types"] == ["authorization_code", "refresh_token"]
         return httpx.Response(201, json={"client_id": "abc-123"})
-        
+
     assert register_client("http://127.0.0.1:8000/coros/callback",
                            http_client=_mock_oauth(handler)) == "abc-123"
 
@@ -366,8 +366,9 @@ def test_sync_imports_mocked_fit_activity(client):
     acts = db.get_all_activities()
     assert len(acts) == 1
     assert acts[0]["filename"] == "coros_123.fit"
-    assert abs(acts[0]["ngp_s_per_km"] - 300) < 3
-    assert abs(acts[0]["rtss"] - 100) < 3
+    # Grade-adjusted for the fixture's 0.5% climb (see test_fit_upload.py).
+    assert abs(acts[0]["ngp_s_per_km"] - 292) < 3
+    assert abs(acts[0]["rtss"] - 105.5) < 3
 
 
 def test_duplicate_sync_does_not_duplicate_rows(client):

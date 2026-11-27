@@ -1,6 +1,7 @@
 """Ultra-specific training metrics. Pure functions: activity dicts in, results out.
 No database, no web code here — that keeps every function trivially testable."""
 
+import json
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
@@ -126,16 +127,80 @@ def weekly_detail(activities):
     ]
 
 
-def weekly_load(activities):
-    """Group activities by ISO week -> km and hours (time on feet)."""
-    activities = _dated(activities)
-    weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})
+def _day_chunks_for_activity(a):
+    """Split one activity's load across the calendar days it spans, in
+    proportion to the hours on each day. A single-day activity comes
+    back as one chunk, unchanged. Returns [] without a start_time.
+    km and TSS are split by time share too - an approximation when
+    pace varies across days, and a Level 3 estimate (labelled as such
+    in the UI). This is what keeps one race from nuking the PMC chart
+    as a single-day spike."""
+    if not a.get("start_time"):
+        return []
+    start = datetime.fromisoformat(a["start_time"])
+    duration = a.get("duration_s") or 0
+    if duration <= 0:
+        return [{"date": start.date().isoformat(), "hours": 0.0,
+                 "km": round(a.get("distance_km") or 0.0, 1),
+                 "tss": a.get("rtss")}]
+    end = start + timedelta(seconds=duration)
+    chunks = []
+    day = start.date()
+    while day <= end.date():
+        day_start = datetime.combine(day, datetime.min.time(), tzinfo=start.tzinfo)
+        day_end = day_start + timedelta(days=1)
+        overlap_start = max(start, day_start)
+        overlap_end = min(end, day_end)
+        hours = (overlap_end - overlap_start).total_seconds() / 3600
+        if hours > 0:
+            share = hours / (duration / 3600)
+            chunks.append({
+                "date": day.isoformat(),
+                "hours": round(hours, 1),
+                "km": round((a.get("distance_km") or 0.0) * share, 1),
+                "tss": round(a["rtss"] * share, 1) if a.get("rtss") is not None else None,
+            })
+        day += timedelta(days=1)
+    return chunks
+
+
+def daily_tss(activities):
+    """Daily TSS totals, with multi-day activities spread across the
+    days they span (time share) instead of landing on the start day."""
+    daily = {}
     for a in activities:
-        dt = datetime.fromisoformat(a["start_time"])
-        year, week, _ = dt.isocalendar()
+        if a.get("rtss") is None:
+            continue
+        for chunk in _day_chunks_for_activity(a):
+            if chunk["tss"] is None:
+                continue
+            daily[chunk["date"]] = daily.get(chunk["date"], 0.0) + chunk["tss"]
+    return daily
+
+
+def daily_km_hours(activities):
+    """Daily km + hours, with multi-day activities spread across the
+    days they span (time share)."""
+    daily = {}
+    for a in _dated(activities):
+        for chunk in _day_chunks_for_activity(a):
+            entry = daily.setdefault(chunk["date"], {"km": 0.0, "hours": 0.0})
+            entry["km"] += chunk["km"]
+            entry["hours"] += chunk["hours"]
+    return daily
+
+
+def weekly_load(activities):
+    """Group activities by ISO week -> km and hours (time on feet).
+    Multi-day races are split across the days they actually span, so
+    a race crossing a week boundary counts in both weeks."""
+    weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})
+    for day_str, vals in daily_km_hours(activities).items():
+        day = date.fromisoformat(day_str)
+        year, week, _ = day.isocalendar()
         key = f"{year}-W{week:02d}"
-        weeks[key]["km"] += a["distance_km"]
-        weeks[key]["hours"] += a["duration_s"] / 3600
+        weeks[key]["km"] += vals["km"]
+        weeks[key]["hours"] += vals["hours"]
     return [
         {"week": k, "km": round(v["km"], 1), "hours": round(v["hours"], 1)}
         for k, v in sorted(weeks.items())
@@ -332,6 +397,51 @@ def overtraining_alerts(activities, today=None):
     return alerts
 
 
+def _minetti_cost(grade):
+    """Energy cost of running (J/kg/m) at a grade, Minetti et al. 2002
+    (J Appl Physiol 93:1039-1046). grade is rise/run as a fraction
+    (0.10 = 10% uphill). The curve is U-shaped: cheapest around -10%
+    to -20% downhill, steeply more expensive uphill. Clipped to the
+    measured -45%..+45% range so noisy elevation can never blow it up."""
+    g = max(-0.45, min(0.45, grade))
+    return (155.4 * g ** 5 - 30.4 * g ** 4 - 43.3 * g ** 3
+            + 46.3 * g ** 2 + 19.5 * g + 3.6)
+
+
+_MINETTI_FLAT = _minetti_cost(0.0)  # 3.6 J/kg/m on flat ground
+
+
+def _smooth_elevation(points):
+    """Elevation per point, smoothed with a centered ~30 s moving
+    average. GPS/baro elevation is noisy point-to-point; without
+    smoothing, a 1-second segment's grade would be mostly noise.
+    Missing elevations are carried forward from the last known value.
+    Returns None when no point has an elevation at all (then the
+    grade factor is 1 everywhere). Points are assumed time-ordered."""
+    eles = [p.get("ele") for p in points]
+    if all(e is None for e in eles):
+        return None
+    filled = []
+    last = None
+    for e in eles:
+        if e is not None:
+            last = e
+        filled.append(last)
+    first = next(e for e in eles if e is not None)
+    filled = [first if v is None else v for v in filled]
+    dts = sorted(b["t"] - a["t"] for a, b in zip(points, points[1:])
+                 if b["t"] > a["t"])
+    median_dt = dts[len(dts) // 2] if dts else 60.0
+    half = max(1, int(round(15.0 / median_dt))) if median_dt > 0 else 1
+    prefix = [0.0]
+    for v in filled:
+        prefix.append(prefix[-1] + v)
+    n = len(filled)
+    return [(prefix[min(n, i + half + 1)] - prefix[max(0, i - half)])
+            / (min(n, i + half + 1) - max(0, i - half))
+            for i in range(n)]
+
+
 def normalized_graded_pace(points):
     """Normalized Graded Pace (seconds per km) from per-point GPX data.
 
@@ -341,28 +451,41 @@ def normalized_graded_pace(points):
     count more than easy coasting, so NGP is faster than plain average
     pace on a variable run and equals it on a perfectly steady one.
     The rolling window is a sliding window, so this stays linear even
-    on a 100-miler with a point per second. Returns None when there is
-    too little data to compute it.
+    on a 100-miler with a point per second.
+
+    Grade-adjusted (slice 12): each segment's speed is first converted
+    to its flat-ground equivalent with the Minetti 2002 grade-cost
+    curve - a 10% climb at 8:20/km costs what ~5:00/km costs on the
+    flat, so it counts as 5:00/km, not 8:20. Without this a slow
+    quarter on a climb reads as fading when it is really terrain.
+    On flat ground the factor is exactly 1, so flat runs are
+    unchanged. Returns None when there is too little data.
     """
     if not points or len(points) < 2:
         return None
-    segments = []  # (t_start, t_end, speed_km_per_s)
-    for a, b in zip(points, points[1:]):
+    points = sorted(points, key=lambda p: p["t"])
+    segments = []  # (t_start, t_end, speed_km_per_s, dist_km, point_index)
+    for i, (a, b) in enumerate(zip(points, points[1:])):
         dt = b["t"] - a["t"]
         if dt <= 0:
             continue
         dd = b["dist_km"] - a["dist_km"]
         if dd < 0:
             continue
-        segments.append((a["t"], b["t"], dd / dt))
+        segments.append((a["t"], b["t"], dd / dt, dd, i))
     if not segments:
         return None
+    smoothed = _smooth_elevation(points)
     window = deque()  # entries [s0, s1, speed]; s0 already clipped to the window start
     win_num = 0.0  # sum(speed * overlap) inside the window
     win_den = 0.0  # sum(overlap) inside the window
     fourth_sum = 0.0
     total_time = 0.0
-    for (t0, t1, sp) in segments:
+    for (t0, t1, sp, dd, i) in segments:
+        adj = sp
+        if smoothed is not None and dd > 0:
+            grade = (smoothed[i + 1] - smoothed[i]) / (dd * 1000.0)
+            adj = sp * _minetti_cost(grade) / _MINETTI_FLAT
         win_start = t1 - 30
         while window and window[0][1] <= win_start:
             s0, s1, osp = window.popleft()
@@ -375,8 +498,8 @@ def normalized_graded_pace(points):
             win_den -= trim
         lo = max(t0, win_start)
         if t1 > lo:
-            window.append([lo, t1, sp])
-            win_num += sp * (t1 - lo)
+            window.append([lo, t1, adj])
+            win_num += adj * (t1 - lo)
             win_den += t1 - lo
         if win_den <= 0:
             continue
@@ -389,6 +512,245 @@ def normalized_graded_pace(points):
     if ngp_speed <= 0:
         return None
     return 1 / ngp_speed  # seconds per km
+
+
+def _quarterize(points, total_km):
+    """Split points into 4 quarters by cumulative distance."""
+    quarters = [[], [], [], []]
+    for p in points:
+        idx = min(3, int(p["dist_km"] / total_km * 4)) if total_km else 0
+        quarters[idx].append(p)
+    return quarters
+
+
+def _elev_gain(points):
+    """Elevation gain (m) over a point series: sum of positive steps."""
+    gain = 0.0
+    prev = None
+    for p in points:
+        ele = p.get("ele")
+        if ele is None:
+            continue
+        if prev is not None and ele > prev:
+            gain += ele - prev
+        prev = ele
+    return gain
+
+
+LONG_RUN_MIN_KM = 50.0
+LONG_RUN_MIN_HOURS = 6.0
+
+
+def quarter_analysis(points, distance_km, duration_s):
+    """Night-fade numbers for one long run, from its per-point series.
+
+    Quarters are split by distance (25% each) and each quarter's NGP
+    is grade-adjusted (Minetti), so a slow quarter on a climb does not
+    read as fade. Returns None for runs too short to show fade (under
+    50 km and under 6 h) or with no usable points (e.g. no timestamps
+    in the file). Otherwise a dict with per-quarter NGP + vert, the
+    first/second-half NGPs, fade % = (second - first) / first, and the
+    hour the fade starts (first quarter >10% slower than the fastest).
+    Fade % is descriptive arithmetic on measured data (Level 2
+    evidence), not a prediction.
+    """
+    if not points or len(points) < 2:
+        return None
+    long_enough = ((distance_km and distance_km >= LONG_RUN_MIN_KM)
+                   or (duration_s and duration_s >= LONG_RUN_MIN_HOURS * 3600))
+    if not long_enough:
+        return None
+    quarters = _quarterize(points, distance_km)
+    qinfo = []
+    for q in quarters:
+        ngp = normalized_graded_pace(q) if len(q) >= 2 else None
+        qinfo.append({
+            "ngp": round(ngp, 1) if ngp else None,
+            "vert_m": round(_elev_gain(q), 1),
+            "dist_km": round(q[-1]["dist_km"] - q[0]["dist_km"], 2) if len(q) >= 2 else 0.0,
+            "duration_s": round(q[-1]["t"] - q[0]["t"], 1) if len(q) >= 2 else 0.0,
+            "start_t": q[0]["t"] if q else None,
+        })
+    first_half = normalized_graded_pace(quarters[0] + quarters[1])
+    second_half = normalized_graded_pace(quarters[2] + quarters[3])
+    fade_pct = None
+    if first_half and second_half:
+        fade_pct = round((second_half - first_half) / first_half * 100, 1)
+    fade_start_hour = None
+    present = [q["ngp"] for q in qinfo if q["ngp"] is not None]
+    if present:
+        fastest = min(present)
+        for q in qinfo:
+            if q["ngp"] is not None and q["ngp"] > fastest * 1.10:
+                fade_start_hour = int(q["start_t"] // 3600) + 1
+                break
+    return {
+        "quarters": qinfo,
+        "first_half_ngp": round(first_half, 1) if first_half else None,
+        "second_half_ngp": round(second_half, 1) if second_half else None,
+        "fade_pct": fade_pct,
+        "fade_start_hour": fade_start_hour,
+    }
+
+
+def fade_columns(points, distance_km, duration_s):
+    """The activity-table columns slice 12 stores, from a parsed run's
+    point series. All None when the run has no fade data (short run,
+    no timestamps, or a row imported before this slice)."""
+    cols = {
+        "ngp_q1_s_per_km": None, "ngp_q2_s_per_km": None,
+        "ngp_q3_s_per_km": None, "ngp_q4_s_per_km": None,
+        "vert_q1_m": None, "vert_q2_m": None,
+        "vert_q3_m": None, "vert_q4_m": None,
+        "ngp_first_half_s_per_km": None,
+        "ngp_second_half_s_per_km": None,
+        "fade_start_hour": None,
+    }
+    analysis = quarter_analysis(points, distance_km, duration_s)
+    if analysis is None:
+        return cols
+    for i, q in enumerate(analysis["quarters"], 1):
+        cols[f"ngp_q{i}_s_per_km"] = q["ngp"]
+        cols[f"vert_q{i}_m"] = q["vert_m"]
+    cols["ngp_first_half_s_per_km"] = analysis["first_half_ngp"]
+    cols["ngp_second_half_s_per_km"] = analysis["second_half_ngp"]
+    cols["fade_start_hour"] = analysis["fade_start_hour"]
+    return cols
+
+
+def fade_trend(activities):
+    """Race-to-race fade trend: long runs with first/second-half NGP,
+    oldest first. Each entry is {date, km, fade_pct}."""
+    out = []
+    for a in _dated(activities):
+        h1 = a.get("ngp_first_half_s_per_km")
+        h2 = a.get("ngp_second_half_s_per_km")
+        if not h1 or not h2:
+            continue
+        out.append({
+            "date": a["start_time"][:10],
+            "km": a["distance_km"],
+            "fade_pct": round((h2 - h1) / h1 * 100, 1),
+        })
+    return sorted(out, key=lambda r: r["date"])
+
+
+# --- Multi-day view (slice 14) ---
+
+def day_chunks_from_points(points, start_time_iso, threshold_s_per_km=None):
+    """Per-calendar-day chunks of one activity from its point series:
+    hours, km, grade-adjusted NGP, vert, and TSS per day (TSS needs a
+    threshold pace). Each segment is assigned to the day its midpoint
+    falls on. Used at upload time; the chunks are stored as JSON
+    because points are not persisted. Returns [] for a single-day
+    activity (nothing to split) or unusable points."""
+    if not points or len(points) < 2 or not start_time_iso:
+        return []
+    try:
+        start_dt = datetime.fromisoformat(start_time_iso)
+    except ValueError:
+        return []
+    points = sorted(points, key=lambda p: p["t"])
+    by_day = defaultdict(list)  # date -> points starting a segment that day
+    seg_by_day = defaultdict(list)  # date -> [(dist_km, seconds, ele_delta)]
+    for a, b in zip(points, points[1:]):
+        dt = b["t"] - a["t"]
+        if dt <= 0:
+            continue
+        dd = b["dist_km"] - a["dist_km"]
+        if dd < 0:
+            continue
+        mid = start_dt + timedelta(seconds=(a["t"] + b["t"]) / 2)
+        day = mid.date().isoformat()
+        ele_delta = 0.0
+        if a.get("ele") is not None and b.get("ele") is not None:
+            ele_delta = b["ele"] - a["ele"]
+        seg_by_day[day].append((dd, dt, ele_delta))
+        by_day[day].append(a)
+    last_day = (start_dt + timedelta(seconds=points[-1]["t"])).date().isoformat()
+    by_day[last_day].append(points[-1])
+    if len(seg_by_day) <= 1:
+        return []
+    chunks = []
+    for day in sorted(seg_by_day):
+        segs = seg_by_day[day]
+        seconds = sum(s[1] for s in segs)
+        day_points = by_day[day]
+        ngp = normalized_graded_pace(day_points) if len(day_points) >= 2 else None
+        chunks.append({
+            "date": day,
+            "hours": round(seconds / 3600, 1),
+            "km": round(sum(s[0] for s in segs), 1),
+            "ngp": round(ngp, 1) if ngp else None,
+            "vert_m": round(sum(s[2] for s in segs if s[2] > 0), 1),
+            "tss": rtss(seconds, ngp, threshold_s_per_km),
+        })
+    return chunks
+
+
+def day_chunks_json(points, start_time_iso, threshold_s_per_km=None):
+    """JSON string of per-day chunks for storage, or None for a
+    single-day activity (or unusable points)."""
+    chunks = day_chunks_from_points(points, start_time_iso, threshold_s_per_km)
+    if not chunks:
+        return None
+    return json.dumps(chunks)
+
+
+# --- Fuel log (slice 13) ---
+
+# Andrew's per-hour targets: the defaults. They live in the users table
+# per user and are editable there - never hard-code them as fixed
+# constants in the scoring. 22 fl oz = 650 ml.
+DEFAULT_FUEL_TARGETS = {"carbs_g": 75.0, "sodium_mg": 450.0, "fluid_ml": 650.0}
+OZ_TO_ML = 29.5735
+
+
+def fuel_hours(duration_s):
+    """How many one-hour rows the fuel log has: round up, so a 6 h 10 m
+    run has 7 rows (the last hour is partial). 0 when there is no
+    duration (e.g. a run with no timestamps)."""
+    if not duration_s:
+        return 0
+    whole = int(duration_s // 3600)
+    return whole + (1 if duration_s % 3600 else 0)
+
+
+def score_fuel_hour(log_row, targets):
+    """Score one logged hour against the per-hour targets. Each nutrient
+    is exact arithmetic: actual / target as a percent, hit at 100%+.
+    A missing log row scores 0 on everything (a missed hour)."""
+    out = {}
+    for key, target_key in (("carbs", "carbs_g"), ("sodium", "sodium_mg"),
+                            ("fluid", "fluid_ml")):
+        actual = (log_row or {}).get(target_key)
+        target = targets.get(target_key)
+        if target:
+            pct = round((actual or 0) / target * 100, 1)
+        else:
+            pct = None
+        out[f"{key}_pct"] = pct
+        out[f"{key}_hit"] = pct is not None and pct >= 100
+    return out
+
+
+def missed_fuel_hours(logs, duration_s):
+    """Ranges of 1-based hours with no carbs logged (no row at all, or
+    a row with 0 g). Returns [{"start": h, "end": h}, ...] with
+    consecutive missed hours grouped, e.g. hours 7-9 as one range."""
+    hours = fuel_hours(duration_s)
+    if hours == 0:
+        return []
+    by_hour = {row["hour"]: row for row in (logs or [])}
+    missed = [h for h in range(1, hours + 1)
+              if not (by_hour.get(h) or {}).get("carbs_g")]
+    ranges = []
+    for h in missed:
+        if ranges and ranges[-1]["end"] == h - 1:
+            ranges[-1]["end"] = h
+        else:
+            ranges.append({"start": h, "end": h})
+    return ranges
 
 
 def rtss(duration_s, ngp_s_per_km, threshold_s_per_km):
@@ -412,14 +774,12 @@ def pmc(activities, today=None):
     42-day exponentially weighted moving average of daily TSS, ATL the
     7-day one, TSB = CTL - ATL. Days with no run count as 0 TSS.
     Starts at 0 on the first logged day, so it takes ~6 weeks to fill
-    in — same as TrainingPeaks. Returns None when no activity has an rTSS.
+    in - same as TrainingPeaks. A multi-day race has its TSS spread
+    across the days it spans (slice 14) instead of landing on one day,
+    so one race cannot spike a single day. Returns None when no
+    activity has an rTSS.
     """
-    daily = {}
-    for a in activities:
-        if a.get("rtss") is None or not a.get("start_time"):
-            continue
-        day = a["start_time"][:10]
-        daily[day] = daily.get(day, 0) + a["rtss"]
+    daily = daily_tss(activities)
     if not daily:
         return None
     if today is None:

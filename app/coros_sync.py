@@ -38,7 +38,7 @@ from app import db
 from app.coros_mcp import MAX_FILES_PER_SYNC, CorosMcpClient, CorosMcpError
 from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
 from app.fit_parser import parse_fit
-from app.metrics import normalized_graded_pace, rtss
+from app.metrics import day_chunks_json, fade_columns, normalized_graded_pace, rtss
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 
@@ -109,10 +109,14 @@ def _chunks(start, end, chunk_days=CHUNK_DAYS):
 
 
 def _enrich_with_metrics(parsed, threshold_s_per_km):
-    """Same NGP/rTSS computation as the manual upload route."""
+    """Same NGP/rTSS/fade/day-chunk computation as the manual upload route."""
     ngp = normalized_graded_pace(parsed.get("points") or [])
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, threshold_s_per_km)
+    parsed.update(fade_columns(parsed.get("points") or [],
+                               parsed["distance_km"], parsed["duration_s"]))
+    parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [],
+                                           parsed["start_time"], threshold_s_per_km)
     return parsed
 
 

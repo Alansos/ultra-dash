@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+import json
 import shutil
 
 import os
@@ -15,10 +16,10 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_coros_connection, save_coros_connection, delete_coros_connection
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -58,12 +59,69 @@ def current_user(request: Request):
 
 
 def _activity_display(a):
-    """Add the display strings an activity row needs (pace, NGP, rTSS)."""
+    """Add the display strings an activity row needs (pace, NGP, rTSS,
+    night-fade quarters). Rows imported before slice 12 (or short runs,
+    or runs with no timestamps) have no quarter data and show "-"."""
     a["pace"] = format_pace(a["duration_s"], a["distance_km"])
     a["hours_display"] = "—" if not a["duration_s"] else f"{round(a['duration_s'] / 3600, 1)} h"
     ngp = a.get("ngp_s_per_km")
     a["ngp_display"] = format_pace(ngp, 1) if ngp else "—"
     a["rtss_display"] = f"{a['rtss']:.0f}" if a.get("rtss") is not None else "—"
+    a["quarters"] = [
+        {"ngp_display": format_pace(a.get(f"ngp_q{i}_s_per_km"), 1),
+         "vert_m": a.get(f"vert_q{i}_m")}
+        for i in range(1, 5)
+    ]
+    a["has_quarters"] = any(a.get(f"ngp_q{i}_s_per_km") for i in range(1, 5))
+    if a["has_quarters"]:
+        # Bar heights relative to the slowest quarter; quarters >10%
+        # slower than the fastest read as fade, the slowest reads worst.
+        ngps = [a.get(f"ngp_q{i}_s_per_km") for i in range(1, 5)]
+        present = [n for n in ngps if n]
+        slowest = max(present)
+        fastest = min(present)
+        for q, n in zip(a["quarters"], ngps):
+            q["height_pct"] = round(n / slowest * 100, 1) if n else 0
+            if n and n == slowest and n != fastest:
+                q["slow_class"] = "slowest"
+            elif n and n > fastest * 1.10:
+                q["slow_class"] = "slow"
+            else:
+                q["slow_class"] = ""
+    h1 = a.get("ngp_first_half_s_per_km")
+    h2 = a.get("ngp_second_half_s_per_km")
+    a["first_half_display"] = format_pace(h1, 1)
+    a["second_half_display"] = format_pace(h2, 1)
+    a["fade_pct"] = round((h2 - h1) / h1 * 100, 1) if h1 and h2 else None
+    a["fade_start_hour"] = a.get("fade_start_hour")
+    stored = a.get("day_chunks")
+    chunks = []
+    estimated = False
+    if stored:
+        try:
+            chunks = json.loads(stored)
+        except (ValueError, TypeError):
+            chunks = []
+    if not chunks:
+        # Runs imported before slice 14 have no stored chunks: derive
+        # an estimated time-share split from start + duration (NGP unknown).
+        derived = _day_chunks_for_activity(a)
+        if len(derived) > 1:
+            chunks = [{"date": c["date"], "hours": c["hours"], "km": c["km"],
+                       "ngp": None, "vert_m": None, "tss": c["tss"]} for c in derived]
+            estimated = True
+    a["day_chunks"] = chunks
+    a["day_chunks_estimated"] = estimated
+    a["is_multi_day"] = len(chunks) > 1
+    a["span_days"] = len(chunks)
+    first_ngp = next((c["ngp"] for c in chunks if c.get("ngp")), None)
+    for c in chunks:
+        c["ngp_display"] = format_pace(c.get("ngp"), 1)
+        c["tss_display"] = f"{c['tss']:.0f}" if c.get("tss") is not None else format_pace(None, 1)
+        if first_ngp and c.get("ngp"):
+            c["fade_display"] = f"{round((c['ngp'] - first_ngp) / first_ngp * 100, 1)}%"
+        else:
+            c["fade_display"] = format_pace(None, 1)
     return a
 
 
@@ -112,6 +170,8 @@ def dashboard(request: Request):
     "heatmap": weekly_heatmap(acts),
     "weekly_detail": weekly_detail(acts),
     "pmc": pmc(acts),
+    "fade_trend": fade_trend(acts),
+    "fuel_targets": get_fuel_targets(user["id"]),
 
 })
 
@@ -265,8 +325,101 @@ def upload(request: Request, file: UploadFile):
     ngp = normalized_graded_pace(parsed.get("points") or [])
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, user.get("threshold_pace_s_per_km"))
+    parsed.update(fade_columns(parsed.get("points") or [], parsed["distance_km"], parsed["duration_s"]))
+    parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [], parsed["start_time"], user.get("threshold_pace_s_per_km"))
     insert_activity(safe_name, parsed, user["id"])
     return RedirectResponse("/", status_code=303)
+
+
+
+@app.get("/activities/{activity_id}")
+def activity_detail(request: Request, activity_id: int):
+    """One activity, with its night-fade quarters. 404 when the run
+    does not exist or belongs to someone else."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    _activity_display(a)
+    logs = get_fuel_logs(activity_id)
+    targets = get_fuel_targets(user["id"])
+    by_hour = {row["hour"]: row for row in logs}
+    fuel_rows = []
+    for h in range(1, fuel_hours(a["duration_s"]) + 1):
+        row = by_hour.get(h) or {}
+        score = score_fuel_hour(row if row else None, targets)
+        fuel_rows.append({
+            "hour": h,
+            "carbs_g": row.get("carbs_g"),
+            "sodium_mg": row.get("sodium_mg"),
+            "fluid_ml": row.get("fluid_ml"),
+            "notes": row.get("notes") or "",
+            "has_log": bool(row),
+            "carbs_pct": score["carbs_pct"],
+            "sodium_pct": score["sodium_pct"],
+            "fluid_pct": score["fluid_pct"],
+        })
+    return templates.TemplateResponse(request, "activity.html", {
+        "user": user,
+        "activity": a,
+        "fuel_rows": fuel_rows,
+        "fuel_targets": targets,
+        "fuel_missed": missed_fuel_hours(logs, a["duration_s"]),
+        "fuel_all_hit": bool(fuel_rows) and all(
+            r["carbs_pct"] is not None and r["carbs_pct"] >= 100 for r in fuel_rows),
+    })
+
+
+def _parse_float(value):
+    """Form value -> float, or None for empty/bad input. Negatives
+    clamp to 0 (there is no negative fuel)."""
+    try:
+        num = float((value or "").strip())
+    except (ValueError, AttributeError):
+        return None
+    return max(0.0, num)
+
+
+@app.post("/fuel-targets")
+def save_fuel_targets(request: Request, carbs_g: str = Form(""), sodium_mg: str = Form(""), fluid_oz: str = Form("")):
+    """Save the user's per-hour fuel targets (fluid entered in oz,
+    stored in ml). Empty clears that target back to the default."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    fluid_oz_num = _parse_float(fluid_oz)
+    set_fuel_targets(
+        user["id"],
+        _parse_float(carbs_g),
+        _parse_float(sodium_mg),
+        round(fluid_oz_num * OZ_TO_ML, 1) if fluid_oz_num is not None else None,
+    )
+    return RedirectResponse("/", status_code=303)
+
+
+@app.post("/activities/{activity_id}/fuel")
+async def save_fuel_log(request: Request, activity_id: int):
+    """Save the per-hour fuel log from the activity page. Blank hours
+    delete their row; everything else upserts."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    form = await request.form()
+    for h in range(1, fuel_hours(a["duration_s"]) + 1):
+        carbs = _parse_float(form.get(f"carbs_{h}"))
+        sodium = _parse_float(form.get(f"sodium_{h}"))
+        fluid = _parse_float(form.get(f"fluid_{h}"))
+        notes = (form.get(f"notes_{h}") or "").strip()
+        if carbs is None and sodium is None and fluid is None and not notes:
+            delete_fuel_log(activity_id, h)
+        else:
+            upsert_fuel_log(activity_id, h, carbs, sodium, fluid, notes)
+    return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
 

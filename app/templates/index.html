@@ -79,6 +79,20 @@
 </div>
 
 <div class="card">
+  <h2>Fuel targets</h2>
+  <form action="/fuel-targets" method="post">
+    <label for="carbs_g">Carbs per hour (g)</label>
+    <input type="number" id="carbs_g" name="carbs_g" value="{{ fuel_targets.carbs_g | round(0) | int }}" min="0" step="1">
+    <label for="sodium_mg">Sodium per hour (mg)</label>
+    <input type="number" id="sodium_mg" name="sodium_mg" value="{{ fuel_targets.sodium_mg | round(0) | int }}" min="0" step="1">
+    <label for="fluid_oz">Fluid per hour (oz)</label>
+    <input type="number" id="fluid_oz" name="fluid_oz" value="{{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}" min="0" step="1">
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Your coach's per-hour targets — the fuel log on each run scores against these. Leave a field blank and save to reset it to the default.</p>
+</div>
+
+<div class="card">
   <h2>Performance management</h2>
   {% if pmc %}
     <p>Fitness (CTL) <strong>{{ pmc.ctl }}</strong> · Fatigue (ATL) <strong>{{ pmc.atl }}</strong> · Form (TSB) <strong>{{ pmc.tsb }}</strong></p>
@@ -86,6 +100,20 @@
     <canvas id="pmcChart"></canvas>
   {% else %}
     <p class="muted">Set your threshold pace and upload runs to build your fitness / fatigue / form chart. It takes about 6 weeks of training to fill in.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Night fade trend</h2>
+  {% if fade_trend %}
+    <p class="muted">Second-half vs first-half NGP on your long runs — lower is better.</p>
+    <canvas id="fadeChart"></canvas>
+    {% for r in fade_trend %}
+    <p>{{ r.date }} — {{ r.km }} km · fade {{ r.fade_pct }}%</p>
+    {% endfor %}
+    <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
+  {% else %}
+    <p class="muted">Upload a run over 50 km or 6 hours and your fade trend will show here.</p>
   {% endif %}
 </div>
 
@@ -169,7 +197,7 @@
   <table>
     <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th><th>NGP</th><th>rTSS</th></tr>
     {% for a in activities %}
-    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td></tr>
+    <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a></td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td></tr>
     {% endfor %}
   </table>
   <p><a href="/activities" style="color:#4dabf7;">See all activities →</a></p>
@@ -187,6 +215,7 @@ const weekly = {{ weekly | tojson }};
 const rolling = {{ rolling | tojson }};
 const weeklyDetail = {{ weekly_detail | tojson }};
 const pmcSeries = {{ pmc.series | tojson if pmc else '[]' }};
+const fadeTrend = {{ fade_trend | tojson }};
 
 function showWeek(i) {
   const w = weeklyDetail[i];
@@ -222,6 +251,16 @@ if (pmcSeries.length) {
       ] },
     options: { plugins: { legend: { labels: { color: '#999' } } },
       scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
+  });
+}
+
+if (fadeTrend.length) {
+  new Chart(document.getElementById('fadeChart'), {
+    type: 'line',
+    data: { labels: fadeTrend.map(r => r.date),
+      datasets: [{ label: 'Fade %', data: fadeTrend.map(r => r.fade_pct), borderColor: '#ffa94d', tension: 0.2 }] },
+    options: { plugins: { legend: { display: false } },
+      scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' }, title: { display: true, text: 'fade %', color: '#999' } } } }
   });
 }
 </script>

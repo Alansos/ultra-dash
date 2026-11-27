@@ -44,7 +44,73 @@ def init_db():
     _migrate_users_share_token()
     _migrate_users_threshold_pace()
     _migrate_activities_ngp_rtss()
+    _migrate_activities_fade_quarters()
+    _migrate_activities_day_chunks()
+    _migrate_fuel_logs()
+    _migrate_users_fuel_targets()
     _migrate_coros_connections()
+
+def _migrate_activities_fade_quarters():
+    """Add the slice-12 night-fade columns to a pre-existing activities
+    table. All nullable: runs imported before this slice (and short
+    runs, and runs with no timestamps) simply show "-" for quarters."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(activities)").fetchall()]
+    for name in ("ngp_q1_s_per_km", "ngp_q2_s_per_km", "ngp_q3_s_per_km",
+                 "ngp_q4_s_per_km", "vert_q1_m", "vert_q2_m", "vert_q3_m",
+                 "vert_q4_m", "ngp_first_half_s_per_km",
+                 "ngp_second_half_s_per_km"):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE activities ADD COLUMN {name} REAL")
+    if "fade_start_hour" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN fade_start_hour INTEGER")
+    conn.commit()
+    conn.close()
+
+def _migrate_activities_day_chunks():
+    """Add the slice-14 per-day chunks column (JSON text) to a
+    pre-existing activities table. NULL for single-day runs and for
+    runs imported before this slice (those get an estimated time-share
+    split at display time instead)."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(activities)").fetchall()]
+    if "day_chunks" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN day_chunks TEXT")
+    conn.commit()
+    conn.close()
+
+
+def _migrate_fuel_logs():
+    """Create the slice-13 fuel log table (one row per hour of a run)."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS fuel_logs (
+          id INTEGER PRIMARY KEY,
+          activity_id INTEGER NOT NULL,
+          hour INTEGER NOT NULL,
+          carbs_g REAL,
+          sodium_mg REAL,
+          fluid_ml REAL,
+          notes TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(activity_id, hour)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def _migrate_users_fuel_targets():
+    """Add the per-hour fuel target columns to a pre-existing users
+    table. NULL means "use Andrew's defaults" (see app.metrics)."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    for name in ("fuel_carbs_g_per_h", "fuel_sodium_mg_per_h",
+                 "fuel_fluid_ml_per_h"):
+        if name not in cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} REAL")
+    conn.commit()
+    conn.close()
 
 def _migrate_coros_connections():
     """Create the COROS link table (one row per user).
@@ -172,8 +238,15 @@ def _migrate_users_share_token():
 def insert_activity(filename, parsed, user_id):
     conn = get_connection()
     conn.execute(
-        "INSERT OR IGNORE INTO activities (filename, start_time, distance_km, duration_s, elev_gain_m, ngp_s_per_km, rtss, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (filename, parsed["start_time"], parsed["distance_km"], parsed["duration_s"], parsed["elev_gain_m"], parsed.get("ngp_s_per_km"), parsed.get("rtss"), user_id),
+        "INSERT OR IGNORE INTO activities (filename, start_time, distance_km, duration_s, elev_gain_m, ngp_s_per_km, rtss, "
+        "ngp_q1_s_per_km, ngp_q2_s_per_km, ngp_q3_s_per_km, ngp_q4_s_per_km, "
+        "vert_q1_m, vert_q2_m, vert_q3_m, vert_q4_m, "
+        "ngp_first_half_s_per_km, ngp_second_half_s_per_km, fade_start_hour, day_chunks, user_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (filename, parsed["start_time"], parsed["distance_km"], parsed["duration_s"], parsed["elev_gain_m"], parsed.get("ngp_s_per_km"), parsed.get("rtss"),
+         parsed.get("ngp_q1_s_per_km"), parsed.get("ngp_q2_s_per_km"), parsed.get("ngp_q3_s_per_km"), parsed.get("ngp_q4_s_per_km"),
+         parsed.get("vert_q1_m"), parsed.get("vert_q2_m"), parsed.get("vert_q3_m"), parsed.get("vert_q4_m"),
+         parsed.get("ngp_first_half_s_per_km"), parsed.get("ngp_second_half_s_per_km"), parsed.get("fade_start_hour"), parsed.get("day_chunks"), user_id),
     )
     conn.commit()
     conn.close()
@@ -185,6 +258,87 @@ def get_activities_for_user(user_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+def get_activity_by_id(activity_id):
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM activities WHERE id = ?", (activity_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_fuel_targets(user_id):
+    """The user's per-hour fuel targets, with Andrew's defaults filling
+    any column left NULL. Returns {carbs_g, sodium_mg, fluid_ml}."""
+    from app.metrics import DEFAULT_FUEL_TARGETS
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT fuel_carbs_g_per_h, fuel_sodium_mg_per_h, fuel_fluid_ml_per_h "
+        "FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    stored = dict(row) if row else {}
+    return {
+        "carbs_g": stored.get("fuel_carbs_g_per_h") or DEFAULT_FUEL_TARGETS["carbs_g"],
+        "sodium_mg": stored.get("fuel_sodium_mg_per_h") or DEFAULT_FUEL_TARGETS["sodium_mg"],
+        "fluid_ml": stored.get("fuel_fluid_ml_per_h") or DEFAULT_FUEL_TARGETS["fluid_ml"],
+    }
+
+
+def set_fuel_targets(user_id, carbs_g, sodium_mg, fluid_ml):
+    """Save the user's per-hour fuel targets. None clears that target
+    back to the default."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET fuel_carbs_g_per_h = ?, fuel_sodium_mg_per_h = ?, "
+        "fuel_fluid_ml_per_h = ? WHERE id = ?",
+        (carbs_g, sodium_mg, fluid_ml, user_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def upsert_fuel_log(activity_id, hour, carbs_g, sodium_mg, fluid_ml, notes):
+    """Save one hour's fuel log row (insert, or replace the row for
+    that hour when it already exists)."""
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO fuel_logs
+           (activity_id, hour, carbs_g, sodium_mg, fluid_ml, notes)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(activity_id, hour) DO UPDATE SET
+             carbs_g = excluded.carbs_g,
+             sodium_mg = excluded.sodium_mg,
+             fluid_ml = excluded.fluid_ml,
+             notes = excluded.notes""",
+        (activity_id, hour, carbs_g, sodium_mg, fluid_ml, notes),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_fuel_log(activity_id, hour):
+    """Remove one hour's fuel log row (a blank hour on the form)."""
+    conn = get_connection()
+    conn.execute(
+        "DELETE FROM fuel_logs WHERE activity_id = ? AND hour = ?",
+        (activity_id, hour),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_fuel_logs(activity_id):
+    """All fuel log rows for an activity, in hour order."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM fuel_logs WHERE activity_id = ? ORDER BY hour",
+        (activity_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 
 def get_all_activities():
     conn = get_connection()

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Run — {{ activity.start_time[:10] if activity.start_time else '—' }}</h1>
+<p><a href="/activities">← All activities</a> · <a href="/">Dashboard</a></p>
+
+<div class="stats">
+  <div class="stat"><div class="stat-label">Distance</div><div class="stat-num">{{ activity.distance_km }} km</div></div>
+  <div class="stat"><div class="stat-label">Time</div><div class="stat-num">{{ activity.hours_display }}</div></div>
+  <div class="stat"><div class="stat-label">Pace</div><div class="stat-num">{{ activity.pace }} /km</div></div>
+  <div class="stat"><div class="stat-label">Elev gain</div><div class="stat-num">{{ activity.elev_gain_m }} m</div></div>
+  <div class="stat"><div class="stat-label">NGP</div><div class="stat-num">{{ activity.ngp_display }} /km</div></div>
+  <div class="stat"><div class="stat-label">rTSS</div><div class="stat-num">{{ activity.rtss_display }}</div></div>
+</div>
+
+<div class="card">
+  <h2>Night fade</h2>
+  {% if activity.has_quarters %}
+  <div class="fade-strip">
+    {% for q in activity.quarters %}
+    <div class="fade-col">
+      <div class="fade-bar-wrap"><div class="fade-bar {{ q.slow_class }}" style="height: {{ q.height_pct }}%"></div></div>
+      <div class="fade-q">Q{{ loop.index }}</div>
+      <div class="fade-pace">{{ q.ngp_display }} /km</div>
+      <div class="fade-vert">{{ q.vert_m }} m vert</div>
+    </div>
+    {% endfor %}
+  </div>
+  <p>First half <strong>{{ activity.first_half_display }} /km</strong> · Second half <strong>{{ activity.second_half_display }} /km</strong></p>
+  <p>Fade: <strong>{{ activity.fade_pct }}%</strong> (second-half NGP vs first-half NGP)</p>
+  {% if activity.fade_start_hour %}<p>Fade starts: hour {{ activity.fade_start_hour }} of the run — the first quarter more than 10% slower than your fastest quarter.</p>{% endif %}
+  <p class="muted">Quarter paces are grade-adjusted (Minetti 2002): a slow quarter on a climb is terrain, not fade. Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
+  {% else %}
+  <p class="muted">No fade data for this run — quarters show on runs over 50 km or 6 hours with timestamps. Runs uploaded before this update show "—" too.</p>
+  {% endif %}
+</div>
+
+{% if activity.is_multi_day %}
+<div class="card">
+  <h2>Per-day breakdown</h2>
+  {% if activity.day_chunks_estimated %}
+  <p class="muted">Estimated split: this run was imported before per-day data was stored, so distance and stress are split by time across the days it spans.</p>
+  {% endif %}
+  <table>
+    <tr><th>Day</th><th>Date</th><th>Time</th><th>Distance</th><th>NGP</th><th>Vert</th><th>TSS</th><th>Fade vs day 1</th></tr>
+    {% for d in activity.day_chunks %}
+    <tr><td>Day {{ loop.index }}</td><td>{{ d.date }}</td><td>{{ d.hours }} h</td><td>{{ d.km }} km</td><td>{{ d.ngp_display }} /km</td><td>{{ d.vert_m if d.vert_m is not none else '—' }} m</td><td>{{ d.tss_display }}</td><td>{{ d.fade_display }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if activity.day_chunks_estimated %}
+  <p class="muted">Stress (TSS) is spread across the days the race actually spans, so one race cannot spike a single day in your fitness chart. This split assumes even effort across the race — it is an estimate.</p>
+  {% else %}
+  <p class="muted">Stress (TSS) is spread across the days the race actually spans, so one race cannot spike a single day in your fitness chart. Per-day TSS here uses each day's own pace.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Fuel log</h2>
+  <p class="muted">Targets: {{ fuel_targets.carbs_g | round(0) | int }}g carbs, {{ fuel_targets.sodium_mg | round(0) | int }}mg sodium, {{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}oz fluid per hour — set them on the dashboard.</p>
+  {% if fuel_missed %}
+    <p class="flag">Missed fuel hours: {% for r in fuel_missed %}hours {{ r.start }}{% if r.end != r.start %}-{{ r.end }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} (0g carbs logged)</p>
+  {% elif fuel_all_hit %}
+    <p class="good">Every hour hit the carb target.</p>
+  {% endif %}
+  {% if fuel_rows %}
+  <div class="fuel-strip-label">Carbs per hour vs target</div>
+  <div class="fuel-strip">
+    {% for row in fuel_rows %}
+    <div class="fuel-bar {% if not row.has_log %}missed{% elif row.carbs_pct < 100 %}short{% endif %}" style="height: {{ [row.carbs_pct, 100] | min }}%" title="Hour {{ row.hour }}: {{ row.carbs_g or 0 }}g carbs ({{ row.carbs_pct }}% of target)"></div>
+    {% endfor %}
+  </div>
+  <div class="fuel-strip-label">Sodium per hour vs target</div>
+  <div class="fuel-strip">
+    {% for row in fuel_rows %}
+    <div class="fuel-bar {% if not row.has_log %}missed{% elif row.sodium_pct < 100 %}short{% endif %}" style="height: {{ [row.sodium_pct, 100] | min }}%" title="Hour {{ row.hour }}: {{ row.sodium_mg or 0 }}mg sodium ({{ row.sodium_pct }}% of target)"></div>
+    {% endfor %}
+  </div>
+  <form action="/activities/{{ activity.id }}/fuel" method="post">
+    <table>
+      <tr><th>Hour</th><th>Carbs (g)</th><th>Sodium (mg)</th><th>Fluid (ml)</th><th>Notes</th><th>vs target</th><th></th></tr>
+      {% for row in fuel_rows %}
+      <tr>
+        <td>{{ row.hour }}</td>
+        <td><input type="number" name="carbs_{{ row.hour }}" value="{{ row.carbs_g if row.carbs_g is not none else '' }}" min="0" step="1"></td>
+        <td><input type="number" name="sodium_{{ row.hour }}" value="{{ row.sodium_mg if row.sodium_mg is not none else '' }}" min="0" step="1"></td>
+        <td><input type="number" name="fluid_{{ row.hour }}" value="{{ row.fluid_ml if row.fluid_ml is not none else '' }}" min="0" step="1"></td>
+        <td><input type="text" name="notes_{{ row.hour }}" value="{{ row.notes }}"></td>
+        <td class="muted">{% if row.has_log %}{{ row.carbs_pct }}% carbs · {{ row.sodium_pct }}% sodium{% else %}—{% endif %}</td>
+        <td>
+          <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="310" data-fluid="0">+Tailwind</button>
+          <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="0" data-fluid="0">+Gel</button>
+          <button type="button" class="btn-secondary preset" data-carbs="39" data-sodium="0" data-fluid="355">+Coke</button>
+          <button type="button" class="btn-secondary preset" data-carbs="0" data-sodium="0" data-fluid="500">+Water</button>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p><button type="submit">Save fuel log</button></p>
+  </form>
+  <p class="muted">Presets add to the hour: Tailwind scoop = 25g carbs / 310mg sodium; gel = 25g carbs; Coke 12oz = 39g carbs / 355ml; water = 500ml. Log after the run, one row per hour.</p>
+  {% else %}
+  <p class="muted">No fuel log for this run — it has no recorded duration, so there are no hours to log.</p>
+  {% endif %}
+</div>
+<script>
+document.querySelectorAll('.preset').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const row = btn.closest('tr');
+    const add = (name, val) => {
+      const input = row.querySelector(`input[name^="${name}_"]`);
+      if (!input || !val) return;
+      input.value = (parseFloat(input.value) || 0) + val;
+    };
+    add('carbs', parseFloat(btn.dataset.carbs));
+    add('sodium', parseFloat(btn.dataset.sodium));
+    add('fluid', parseFloat(btn.dataset.fluid));
+  });
+});
+</script>
+{% endblock %}
