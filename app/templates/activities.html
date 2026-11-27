@@ -5,9 +5,9 @@
 <div class="card">
   {% if activities %}
   <table>
-    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Pace</th><th>Elev gain</th></tr>
+    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Pace</th><th>NGP</th><th>rTSS</th><th>Elev gain</th></tr>
     {% for a in activities %}
-    <tr><td>{{ a.start_time[:10] }}</td><td>{{ a.distance_km }} km</td><td>{{ (a.duration_s/3600)|round(1) }} h</td><td>{{ a.pace }} /km</td><td>{{ a.elev_gain_m }} m</td></tr>
+    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.pace }} /km</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td><td>{{ a.elev_gain_m }} m</td></tr>
     {% endfor %}
   </table>
   {% else %}

@@ -15,9 +15,28 @@
   <h2>Upload a run</h2>
   {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
   <form action="/upload" method="post" enctype="multipart/form-data">
-    <input type="file" name="file" accept=".gpx" required>
+    <label class="btn" for="file">Choose a run file</label>
+    <input type="file" id="file" name="file" accept=".gpx,.fit" required>
+    <span id="fileName" class="muted file-name">No file chosen</span>
     <button type="submit">Upload</button>
   </form>
+</div>
+<div class="card">
+  <h2>COROS watch</h2>
+  {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
+  {% if coros_connected %}
+    <p class="good">✓ Connected to your COROS account.</p>
+    {% if coros_last_sync %}<p class="muted">Last sync: {{ coros_last_sync[:10] }}</p>{% endif %}
+    <form action="/coros/sync" method="post">
+      <button type="submit">Sync now</button>
+    </form>
+    <form action="/coros/disconnect" method="post">
+      <button type="submit" class="btn-secondary">Disconnect</button>
+    </form>
+  {% else %}
+    <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Ultra Dash never sees your password.</p>
+    <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
+  {% endif %}
 </div>
 <div class="card">
   <h2>Taper guidance</h2>
@@ -46,6 +65,31 @@
 </div>
 
 <div class="card">
+  <h2>Threshold pace</h2>
+  <form action="/threshold-pace" method="post">
+    <label for="threshold_pace">Threshold pace (min/km)</label>
+    <input type="text" id="threshold_pace" name="threshold_pace" value="{{ threshold_pace_display or '' }}" placeholder="4:30" inputmode="numeric">
+    <button type="submit">Save</button>
+  </form>
+  {% if threshold_pace_display %}
+    <p class="muted">Current threshold: <strong>{{ threshold_pace_display }} /km</strong> — this powers your Training Stress Score, fitness, fatigue and form (coming next).</p>
+  {% else %}
+    <p class="muted">Set your threshold pace — roughly your fastest pace you can hold for about an hour, or your 10K race pace. It powers your Training Stress Score, fitness, fatigue and form (coming next). Leave blank and save to clear it.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Performance management</h2>
+  {% if pmc %}
+    <p>Fitness (CTL) <strong>{{ pmc.ctl }}</strong> · Fatigue (ATL) <strong>{{ pmc.atl }}</strong> · Form (TSB) <strong>{{ pmc.tsb }}</strong></p>
+    <p class="muted">{% if pmc.tsb > 5 %}Fresh — a good day for a hard effort.{% elif pmc.tsb < -10 %}Deep in the hole — back off.{% else %}Neutral form — train as planned.{% endif %}</p>
+    <canvas id="pmcChart"></canvas>
+  {% else %}
+    <p class="muted">Set your threshold pace and upload runs to build your fitness / fatigue / form chart. It takes about 6 weeks of training to fill in.</p>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>Share my profile</h2>
   {% if share_url %}
     <p class="muted">Anyone with this link can see your training — read-only, your email stays hidden.</p>
@@ -66,7 +110,7 @@
 <div class="card">
   <h2>Overtraining alerts</h2>
   {% if alerts %}
-    {% for a in alerts %}<p class="{{ 'flag' if a.severity == 'high' else 'warn' }}">⚠️ {{ a.message }}</p>{% endfor %}
+    {% for a in alerts %}<p class="flag">⚠️ {{ a.message }}</p>{% endfor %}
   {% else %}<p class="good">✓ Workload looks steady — no alerts.</p>{% endif %}
 </div>
 
@@ -123,18 +167,26 @@
 <div class="card">
   <h2>Recent activities</h2>
   <table>
-    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th></tr>
+    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th><th>NGP</th><th>rTSS</th></tr>
     {% for a in activities %}
-    <tr><td>{{ a.start_time[:10] }}</td><td>{{ a.distance_km }} km</td><td>{{ (a.duration_s/3600)|round(1) }} h</td><td>{{ a.elev_gain_m }} m</td></tr>
+    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td></tr>
     {% endfor %}
   </table>
   <p><a href="/activities" style="color:#4dabf7;">See all activities →</a></p>
 </div>
 
 <script>
+const fileInput = document.getElementById('file');
+if (fileInput) {
+  fileInput.addEventListener('change', () => {
+    document.getElementById('fileName').textContent = fileInput.files[0] ? fileInput.files[0].name : 'No file chosen';
+  });
+}
+
 const weekly = {{ weekly | tojson }};
 const rolling = {{ rolling | tojson }};
 const weeklyDetail = {{ weekly_detail | tojson }};
+const pmcSeries = {{ pmc.series | tojson if pmc else '[]' }};
 
 function showWeek(i) {
   const w = weeklyDetail[i];
@@ -159,5 +211,18 @@ new Chart(document.getElementById('rollingChart'), {
   options: { plugins: { legend: { display: false } },
     scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
 });
+
+if (pmcSeries.length) {
+  new Chart(document.getElementById('pmcChart'), {
+    type: 'line',
+    data: { labels: pmcSeries.map(p => p.date),
+      datasets: [
+        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#4dabf7', tension: 0.2 },
+        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#ffa94d', tension: 0.2 },
+      ] },
+    options: { plugins: { legend: { labels: { color: '#999' } } },
+      scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
+  });
+}
 </script>
 {% endblock %}

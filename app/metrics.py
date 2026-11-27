@@ -1,13 +1,14 @@
 """Ultra-specific training metrics. Pure functions: activity dicts in, results out.
 No database, no web code here — that keeps every function trivially testable."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
 
 def format_pace(duration_s, distance_km):
-    """Pace as M:SS per km, or '—' when there is no distance to divide by."""
-    if not distance_km:
+    """Pace as M:SS per km, or '—' when there is no pace to show
+    (no distance, or a run with no recorded duration)."""
+    if not distance_km or not duration_s:
         return "—"
     total_seconds = duration_s / distance_km
     minutes = int(total_seconds // 60)
@@ -16,6 +17,13 @@ def format_pace(duration_s, distance_km):
         minutes += 1
         seconds = 0
     return f"{minutes}:{seconds:02d}"
+
+
+def _dated(activities):
+    """Activities with a usable start_time. Rows imported before the
+    timestamp fallback (start_time NULL) are skipped by every metric
+    instead of crashing the dashboard."""
+    return [a for a in activities if a.get("start_time")]
 
 
 def dashboard_stats(activities, today=None):
@@ -28,7 +36,7 @@ def dashboard_stats(activities, today=None):
 
     def km_between(start, end):
         total = 0.0
-        for a in activities:
+        for a in _dated(activities):
             day = datetime.fromisoformat(a["start_time"]).date()
             if start <= day < end:
                 total += a["distance_km"]
@@ -37,7 +45,7 @@ def dashboard_stats(activities, today=None):
     this_week = km_between(monday, today + timedelta(days=1))
     last_week = km_between(last_monday, monday)
     change_pct = round((this_week - last_week) / last_week * 100, 1) if last_week > 0 else None
-    longest = max(activities, key=lambda a: a["distance_km"], default=None)
+    longest = max(_dated(activities), key=lambda a: a["distance_km"], default=None)
     return {
         "this_week_km": round(this_week, 1),
         "last_week_km": round(last_week, 1),
@@ -72,6 +80,7 @@ def weekly_heatmap(activities, weeks=16, today=None):
     """Daily km grouped into Mon–Sun weeks for a GitHub-style heatmap.
     Returns {"weeks": [[{date, km, level} x7] ...], "max_km": float}.
     Level 0 is a rest day; 1–4 are quartiles of the biggest day."""
+    activities = _dated(activities)
     if today is None:
         today = date.today()
     monday = today - timedelta(days=today.weekday())
@@ -101,6 +110,7 @@ def weekly_heatmap(activities, weeks=16, today=None):
 def weekly_detail(activities):
     """Runs grouped by ISO week, ascending — same order as weekly_load,
     so the chart's bar index lines up with this list."""
+    activities = _dated(activities)
     by_week = defaultdict(list)
     for a in activities:
         dt = datetime.fromisoformat(a["start_time"])
@@ -118,6 +128,7 @@ def weekly_detail(activities):
 
 def weekly_load(activities):
     """Group activities by ISO week -> km and hours (time on feet)."""
+    activities = _dated(activities)
     weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})
     for a in activities:
         dt = datetime.fromisoformat(a["start_time"])
@@ -131,6 +142,7 @@ def weekly_load(activities):
     ]
 def detect_back_to_backs(activities, threshold_km=25):
     """Find pairs of long runs on consecutive days — the bread and butter of ultra training."""
+    activities = _dated(activities)
     by_date = defaultdict(list)
     for a in activities:
         day = datetime.fromisoformat(a["start_time"]).date()
@@ -153,6 +165,7 @@ def detect_back_to_backs(activities, threshold_km=25):
     return pairs
 def rolling_7day(activities):
     """For each date, sum km over the trailing 7 days — your workload trend line."""
+    activities = _dated(activities)
     by_date = defaultdict(float)
     for a in activities:
         day = datetime.fromisoformat(a["start_time"]).date()
@@ -189,6 +202,7 @@ def detect_spikes(weekly, threshold_pct=30):
 def taper_score(activities, race_date):
     """Compare the 3 weeks before race_date against the 3 weeks before that.
     A real taper shows a clear volume drop; this returns the % reduction."""
+    activities = _dated(activities)
     race_day = datetime.fromisoformat(race_date).date()
     taper_start = race_day - timedelta(weeks=3)
     base_start = race_day - timedelta(weeks=6)
@@ -219,6 +233,7 @@ def taper_guidance(activities, race_date, today=None):
     counts the taper days that have actually happened so far, and compares
     them against the same number of days in the 3 weeks before that.
     """
+    activities = _dated(activities)
     race_day = datetime.fromisoformat(race_date).date()
     if today is None:
         today = date.today()
@@ -280,6 +295,7 @@ def acute_chronic_ratio(activities, today=None):
     climbing fast, above 1.5 is the danger zone. Returns None when there
     is no training in the last 4 weeks to compare against.
     """
+    activities = _dated(activities)
     if today is None:
         today = date.today()
 
@@ -314,3 +330,120 @@ def overtraining_alerts(activities, today=None):
         alerts.append({"type": "spike", "severity": severity,
             "message": f"{s['week']}: +{s['jump_pct']}% jump ({s['prev_km']} -> {s['km']} km) in one week."})
     return alerts
+
+
+def normalized_graded_pace(points):
+    """Normalized Graded Pace (seconds per km) from per-point GPX data.
+
+    Same idea as cycling's Normalized Power, applied to running speed:
+    take the 30-second rolling average of speed, raise each value to the
+    4th power, average (time-weighted), take the 4th root. Hard surges
+    count more than easy coasting, so NGP is faster than plain average
+    pace on a variable run and equals it on a perfectly steady one.
+    The rolling window is a sliding window, so this stays linear even
+    on a 100-miler with a point per second. Returns None when there is
+    too little data to compute it.
+    """
+    if not points or len(points) < 2:
+        return None
+    segments = []  # (t_start, t_end, speed_km_per_s)
+    for a, b in zip(points, points[1:]):
+        dt = b["t"] - a["t"]
+        if dt <= 0:
+            continue
+        dd = b["dist_km"] - a["dist_km"]
+        if dd < 0:
+            continue
+        segments.append((a["t"], b["t"], dd / dt))
+    if not segments:
+        return None
+    window = deque()  # entries [s0, s1, speed]; s0 already clipped to the window start
+    win_num = 0.0  # sum(speed * overlap) inside the window
+    win_den = 0.0  # sum(overlap) inside the window
+    fourth_sum = 0.0
+    total_time = 0.0
+    for (t0, t1, sp) in segments:
+        win_start = t1 - 30
+        while window and window[0][1] <= win_start:
+            s0, s1, osp = window.popleft()
+            win_num -= osp * (s1 - s0)
+            win_den -= s1 - s0
+        if window and window[0][0] < win_start:
+            trim = win_start - window[0][0]
+            window[0][0] = win_start
+            win_num -= window[0][2] * trim
+            win_den -= trim
+        lo = max(t0, win_start)
+        if t1 > lo:
+            window.append([lo, t1, sp])
+            win_num += sp * (t1 - lo)
+            win_den += t1 - lo
+        if win_den <= 0:
+            continue
+        rolling = win_num / win_den
+        fourth_sum += (rolling ** 4) * (t1 - t0)
+        total_time += t1 - t0
+    if total_time <= 0:
+        return None
+    ngp_speed = (fourth_sum / total_time) ** 0.25  # km/s
+    if ngp_speed <= 0:
+        return None
+    return 1 / ngp_speed  # seconds per km
+
+
+def rtss(duration_s, ngp_s_per_km, threshold_s_per_km):
+    """Running Training Stress Score for one activity.
+
+    rTSS = IF^2 x hours x 100, where IF = threshold pace / NGP
+    (a pace ratio: a faster-than-threshold NGP gives IF > 1). One hour
+    exactly at threshold pace scores 100. Returns None without a
+    threshold pace or an NGP.
+    """
+    if not duration_s or not ngp_s_per_km or not threshold_s_per_km:
+        return None
+    intensity_factor = threshold_s_per_km / ngp_s_per_km
+    return round(intensity_factor ** 2 * (duration_s / 3600) * 100, 1)
+
+
+def pmc(activities, today=None):
+    """Performance Management Chart: CTL (fitness), ATL (fatigue), TSB (form).
+
+    Daily TSS comes from each activity's rTSS (slice 9). CTL is the
+    42-day exponentially weighted moving average of daily TSS, ATL the
+    7-day one, TSB = CTL - ATL. Days with no run count as 0 TSS.
+    Starts at 0 on the first logged day, so it takes ~6 weeks to fill
+    in — same as TrainingPeaks. Returns None when no activity has an rTSS.
+    """
+    daily = {}
+    for a in activities:
+        if a.get("rtss") is None or not a.get("start_time"):
+            continue
+        day = a["start_time"][:10]
+        daily[day] = daily.get(day, 0) + a["rtss"]
+    if not daily:
+        return None
+    if today is None:
+        today = date.today()
+    first = min(date.fromisoformat(d) for d in daily)
+    ctl = 0.0
+    atl = 0.0
+    series = []
+    day = first
+    while day <= today:
+        tss = daily.get(day.isoformat(), 0.0)
+        ctl += (tss - ctl) / 42
+        atl += (tss - atl) / 7
+        series.append({
+            "date": day.isoformat(),
+            "ctl": round(ctl, 1),
+            "atl": round(atl, 1),
+            "tsb": round(ctl - atl, 1),
+        })
+        day += timedelta(days=1)
+    latest = series[-1]
+    return {
+        "ctl": latest["ctl"],
+        "atl": latest["atl"],
+        "tsb": latest["tsb"],
+        "series": series[-90:],
+    }

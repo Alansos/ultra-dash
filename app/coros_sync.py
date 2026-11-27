@@ -1,0 +1,284 @@
+"""COROS sync: pull recent activities from the user's COROS account via
+the MCP server and import them through the same pipeline as a manual
+FIT upload (parse_fit -> NGP/rTSS -> insert_activity).
+
+Flow (manual "Sync now" button; no background polling yet):
+  1. Load the stored connection; refresh the access token if it is
+     expired (COROS rotates the refresh token on every refresh).
+  2. List activities in the window since the last sync (first sync: the
+     last 30 days), in 7-day chunks, via querySportRecords. A failed
+     list call ends the sync: with no list there is nothing to download.
+  3. For each listed activity: skip it with no download at all when
+     coros_<labelId>.fit is already imported (that is what saves the
+     50-file daily quota). Otherwise download its FIT file by
+     labelId+sportType and import it. One bad download does not abort
+     the sync: it counts as failed, records the error, and the sync
+     moves on to the next activity. At most 40 downloads per sync, so
+     a manual retry the same day still works.
+  4. The filename is coros_<labelId>.fit, so a second sync of the same
+     activity is a no-op: INSERT OR IGNORE + an explicit filename check
+     count it as "skipped", never a duplicate row.
+
+Do NOT download by date range: downloadActivityFitFiles with
+startDate/endDate fails live on COROS's side with a "tool call
+anomalies detected" error (seen for both 30-day and 7-day ranges,
+2026-11-27). The list-then-download-by-labelId flow is the only
+download path that works live.
+
+Token storage is plaintext SQLite (see app/db.py) - a known limitation,
+not production-hardened. Tokens are never rendered in templates or logs.
+"""
+
+import secrets
+import tempfile
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from app import db
+from app.coros_mcp import MAX_FILES_PER_SYNC, CorosMcpClient, CorosMcpError
+from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
+from app.fit_parser import parse_fit
+from app.metrics import normalized_graded_pace, rtss
+
+UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
+
+FIRST_SYNC_DAYS = 30
+CHUNK_DAYS = 7
+LIST_LIMIT = 20  # querySportRecords default; the proven live call used 20
+DOWNLOAD_LIMIT = 5  # one activity has one FIT file; 5 leaves headroom
+
+
+class CorosNotConnected(Exception):
+    """The user has not connected a COROS account (yet)."""
+
+
+class CorosSyncError(Exception):
+    """The sync could not run (auth dead, COROS unreachable, ...)."""
+
+
+def _ensure_access_token(connection, http_client=None):
+    """Return a valid access token, refreshing first if it is expired.
+    Saves rotated tokens. Raises CorosSyncError when refresh fails."""
+    tokens = {
+        "access_token": connection["access_token"],
+        "refresh_token": connection.get("refresh_token"),
+        "expires_at": connection.get("expires_at"),
+    }
+    if not token_expired(tokens):
+        return tokens["access_token"]
+    if not tokens["refresh_token"]:
+        raise CorosSyncError(
+            "Your COROS connection expired and there is no refresh token - "
+            "please reconnect your account.")
+    try:
+        fresh = refresh_tokens(connection["client_id"], tokens["refresh_token"],
+                               http_client=http_client)
+    except CorosOAuthError as exc:
+        raise CorosSyncError(
+            f"Could not refresh your COROS login ({exc}) - please reconnect "
+            "your account.") from exc
+    db.save_coros_connection(connection["user_id"], fresh,
+                             connection["client_id"], connection.get("redirect_uri"))
+    return fresh["access_token"]
+
+
+def _sync_window(connection, today, days=FIRST_SYNC_DAYS):
+    """(start, end) dates for this sync. First sync: the last `days` days.
+    Later syncs: from the day after the last sync, so nothing is missed."""
+    end = today
+    last = connection.get("last_synced_at")
+    if last:
+        try:
+            start = datetime.fromisoformat(last).date() + timedelta(days=1)
+        except ValueError:
+            start = end - timedelta(days=days)
+        if start > end:
+            start = end
+    else:
+        start = end - timedelta(days=days)
+    return start, end
+
+
+def _chunks(start, end, chunk_days=CHUNK_DAYS):
+    """Split a date range into chunk_days-long (start, end) pairs."""
+    cursor = start
+    while cursor <= end:
+        chunk_end = min(cursor + timedelta(days=chunk_days - 1), end)
+        yield cursor, chunk_end
+        cursor = chunk_end + timedelta(days=1)
+
+
+def _enrich_with_metrics(parsed, threshold_s_per_km):
+    """Same NGP/rTSS computation as the manual upload route."""
+    ngp = normalized_graded_pace(parsed.get("points") or [])
+    parsed["ngp_s_per_km"] = ngp
+    parsed["rtss"] = rtss(parsed["duration_s"], ngp, threshold_s_per_km)
+    return parsed
+
+
+def _filename_for(label_id, parsed):
+    """Stable filename so re-syncs dedupe: prefer the COROS activity id,
+    fall back to the run's start time."""
+    if label_id:
+        return f"coros_{label_id}.fit"
+    slug = parsed["start_time"].replace("-", "").replace(":", "")[:15]
+    return f"coros_{slug}.fit"
+
+
+def _import_fit_file(user_id, threshold_s_per_km, filename, data):
+    """Write FIT bytes to uploads, parse, enrich, insert. Returns
+    'imported', 'skipped' (already in the DB), or 'failed'."""
+    existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
+    if filename in existing:
+        return "skipped"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = UPLOAD_DIR / f".coros-tmp-{secrets.token_hex(8)}.fit"
+    tmp.write_bytes(data)
+    try:
+        parsed = parse_fit(str(tmp))
+    except ValueError:
+        tmp.unlink(missing_ok=True)
+        return "failed"
+    filename = _filename_for(None, parsed) if filename is None else filename
+    dest = UPLOAD_DIR / filename
+    if filename in existing:
+        tmp.unlink(missing_ok=True)
+        return "skipped"
+    tmp.replace(dest)  # replace, not rename: on Windows rename() fails when
+    # the target already exists (e.g. re-sync after deleting the DB while
+    # the file is still in uploads/); replace() overwrites on both platforms.
+    try:
+        _enrich_with_metrics(parsed, threshold_s_per_km)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        return "failed"
+    db.insert_activity(filename, parsed, user_id)
+    return "imported"
+
+
+def sync_recent_activities(user_id, client_factory=None, http_client=None,
+                           days=FIRST_SYNC_DAYS, max_files=MAX_FILES_PER_SYNC,
+                           today=None):
+    """Sync the user's recent COROS activities. Returns a summary dict:
+    {"imported": n, "skipped": n, "failed": n, "errors": [str, ...]}.
+
+    client_factory(access_token) -> an object with initialize(),
+    list_activities(start_date, end_date, limit),
+    download_fit_files(label_id, sport_type, limit) and
+    download_file_bytes(url). Tests inject a fake; the default builds a
+    real CorosMcpClient. Raises CorosNotConnected when no COROS account
+    is linked, CorosSyncError when auth is dead or COROS is unreachable.
+    """
+    from app.auth import get_user_by_id
+
+    if today is None:
+        today = date.today()
+    connection = db.get_coros_connection(user_id)
+    if connection is None:
+        raise CorosNotConnected("Connect your COROS account first.")
+    user = get_user_by_id(user_id)
+    if user is None:
+        raise CorosSyncError("User not found.")
+    threshold = user.get("threshold_pace_s_per_km")
+
+    access_token = _ensure_access_token(connection, http_client=http_client)
+    if client_factory is None:
+        def client_factory(token, _http_client=http_client):
+            return CorosMcpClient(token, http_client=_http_client)
+    client = client_factory(access_token)
+
+    summary = {"imported": 0, "skipped": 0, "failed": 0, "errors": []}
+    start, end = _sync_window(connection, today, days=days)
+    existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
+    downloads = 0
+    try:
+        client.initialize()
+        for chunk_start, chunk_end in _chunks(start, end):
+            if downloads >= max_files:
+                break
+            try:
+                records = client.list_activities(
+                    start_date=chunk_start.strftime("%Y%m%d"),
+                    end_date=chunk_end.strftime("%Y%m%d"),
+                    limit=LIST_LIMIT,
+                )
+            except CorosMcpError as exc:
+                summary["errors"].append(str(exc))
+                break
+            for record in records:
+                if downloads >= max_files:
+                    break
+                label_id = record.get("label_id")
+                if not label_id:
+                    # Without an id there is nothing to download by, and
+                    # the date-range download path is broken on COROS's
+                    # side, so this record cannot be imported at all.
+                    summary["failed"] += 1
+                    summary["errors"].append(
+                        "COROS listed an activity with no id; skipping it.")
+                    continue
+                filename = f"coros_{label_id}.fit"
+                if filename in existing:
+                    # Already imported: skip the download entirely, which
+                    # is what saves the 50-file daily quota.
+                    summary["skipped"] += 1
+                    continue
+                try:
+                    files = client.download_fit_files(
+                        label_id=label_id,
+                        sport_type=record.get("sport_type"),
+                        limit=DOWNLOAD_LIMIT,
+                    )
+                except CorosMcpError as exc:
+                    summary["failed"] += 1
+                    summary["errors"].append(str(exc))
+                    continue
+                downloads += 1
+                if not files:
+                    summary["failed"] += 1
+                    summary["errors"].append(
+                        f"COROS returned no FIT file for activity {label_id}.")
+                    continue
+                item = files[0]
+                data = item.get("data")
+                if data is None and item.get("url"):
+                    try:
+                        data = client.download_file_bytes(item["url"])
+                    except CorosMcpError as exc:
+                        summary["failed"] += 1
+                        summary["errors"].append(str(exc))
+                        continue
+                if data is None:
+                    summary["failed"] += 1
+                    summary["errors"].append(
+                        "COROS returned a file with no data and no download link.")
+                    continue
+                outcome = _import_fit_file(user_id, threshold, filename, data)
+                summary[outcome] += 1
+                if outcome == "imported":
+                    existing.add(filename)
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+
+    if not summary["errors"]:
+        db.set_coros_last_synced(user_id, datetime.now(timezone.utc).isoformat())
+    return summary
+
+
+def sync_summary_text(summary):
+    """One line for the dashboard after a sync."""
+    parts = []
+    if summary["imported"]:
+        parts.append(f"{summary['imported']} new run{'s' if summary['imported'] != 1 else ''} from COROS")
+    if summary["skipped"]:
+        parts.append(f"{summary['skipped']} already imported")
+    if summary["failed"]:
+        parts.append(f"{summary['failed']} failed")
+    if not parts:
+        return "COROS sync: nothing new since your last sync."
+    text = "COROS sync: " + ", ".join(parts) + "."
+    if summary["errors"]:
+        text += " " + summary["errors"][0]
+    return text

@@ -48,7 +48,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-       "SELECT id, email, race_date, share_token, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -67,7 +67,7 @@ def get_user_by_id(user_id: int):
     """Return the user (id, email, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, race_date, share_token, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -102,7 +102,7 @@ def get_user_by_share_token(token: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, race_date, share_token, created_at FROM users WHERE share_token = ?",
+        "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE share_token = ?",
         (token,),
     ).fetchone()
     conn.close()
@@ -132,3 +132,50 @@ def set_race_date(user_id: int, race_date: str):
     conn.close()
     return get_user_by_id(user_id)
 
+
+def parse_threshold_pace(value: str):
+    """Parse a threshold pace into seconds per km, or None for empty input.
+
+    Accepts 'M:SS' (e.g. '4:30') or plain seconds (e.g. '270'). A trailing
+    '/km' is stripped. Raises ValueError on bad input or a pace outside
+    2:00–15:00 per km.
+    """
+    value = (value or "").strip()
+    if not value:
+        return None
+    if value.lower().endswith("/km"):
+        value = value[:-3].strip()
+    if ":" in value:
+        parts = value.split(":")
+        if len(parts) != 2:
+            raise ValueError(f"bad pace: {value!r}")
+        minutes, seconds = parts
+        try:
+            seconds_per_km = float(minutes) * 60 + float(seconds)
+        except ValueError:
+            raise ValueError(f"bad pace: {value!r}")
+        if float(seconds) >= 60:
+            raise ValueError(f"bad pace: {value!r}")
+    else:
+        try:
+            seconds_per_km = float(value)
+        except ValueError:
+            raise ValueError(f"bad pace: {value!r}")
+    if not 120 <= seconds_per_km <= 900:
+        raise ValueError(f"pace out of range (2:00-15:00/km): {value!r}")
+    return seconds_per_km
+
+
+def set_threshold_pace(user_id: int, value: str):
+    """Save the user's threshold pace (M:SS per km). Empty string clears it.
+    Returns the updated user, or None if the user doesn't exist.
+    Raises ValueError on a bad pace; the saved value is left unchanged."""
+    seconds_per_km = parse_threshold_pace(value)
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET threshold_pace_s_per_km = ? WHERE id = ?",
+        (seconds_per_km, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
