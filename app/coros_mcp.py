@@ -113,6 +113,8 @@ _KM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*km")
 _SLEEP_DATE_RE = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})")
 _SLEEP_HM_RE = re.compile(r"(\d+)\s*h(?:ours?)?\s*(\d+)?\s*m(?:in(?:utes?)?)?", re.I)
 _SLEEP_MIN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*min(?:utes?)?", re.I)
+_SLEEP_OVERVIEW_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_SLEEP_RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 
 
 def parse_sport_records(result):
@@ -303,7 +305,7 @@ def _night_from_dict(d):
     }
 
 
-def _nights_from_text(text):
+def _nights_from_generic_text(text):
     """Line-based fallback: a line with a date starts a night; later
     lines fill it until the next date line. Totals come from a line
     mentioning sleep/total (or the date line itself) with an Hh Mm or
@@ -349,6 +351,103 @@ def _nights_from_text(text):
             if n["total_minutes"] is not None or n["deep_minutes"] is not None]
 
 
+def _overview_minutes(line):
+    """One '8h 34min' / '58min' / '30 min' duration to whole minutes."""
+    hm = _SLEEP_HM_RE.search(line)
+    if hm:
+        return int(hm.group(1)) * 60 + int(hm.group(2) or 0)
+    min_m = _SLEEP_MIN_RE.search(line)
+    if min_m:
+        return round(float(min_m.group(1)))
+    return None
+
+
+def _nights_from_overview_text(text):
+    """Parse the querySleepOverview text summary (live shape, Nov 2026).
+
+    One block per day, dated by wake-up day: a line that is exactly a
+    YYYY-MM-DD date starts a block. Fields per block:
+      Sleep Score: N            (-1 means no score yet -> None)
+      Daily Sleep: 8h 34min (incl. naps)
+      Main Sleep (asleep): 8h 34min
+      Deep/Light/REM Sleep Ratio: N%
+      Awake Time: 30 min
+    total_minutes is Main Sleep (asleep) when present, else Daily Sleep
+    (a nap-only day has no Main Sleep block). Stage minutes are derived
+    from the whole-percent ratios against the main-asleep total, so they
+    are approximate to within a few minutes. avg_hr is not in this
+    shape. Blocks with no durations at all (e.g. 'Sleep detail for this
+    day is not available yet.') are dropped.
+    """
+    out = []
+    current = None
+
+    def flush():
+        nonlocal current
+        if current is None:
+            return
+        main = current.pop("_main")
+        daily = current.pop("_daily")
+        total = main if main is not None else daily
+        if total is None:
+            current = None
+            return
+        current["total_minutes"] = total
+        for stage in ("deep", "light", "rem"):
+            pct = current.pop(f"_{stage}_pct")
+            if main is not None and pct is not None:
+                current[f"{stage}_minutes"] = round(pct / 100 * main)
+        out.append(current)
+        current = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        date_m = _SLEEP_OVERVIEW_DATE_RE.match(line)
+        if date_m:
+            flush()
+            current = {"date": f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}",
+                       "total_minutes": None, "deep_minutes": None,
+                       "light_minutes": None, "rem_minutes": None,
+                       "awake_minutes": None, "avg_hr": None, "score": None,
+                       "_daily": None, "_main": None,
+                       "_deep_pct": None, "_light_pct": None, "_rem_pct": None}
+            continue
+        if current is None:
+            continue
+        low = line.lower()
+        if line.startswith("Sleep Score:"):
+            try:
+                score = int(line.split(":", 1)[1].strip())
+            except ValueError:
+                score = None
+            current["score"] = score if score is not None and score >= 0 else None
+        elif line.startswith("Daily Sleep:"):
+            current["_daily"] = _overview_minutes(line)
+        elif line.startswith("Main Sleep (asleep):"):
+            current["_main"] = _overview_minutes(line)
+        elif line.startswith("Awake Time:"):
+            current["awake_minutes"] = _overview_minutes(line)
+        elif "ratio:" in low:
+            pct_m = _SLEEP_RATIO_RE.search(line)
+            if pct_m:
+                for stage in ("deep", "light", "rem"):
+                    if stage in low:
+                        current[f"_{stage}_pct"] = float(pct_m.group(1))
+    flush()
+    return out
+
+
+def _nights_from_text(text):
+    """Text summary to night dicts: the querySleepOverview day-block
+    format first, the older generic line-based summary as a fallback
+    when the text has no overview day blocks."""
+    nights = _nights_from_overview_text(text)
+    if nights:
+        return nights
+    return _nights_from_generic_text(text)
+
+
+
 def _dedupe_nights(nights):
     """One row per date (first wins), oldest first."""
     seen = {}
@@ -358,15 +457,16 @@ def _dedupe_nights(nights):
 
 
 def parse_sleep_data(result):
-    """Parse a querySleepData tools/call result into night dicts.
+    """Parse a querySleepOverview tools/call result into night dicts.
 
-    COROS publishes no result shape for this tool (same as sport
-    records), so this is defensive in the same way: structuredContent
-    first, JSON text next, a line-based text summary last. Field names
-    are guessed from the usual COROS vocabulary; the first live sync
-    will confirm the real shape, and a miss here shows up as an empty
-    night list, never a crash.
-    """
+COROS publishes no result shape for this tool (same as sport
+records), so this is defensive in the same way: structuredContent
+first, JSON text next, a line-based text summary last. The text
+path parses the live overview format (confirmed Nov 2026): one
+block per day dated by wake-up day, with a sleep score, daily and
+main-sleep durations, and whole-percent stage ratios. A miss here
+shows up as an empty night list, never a crash.
+"""
     structured = _structured(result)
     nights = [_night_from_dict(d) for d in _find_records(structured)]
     nights = [n for n in nights if n]
@@ -598,7 +698,7 @@ class CorosMcpClient:
             args["startDate"] = start_date
         if end_date:
             args["endDate"] = end_date
-        return parse_sleep_data(self.call_tool("querySleepData", args))
+        return parse_sleep_data(self.call_tool("querySleepOverview", args))
 
     def download_fit_files(self, start_date=None, end_date=None,
                            label_id=None, sport_type=None, limit=5):

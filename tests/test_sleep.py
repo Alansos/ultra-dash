@@ -1,10 +1,12 @@
 """Tests for slice 19: sleep score from COROS.
 
-COROS publishes no result shape for querySleepData, so the parser is
-defensive (structured first, JSON text next, line-based text last) and
-every test here uses a plausible shape - the first live sync confirms
-the real one. No real COROS credentials anywhere: the sync runs against
-a fake MCP client.
+The slice-19 code called querySleepData, but a live probe (Nov 2026)
+proved that tool does not exist on COROS's server - the real tool is
+querySleepOverview, which returns plain text, one block per day dated
+by wake-up day. The overview-text tests below use the real probe output
+from Nov 20-27, 2026. The structured/JSON paths stay defensive and are
+still covered by the older tests. No real COROS credentials anywhere:
+the sync runs against a fake MCP client.
 """
 
 import time
@@ -136,6 +138,207 @@ def test_parse_sleep_dedupes_by_date_first_wins():
     ]))
     assert len(nights) == 1
     assert nights[0]["total_minutes"] == 400
+
+
+# Real querySleepOverview output, Nov 20-27, 2026 (live probe).
+_OVERVIEW_WEEK_TEXT = (
+    "Sleep Overview\n"
+    "========================\n"
+    "Note: each record below is dated by its wake-up day.\n"
+    "\n"
+    "2026-11-20\n"
+    "Sleep Score: 86\n"
+    "Daily Sleep: 8h 34min (incl. naps)\n"
+    "Main Sleep (asleep): 8h 34min\n"
+    "Main Sleep Period (incl. awake): 9h 4min\n"
+    "Sleep metrics scope: daily\n"
+    "Deep Sleep Ratio: 23%\n"
+    "Light Sleep Ratio: 55%\n"
+    "REM Ratio: 16%\n"
+    "Awake Ratio: 6%\n"
+    "Awake Time: 30 min\n"
+    "Awake Count (>5 min): 1\n"
+    "Main Sleep Window: 2026-11-19 18:06 - 2026-11-20 03:10\n"
+    "Naps Total: 0 min\n"
+    "\n"
+    "2026-11-21\n"
+    "Sleep Score: 59\n"
+    "Daily Sleep: 9h 26min (incl. naps)\n"
+    "Main Sleep (asleep): 8h 16min\n"
+    "Main Sleep Period (incl. awake): 8h 29min\n"
+    "Sleep metrics scope: daily\n"
+    "Deep Sleep Ratio: 11%\n"
+    "Light Sleep Ratio: 60%\n"
+    "REM Ratio: 26%\n"
+    "Awake Ratio: 3%\n"
+    "Awake Time: 13 min\n"
+    "Awake Count (>5 min): 0\n"
+    "Main Sleep Window: 2026-11-20 23:18 - 2026-11-21 07:47\n"
+    "Naps Total (asleep): 1h 10min\n"
+    "Naps Period (incl. awake): 1h 16min\n"
+    "Nap Window: 2026-11-21 22:34 - 2026-11-21 23:50\n"
+    "\n"
+    "2026-11-22\n"
+    "Sleep Score: -1\n"
+    "Daily Sleep: 2h 43min (incl. naps)\n"
+    "Sleep metrics scope: daily\n"
+    "Naps Total (asleep): 2h 43min\n"
+    "Naps Period (incl. awake): 2h 59min\n"
+    "Nap Window: 2026-11-22 20:18 - 2026-11-22 23:17\n"
+    "\n"
+    "2026-11-23\n"
+    "Sleep Score: -1\n"
+    "Daily Sleep: 58min (incl. naps)\n"
+    "Sleep metrics scope: daily\n"
+    "Naps Total (asleep): 58 min\n"
+    "Naps Period (incl. awake): 1h 32min\n"
+    "Nap Window: 2026-11-23 11:04 - 2026-11-23 12:36\n"
+    "\n"
+    "2026-11-24\n"
+    "Sleep Score: 64\n"
+    "Daily Sleep: 8h 20min (incl. naps)\n"
+    "Main Sleep (asleep): 7h 38min\n"
+    "Main Sleep Period (incl. awake): 7h 50min\n"
+    "Sleep metrics scope: daily\n"
+    "Deep Sleep Ratio: 22%\n"
+    "Light Sleep Ratio: 59%\n"
+    "REM Ratio: 16%\n"
+    "Awake Ratio: 3%\n"
+    "Awake Time: 12 min\n"
+    "Awake Count (>5 min): 0\n"
+    "Main Sleep Window: 2026-11-23 22:51 - 2026-11-24 06:41\n"
+    "Naps Total (asleep): 42 min\n"
+    "Naps Period (incl. awake): 46 min\n"
+    "Nap Window: 2026-11-24 13:18 - 2026-11-24 14:04\n"
+    "\n"
+    "2026-11-25\n"
+    "Sleep Score: 61\n"
+    "Daily Sleep: 5h 28min (incl. naps)\n"
+    "Main Sleep (asleep): 5h 4min\n"
+    "Main Sleep Period (incl. awake): 5h 21min\n"
+    "Sleep metrics scope: daily\n"
+    "Deep Sleep Ratio: 14%\n"
+    "Light Sleep Ratio: 66%\n"
+    "REM Ratio: 15%\n"
+    "Awake Ratio: 5%\n"
+    "Awake Time: 17 min\n"
+    "Awake Count (>5 min): 0\n"
+    "Main Sleep Window: 2026-11-24 20:38 - 2026-11-25 01:59\n"
+    "Naps Total (asleep): 24 min\n"
+    "Naps Period (incl. awake): 25 min\n"
+    "Nap Window: 2026-11-25 11:35 - 2026-11-25 12:00\n"
+    "\n"
+    "2026-11-26\n"
+    "Sleep Score: 0\n"
+    "Sleep detail for this day is not available yet.\n"
+    "\n"
+    "2026-11-27\n"
+    "Sleep Score: 55\n"
+    "Daily Sleep: 9h 7min (incl. naps)\n"
+    "Main Sleep (asleep): 9h 7min\n"
+    "Main Sleep Period (incl. awake): 9h 22min\n"
+    "Sleep metrics scope: daily\n"
+    "Deep Sleep Ratio: 19%\n"
+    "Light Sleep Ratio: 59%\n"
+    "REM Ratio: 19%\n"
+    "Awake Ratio: 3%\n"
+    "Awake Time: 15 min\n"
+    "Awake Count (>5 min): 0\n"
+    "Main Sleep Window: 2026-11-26 22:28 - 2026-11-27 07:50\n"
+    "Naps Total: 0 min\n"
+)
+
+
+def test_parse_sleep_overview_text():
+    nights = parse_sleep_data(_text_result(
+        "Sleep Overview\n"
+        "Note: each record below is dated by its wake-up day.\n"
+        "\n"
+        "2026-11-20\n"
+        "Sleep Score: 86\n"
+        "Daily Sleep: 8h 34min (incl. naps)\n"
+        "Main Sleep (asleep): 8h 34min\n"
+        "Deep Sleep Ratio: 23%\n"
+        "Light Sleep Ratio: 55%\n"
+        "REM Ratio: 16%\n"
+        "Awake Ratio: 6%\n"
+        "Awake Time: 30 min\n"
+        "Main Sleep Window: 2026-11-19 18:06 - 2026-11-20 03:10\n"
+        "\n"
+        "2026-11-21\n"
+        "Sleep Score: 59\n"
+        "Daily Sleep: 9h 26min (incl. naps)\n"
+        "Main Sleep (asleep): 8h 16min\n"
+        "Deep Sleep Ratio: 11%\n"
+        "Light Sleep Ratio: 60%\n"
+        "REM Ratio: 26%\n"
+        "Awake Time: 13 min\n"))
+    assert len(nights) == 2
+    assert nights[0]["date"] == "2026-11-20"  # oldest first
+    assert nights[0]["total_minutes"] == 514  # 8h 34min main sleep
+    assert nights[0]["deep_minutes"] == 118  # 23% of 514
+    assert nights[0]["light_minutes"] == 283  # 55% of 514
+    assert nights[0]["rem_minutes"] == 82  # 16% of 514
+    assert nights[0]["awake_minutes"] == 30
+    assert nights[0]["score"] == 86
+    assert nights[0]["avg_hr"] is None  # not in the overview shape
+    assert nights[1]["date"] == "2026-11-21"
+    assert nights[1]["total_minutes"] == 496  # 8h 16min
+    assert nights[1]["deep_minutes"] == 55  # 11% of 496
+    assert nights[1]["rem_minutes"] == 129  # 26% of 496
+    assert nights[1]["score"] == 59
+
+
+def test_parse_sleep_overview_nap_only_day():
+    nights = parse_sleep_data(_text_result(
+        "2026-11-22\n"
+        "Sleep Score: -1\n"
+        "Daily Sleep: 2h 43min (incl. naps)\n"
+        "Sleep metrics scope: daily\n"
+        "Naps Total (asleep): 2h 43min\n"))
+    assert len(nights) == 1
+    assert nights[0]["date"] == "2026-11-22"
+    assert nights[0]["total_minutes"] == 163  # daily sleep, no main block
+    assert nights[0]["score"] is None  # -1 means no score yet
+    assert nights[0]["deep_minutes"] is None
+    assert nights[0]["light_minutes"] is None
+    assert nights[0]["rem_minutes"] is None
+    assert nights[0]["awake_minutes"] is None
+
+
+def test_parse_sleep_overview_unavailable_day_skipped():
+    nights = parse_sleep_data(_text_result(
+        "2026-11-26\n"
+        "Sleep Score: 0\n"
+        "Sleep detail for this day is not available yet.\n"))
+    assert nights == []
+
+
+def test_parse_sleep_overview_full_week():
+    nights = parse_sleep_data(_text_result(_OVERVIEW_WEEK_TEXT))
+    assert [n["date"] for n in nights] == [
+        "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23",
+        "2026-11-24", "2026-11-25", "2026-11-27",
+    ]  # 8 blocks, 2026-11-26 has no durations and is dropped
+    by_date = {n["date"]: n for n in nights}
+    assert by_date["2026-11-20"]["total_minutes"] == 514
+    assert by_date["2026-11-20"]["score"] == 86
+    assert by_date["2026-11-21"]["total_minutes"] == 496
+    assert by_date["2026-11-21"]["score"] == 59
+    assert by_date["2026-11-22"]["total_minutes"] == 163
+    assert by_date["2026-11-22"]["score"] is None
+    assert by_date["2026-11-23"]["total_minutes"] == 58
+    assert by_date["2026-11-23"]["score"] is None
+    assert by_date["2026-11-24"]["total_minutes"] == 458  # 7h 38min
+    assert by_date["2026-11-24"]["deep_minutes"] == 101  # 22% of 458
+    assert by_date["2026-11-24"]["score"] == 64
+    assert by_date["2026-11-25"]["total_minutes"] == 304  # 5h 4min
+    assert by_date["2026-11-25"]["rem_minutes"] == 46  # 15% of 304
+    assert by_date["2026-11-25"]["score"] == 61
+    assert by_date["2026-11-27"]["total_minutes"] == 547  # 9h 7min
+    assert by_date["2026-11-27"]["deep_minutes"] == 104  # 19% of 547
+    assert by_date["2026-11-27"]["score"] == 55
+
 
 
 # ---------------------------------------------------------------------------
