@@ -28,6 +28,13 @@
     <button type="submit">Save</button>
   </form>
   <p class="muted">Paste your UltraSignup results page URL — find yourself on ultrasignup.com, open your results, copy the address. Your past races and upcoming events show on your public profile. Leave blank to remove it.</p>
+  <form action="/settings/ultrasignup-age-group" method="post">
+  <label for="ultrasignup_age_group">UltraSignup age group</label>
+  <input type="text" id="ultrasignup_age_group" name="ultrasignup_age_group" value="{{ stored_ultrasignup_age_group }}" maxlength="4" placeholder="M21">
+  <button type="submit">Save</button>
+</form>
+<p class="muted">Only needed if someone shares your name on UltraSignup — it picks your age-group block, e.g. M21. Leave blank otherwise.</p>
+  
 </div>
 <div class="card">
   <h2>Weekly email</h2>

@@ -34,13 +34,13 @@
   {% if ultrasignup_upcoming %}
   <p>Upcoming events</p>
   {% for e in ultrasignup_upcoming %}
-  <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}</p>
+  <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}{% if e.dnf %} - DNF{% endif %}</p>
   {% endfor %}
   {% endif %}
   {% if ultrasignup_past %}
   <p>Past races</p>
   {% for e in ultrasignup_past %}
-  <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}</p>
+ <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}{% if e.dnf %} - DNF{% endif %}</p>
   {% endfor %}
   {% endif %}
   {% if not ultrasignup_upcoming and not ultrasignup_past %}

@@ -11,7 +11,10 @@ import sqlite3
 from datetime import datetime
 
 from app.db import get_connection
-from app.ultrasignup import validate_ultrasignup_url
+from app.ultrasignup import (
+    validate_ultrasignup_age_group,
+    validate_ultrasignup_url,
+)
 
 
 def hash_password(password: str) -> str:
@@ -50,7 +53,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -69,7 +72,7 @@ def get_user_by_id(user_id: int):
     """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -168,7 +171,7 @@ def get_user_by_username(username: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, display_name, username, race_date, ultrasignup_url, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
+        "SELECT id, email, display_name, username, race_date, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
     ).fetchone()
     conn.close()
     return dict(row) if row else None
@@ -261,6 +264,23 @@ def set_ultrasignup_url(user_id: int, value: str):
     conn.commit()
     conn.close()
     return get_user_by_id(user_id)
+
+def set_ultrasignup_age_group(user_id: int, value: str):
+    """Save (or clear) the user's UltraSignup age-group code. Empty
+    string clears it. Raises ValueError when the code does not look
+    like an age group (see
+    app.ultrasignup.validate_ultrasignup_age_group). Returns the
+    updated user, or None if the user doesn't exist."""
+    code = validate_ultrasignup_age_group(value)
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET ultrasignup_age_group = ? WHERE id = ?",
+        (code, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
 
 
 def change_password(user_id: int, current_password: str, new_password: str,

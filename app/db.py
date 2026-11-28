@@ -61,6 +61,7 @@ def init_db():
     _migrate_users_email_opt_in()
     _migrate_race_plans()
     _migrate_users_ultrasignup_url()
+    _migrate_users_ultrasignup_age_group()
 
 
 def _migrate_users_display_name():
@@ -82,6 +83,18 @@ def _migrate_users_ultrasignup_url():
         conn.execute("ALTER TABLE users ADD COLUMN ultrasignup_url TEXT")
         conn.commit()
     conn.close()
+
+def _migrate_users_ultrasignup_age_group():
+    """Add the ultrasignup_age_group column to a pre-existing users
+    table. NULL means no age group set - the most recently active
+    person with that name is used instead."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "ultrasignup_age_group" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN ultrasignup_age_group TEXT")
+        conn.commit()
+    conn.close()
+
 
 def _migrate_activities_feel_notes():
     """Add the slice-18 feel + notes columns to a pre-existing

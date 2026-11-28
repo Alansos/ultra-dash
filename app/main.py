@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
@@ -754,9 +754,11 @@ def public_profile(request: Request, username: str):
     viewer = current_user(request)
     is_own = viewer is not None and viewer["id"] == user["id"]
     ultrasignup_url = user.get("ultrasignup_url") or ""
-    ultrasignup = (get_ultrasignup_results(ultrasignup_url)
-                  if ultrasignup_url
-                  else {"past": [], "upcoming": [], "error": None})
+    ultrasignup_age_group = user.get("ultrasignup_age_group") or ""
+    ultrasignup = (get_ultrasignup_results(
+                        ultrasignup_url, age_group=ultrasignup_age_group or None)
+                    if ultrasignup_url
+                    else {"past": [], "upcoming": [], "error": None})
     return templates.TemplateResponse(request, "profile.html", {
         "profile_name": display_name_for(user),
         "profile_username": user.get("username"),
@@ -837,6 +839,7 @@ def settings_page(request: Request):
         "stored_display_name": user.get("display_name") or "",
         "stored_username": username,
         "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
+        "stored_ultrasignup_age_group": user.get("ultrasignup_age_group") or "",
         "profile_url": f"/u/{username}" if username else None,
         "email_opt_in": bool(user.get("email_opt_in", 1)),
         "coros_connected": coros_conn is not None,
@@ -886,6 +889,21 @@ def save_ultrasignup_url(request: Request, ultrasignup_url: str = Form("")):
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)
+
+@app.post("/settings/ultrasignup-age-group")
+def save_ultrasignup_age_group(request: Request, ultrasignup_age_group: str = Form("")):
+    """Save the user's UltraSignup age-group code. Login required; the
+    route only ever touches the logged-in user's own row."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        set_ultrasignup_age_group(user["id"], ultrasignup_age_group)
+        request.session["settings_message"] = "UltraSignup age group saved."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
 
 
 @app.post("/settings/auto-sync")
