@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Settings</h1>
-<p><a href="/" style="color:#4dabf7;">← Back to dashboard</a></p>
+<p><a href="/">← Back to dashboard</a></p>
 {% if settings_message %}<p class="muted">{{ settings_message }}</p>{% endif %}
 <div class="card">
   <h2>Profile</h2>
@@ -22,6 +22,17 @@
   {% else %}
   <p class="muted">Set a username to get a public profile at /u/yourname — 3–20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.</p>
   {% endif %}
+</div>
+<div class="card">
+  <h2>Weekly email</h2>
+  <form action="/settings/email-opt-in" method="post">
+    <label><input type="checkbox" name="email_opt_in" value="on" {% if email_opt_in %}checked{% endif %}> Send me a weekly summary email</label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Every week: miles, workouts, CTL/ATL/TSB, night fade, fueling, sleep — specific numbers, nothing vague. Sent by Resend (free tier) from onboarding@resend.dev until a domain is verified.</p>
+  <form action="/email/weekly" method="post">
+    <button type="submit" class="btn-secondary">Send my weekly email now</button>
+  </form>
 </div>
 <div class="card">
   <h2>Change password</h2>

@@ -65,10 +65,10 @@ def get_user_by_email(email: str):
     return dict(row) if row else None
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, username, race_date, share_token, created_at) or None."""
+    """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -160,6 +160,17 @@ def get_user_by_username(username: str):
     ).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def get_all_users():
+    """All users (id, email, display_name, username, email_opt_in),
+    for the scheduled weekly email."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT id, email, display_name, username, email_opt_in FROM users ORDER BY id"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$")

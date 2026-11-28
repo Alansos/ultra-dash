@@ -1,8 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>🏃 Ultra Dash</h1>
-<p class="muted">Training-load analytics for ultrarunners.</p>
-<p id="greeting" data-name="{{ display_name }}" style="font-size:1.25rem; font-weight:600;">Hello, {{ display_name }}</p>
+<p id="greeting" class="greeting" data-name="{{ display_name }}">Hello, {{ display_name }}</p>
 <script>
 (function () {
   var el = document.getElementById('greeting');
@@ -16,7 +14,7 @@
   el.textContent = g + (name ? ', ' + name : '');
 })();
 </script>
-{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings" style="color:#4dabf7;">Settings</a>{% if username %} · <a href="/u/{{ username }}" style="color:#4dabf7;">View public profile</a>{% endif %} · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
+{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
 
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
@@ -39,7 +37,7 @@
   <h2>COROS watch</h2>
   {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
   {% if coros_connected %}
-    <p class="good">✓ Connected to your COROS account.</p>
+    <p class="good">Connected to your COROS account.</p>
     {% if coros_last_sync %}<p class="muted">Last sync: {{ coros_last_sync[:10] }}</p>{% endif %}
     <form action="/coros/sync" method="post">
       <button type="submit">Sync now</button>
@@ -56,7 +54,8 @@
   <h2>Sleep</h2>
   {% if sleep.last %}
     <p>Last night ({{ sleep.last_date }}): <strong>{{ sleep.last_total_display or '—' }}</strong>{% if sleep.last_deep_display %} · Deep {{ sleep.last_deep_display }}{% endif %}{% if sleep.last_rem_display %} · REM {{ sleep.last_rem_display }}{% endif %}</p>
-    {% if sleep.avg_score_7d %}<p>Sleep score (7-day avg): <strong>{{ sleep.avg_score_7d }}</strong></p>{% endif %}
+    {% if sleep.last_score is not none %}<div class="score-row"><span class="score-label">Last night score</span><div class="score-bar"><div class="score-fill score-{{ sleep.last_score_band }}" style="width: {{ sleep.last_score }}%"></div></div><strong>{{ sleep.last_score }}</strong></div>{% endif %}
+    {% if sleep.avg_score_7d is not none %}<div class="score-row"><span class="score-label">7-day avg score</span><div class="score-bar"><div class="score-fill score-{{ sleep.avg_score_band }}" style="width: {{ sleep.avg_score_7d }}%"></div></div><strong>{{ sleep.avg_score_7d }}</strong></div>{% endif %}
     <p class="muted">7-day average: {{ sleep.avg_7d_display or '—' }} over {{ sleep.nights_7d }} night{{ 's' if sleep.nights_7d != 1 else '' }}. Sleep is context — it never changes your load, fitness, or fatigue numbers.</p>
   {% else %}
     <p class="muted">No sleep data yet — sync your COROS and your sleep comes in with your runs.</p>
@@ -71,7 +70,7 @@
   </form>
   {% if guidance %}
     {% if guidance.days_to_race is not none and guidance.days_to_race >= 0 %}
-    <p style="font-size:2rem; margin:.25rem 0;">{{ guidance.days_to_race }} days to race day</p>
+    <p class="big-num">{{ guidance.days_to_race }} days to race day</p>
     {% if taper_pct is not none %}
     <div class="progress"><div class="progress-fill" style="width: {{ taper_pct }}%"></div></div>
     <p class="muted">Taper progress: {{ taper_pct }}% through the 3-week taper window</p>
@@ -145,7 +144,7 @@
   <h2>Share my profile</h2>
   {% if share_url %}
     <p class="muted">Anyone with this link can see your training — read-only, your email stays hidden.</p>
-    <input type="text" value="{{ share_url }}" readonly id="shareLink" style="width:100%; background:#141414; color:#e8e8e8; border:1px solid #333; border-radius:6px; padding:.5rem;">
+    <input type="text" value="{{ share_url }}" readonly id="shareLink" class="share-link">
     <p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('shareLink').value)">Copy link</button></p>
     <form action="/share/disable" method="post">
       <button type="submit">Turn off sharing</button>
@@ -162,8 +161,8 @@
 <div class="card">
   <h2>Overtraining alerts</h2>
   {% if alerts %}
-    {% for a in alerts %}<p class="flag">⚠️ {{ a.message }}</p>{% endfor %}
-  {% else %}<p class="good">✓ Workload looks steady — no alerts.</p>{% endif %}
+    {% for a in alerts %}<p class="flag">{{ a.message }}</p>{% endfor %}
+  {% else %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
 </div>
 
 <div class="card">
@@ -210,10 +209,10 @@
 <div class="card">
   <h2>Flags</h2>
   {% if spikes %}
-    {% for s in spikes %}<p class="flag">⚠️ {{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} km)</p>{% endfor %}
-  {% else %}<p class="good">✓ No workload spikes detected.</p>{% endif %}
+    {% for s in spikes %}<p class="flag">{{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} km)</p>{% endfor %}
+  {% else %}<p class="good">No workload spikes detected.</p>{% endif %}
   {% if back_to_backs %}
-    {% for b in back_to_backs %}<p class="good">🔥 Back-to-back: {{ b.day1 }} ({{ b.day1_km }} km) + {{ b.day2 }} ({{ b.day2_km }} km)</p>{% endfor %}
+    {% for b in back_to_backs %}<p class="good">Back-to-back: {{ b.day1 }} ({{ b.day1_km }} km) + {{ b.day2 }} ({{ b.day2_km }} km)</p>{% endfor %}
   {% else %}<p class="muted">No back-to-backs detected yet.</p>{% endif %}
 </div>
 
@@ -225,7 +224,7 @@
     <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a></td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td></tr>
     {% endfor %}
   </table>
-  <p><a href="/activities" style="color:#4dabf7;">See all activities →</a></p>
+  <p><a href="/activities">See all activities →</a></p>
 </div>
 
 <script>
@@ -270,18 +269,18 @@ function showDay(dateStr) {
 new Chart(document.getElementById('weeklyChart'), {
   type: 'bar',
   data: { labels: weekly.map(w => w.week),
-    datasets: [{ data: weekly.map(w => w.km), backgroundColor: '#4dabf7' }] },
+    datasets: [{ data: weekly.map(w => w.km), backgroundColor: '#A3E635' }] },
   options: { onClick: (e, elements) => { if (elements.length) showWeek(elements[0].index); },
     plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#999' } }, y: { ticks: { color: '#999' } } } }
+    scales: { x: { ticks: { color: '#9A9A9A' } }, y: { ticks: { color: '#9A9A9A' } } } }
 });
 
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69db7c', tension: 0.2 }] },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69DB7C', tension: 0.2 }] },
   options: { plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
+    scales: { x: { ticks: { color: '#9A9A9A', maxTicksLimit: 8 } }, y: { ticks: { color: '#9A9A9A' } } } }
 });
 
 if (pmcSeries.length) {
@@ -289,11 +288,11 @@ if (pmcSeries.length) {
     type: 'line',
     data: { labels: pmcSeries.map(p => p.date),
       datasets: [
-        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#4dabf7', tension: 0.2 },
-        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#ffa94d', tension: 0.2 },
+        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#BEF264', tension: 0.2 },
+        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#FFA94D', tension: 0.2 },
       ] },
-    options: { plugins: { legend: { labels: { color: '#999' } } },
-      scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
+    options: { plugins: { legend: { labels: { color: '#9A9A9A' } } },
+      scales: { x: { ticks: { color: '#9A9A9A', maxTicksLimit: 8 } }, y: { ticks: { color: '#9A9A9A' } } } }
   });
 }
 
@@ -301,9 +300,9 @@ if (fadeTrend.length) {
   new Chart(document.getElementById('fadeChart'), {
     type: 'line',
     data: { labels: fadeTrend.map(r => r.date),
-      datasets: [{ label: 'Fade %', data: fadeTrend.map(r => r.fade_pct), borderColor: '#ffa94d', tension: 0.2 }] },
+      datasets: [{ label: 'Fade %', data: fadeTrend.map(r => r.fade_pct), borderColor: '#FFA94D', tension: 0.2 }] },
     options: { plugins: { legend: { display: false } },
-      scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' }, title: { display: true, text: 'fade %', color: '#999' } } } }
+      scales: { x: { ticks: { color: '#9A9A9A', maxTicksLimit: 8 } }, y: { ticks: { color: '#9A9A9A' }, title: { display: true, text: 'fade %', color: '#9A9A9A' } } } }
   });
 }
 </script>

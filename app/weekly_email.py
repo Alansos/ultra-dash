@@ -1,0 +1,287 @@
+"""Weekly client email (slice 15): a specific-numbers summary per user.
+
+The spec's bar for "specific": "42.3 mi, 6 runs, 5,840 ft vert;
+CTL 58 -> 61 (+3), ATL 72, TSB -11; night fade 18% -> 14%
+(improving); fueling: 5 of 6 long-run hours hit the carb target,
+hours 7-8 missed." Nothing vague, nothing invented: a number that
+isn't there is reported as missing, never estimated.
+
+Provider: Resend (free tier: 3,000/month, 100/day, no credit card).
+One API key in the RESEND_API_KEY env var (a Fly secret on deploy);
+the sender is onboarding@resend.dev until a domain is verified
+(RESEND_FROM env var). No new dependency: plain httpx, already in
+the freeze.
+
+Delivery: `send_all_weekly_emails()` is the scheduled-job unit - a
+cron runs `python -m app.weekly_email` once a week (Sunday evening
+or Monday morning, TBD). There is also a "send now" button in
+Settings, for testing. The opt-in governs the scheduled send only:
+a manual send is an explicit request, so it sends even when the
+weekly send is off.
+"""
+
+import os
+from datetime import date, datetime, timedelta
+
+import httpx
+
+from app import db
+from app.auth import get_user_by_id
+from app.metrics import (fade_trend, fuel_hours, missed_fuel_hours,
+                         pmc, score_fuel_hour, sleep_summary, weekly_load)
+
+RESEND_API_URL = "https://api.resend.com/emails"
+DEFAULT_FROM = "onboarding@resend.dev"
+
+
+class EmailError(Exception):
+    """The weekly email could not be assembled or sent."""
+
+
+def _dated(activities):
+    """Activities with a real start date, oldest first."""
+    out = []
+    for a in activities:
+        start = a.get("start_time")
+        if not start:
+            continue
+        try:
+            day = datetime.fromisoformat(start).date()
+        except ValueError:
+            continue
+        out.append((day, a))
+    return sorted(out, key=lambda pair: pair[0])
+
+
+def _week_bounds(today):
+    """(monday, next monday) for the week containing today."""
+    monday = today - timedelta(days=today.weekday())
+    return monday, monday + timedelta(days=7)
+
+
+def _fmt_delta(value):
+    """A signed integer delta (+3 / -2 / 0), or None when unknown."""
+    if value is None:
+        return None
+    return f"{value:+.0f}" if value else "0"
+
+
+def weekly_summary(user_id, today=None):
+    """Specific numbers for the week ending today.
+
+    km/hours/runs/vert for this week; CTL/ATL/TSB now and 7 days ago;
+    night fade on the first vs last long run with fade data; fuel
+    adherence on the week's longest run; sleep 7-day average. Any
+    number with no data behind it stays None.
+    """
+    if today is None:
+        today = date.today()
+    acts = db.get_activities_for_user(user_id)
+    monday, next_monday = _week_bounds(today)
+    week_acts = [a for day, a in _dated(acts) if monday <= day < next_monday]
+
+    km = round(sum(a["distance_km"] for a in week_acts), 1)
+    hours = round(sum(a["duration_s"] or 0 for a in week_acts) / 3600, 1)
+    vert_m = round(sum(a["elev_gain_m"] or 0 for a in week_acts))
+
+    fitness = pmc(acts, today=today)
+    ctl = fitness["ctl"] if fitness else None
+    atl = fitness["atl"] if fitness else None
+    tsb = fitness["tsb"] if fitness else None
+    ctl_prev = None
+    if fitness and len(fitness["series"]) >= 8:
+        ctl_prev = fitness["series"][-8]["ctl"]
+    ctl_delta = (round(ctl - ctl_prev, 1)
+                 if ctl is not None and ctl_prev is not None else None)
+
+    fades = [f for f in fade_trend(acts)
+             if monday <= date.fromisoformat(f["date"]) < next_monday]
+    fade_first = fades[0]["fade_pct"] if fades else None
+    fade_last = fades[-1]["fade_pct"] if fades else None
+    fade_delta = (round(fade_last - fade_first, 1)
+                  if fade_first is not None and fade_last is not None else None)
+
+    fuel_hit = None
+    fuel_total = None
+    fuel_missed = []
+    if week_acts:
+        longest = max(week_acts, key=lambda a: a["duration_s"] or 0)
+        total_hours = fuel_hours(longest["duration_s"])
+        if total_hours:
+            targets = db.get_fuel_targets(user_id)
+            logs = db.get_fuel_logs(longest["id"])
+            by_hour = {row["hour"]: row for row in logs}
+            fuel_total = total_hours
+            fuel_hit = sum(
+                1 for h in range(1, total_hours + 1)
+                if score_fuel_hour(by_hour.get(h), targets).get("carbs_hit")
+            )
+            fuel_missed = missed_fuel_hours(logs, longest["duration_s"])
+
+    sleep = sleep_summary(db.get_sleep_for_user(user_id))
+
+    week_label = f"{monday.isocalendar()[0]}-W{monday.isocalendar()[1]:02d}"
+    return {
+        "week_label": week_label,
+        "km": km,
+        "hours": hours,
+        "runs": len(week_acts),
+        "vert_m": vert_m,
+        "ctl": ctl,
+        "atl": atl,
+        "tsb": tsb,
+        "ctl_prev": ctl_prev,
+        "ctl_delta": ctl_delta,
+        "fade_first": fade_first,
+        "fade_last": fade_last,
+        "fade_delta": fade_delta,
+        "fuel_hit": fuel_hit,
+        "fuel_total": fuel_total,
+        "fuel_missed": fuel_missed,
+        "sleep_avg": sleep["avg_7d_display"],
+        "sleep_nights": sleep["nights_7d"],
+    }
+
+
+def _missed_ranges_text(ranges):
+    """[{"start": 7, "end": 8}] -> "hours 7-8"."""
+    parts = []
+    for r in ranges:
+        if r["start"] == r["end"]:
+            parts.append(f"hour {r['start']}")
+        else:
+            parts.append(f"hours {r['start']}-{r['end']}")
+    return ", ".join(parts)
+
+
+def render_weekly_email(user, summary):
+    """(subject, plain-text body) for one user's weekly summary."""
+    from app.auth import display_name_for
+
+    name = display_name_for(user)
+    km = summary["km"]
+    runs = summary["runs"]
+    ctl = summary["ctl"]
+    ctl_part = f"CTL {ctl:.0f}" if ctl is not None else "CTL -"
+    if summary["ctl_delta"] is not None:
+        ctl_part += f" ({_fmt_delta(summary['ctl_delta'])})"
+    subject = f"Your week: {km} km, {runs} run{'s' if runs != 1 else ''}, {ctl_part}"
+
+    lines = [f"Hi {name},", "", f"Week {summary['week_label']} in numbers:", ""]
+    lines.append(
+        f"- {km} km in {runs} run{'s' if runs != 1 else ''}, "
+        f"{summary['hours']} hours on feet, {summary['vert_m']} m vert."
+    )
+    if ctl is not None:
+        prev = (f" (was {summary['ctl_prev']:.0f})"
+                if summary["ctl_prev"] is not None else "")
+        lines.append(
+            f"- Fitness: CTL {ctl:.0f}{prev}, ATL {summary['atl']:.0f}, "
+            f"TSB {summary['tsb']:.0f}."
+        )
+    else:
+        lines.append("- Fitness: not enough training logged yet for CTL/ATL/TSB.")
+    if summary["fade_first"] is not None:
+        direction = ("improving" if summary["fade_delta"] < 0
+                     else "getting worse" if summary["fade_delta"] > 0
+                     else "flat")
+        lines.append(
+            f"- Night fade: {summary['fade_first']}% -> "
+            f"{summary['fade_last']}% ({direction})."
+        )
+    else:
+        lines.append("- Night fade: no long runs with fade data this week.")
+    if summary["fuel_total"]:
+        missed = _missed_ranges_text(summary["fuel_missed"])
+        line = (f"- Fueling (longest run): {summary['fuel_hit']} of "
+                f"{summary['fuel_total']} hours hit the carb target")
+        if missed:
+            line += f"; {missed} missed"
+        lines.append(line + ".")
+    else:
+        lines.append("- Fueling: no fuel logged for the longest run this week.")
+    if summary["sleep_avg"]:
+        lines.append(
+            f"- Sleep: 7-day average {summary['sleep_avg']} over "
+            f"{summary['sleep_nights']} night"
+            f"{'s' if summary['sleep_nights'] != 1 else ''}."
+        )
+    else:
+        lines.append("- Sleep: no sleep data this week.")
+    lines += ["", "Ultra Dash - numbers only, no advice.",
+              "Turn the weekly email off in Settings any time."]
+    return subject, "\n".join(lines)
+
+
+def send_email(api_key, to_email, subject, body, http_client=None,
+               from_email=None):
+    """Send one plain-text email via Resend. Raises EmailError unless
+    Resend answers 2xx."""
+    sender = from_email or os.environ.get("RESEND_FROM") or DEFAULT_FROM
+    payload = {"from": sender, "to": [to_email],
+               "subject": subject, "text": body}
+    headers = {"Authorization": f"Bearer {api_key}",
+               "Content-Type": "application/json"}
+    if http_client is None:
+        http_client = httpx.Client(timeout=30)
+        close = True
+    else:
+        close = False
+    try:
+        resp = http_client.post(RESEND_API_URL, json=payload, headers=headers)
+    finally:
+        if close:
+            http_client.close()
+    if resp.status_code < 200 or resp.status_code >= 300:
+        raise EmailError(
+            f"Resend refused the email (HTTP {resp.status_code}).")
+    return resp
+
+
+def send_weekly_email_for_user(user_id, api_key=None, http_client=None,
+                               today=None, force=False):
+    """Assemble + send one user's weekly email. Respects the opt-in:
+    returns None without sending when the weekly email is off, unless
+    force is set (the manual "send now" button is an explicit request).
+    Returns (subject, body). Raises EmailError when the user is
+    unknown or no API key is configured."""
+    user = get_user_by_id(user_id)
+    if user is None:
+        raise EmailError("User not found.")
+    if not force and not user.get("email_opt_in", 1):
+        return None
+    key = api_key or os.environ.get("RESEND_API_KEY")
+    if not key:
+        raise EmailError(
+            "Email is not configured (RESEND_API_KEY is missing).")
+    summary = weekly_summary(user_id, today=today)
+    subject, body = render_weekly_email(user, summary)
+    send_email(key, user["email"], subject, body, http_client=http_client)
+    return subject, body
+
+
+def send_all_weekly_emails(api_key=None, http_client=None, today=None):
+    """The scheduled-job unit: send to every opted-in user.
+    Returns {user_id: (subject, body) or an error string}."""
+    from app.auth import get_all_users
+
+    results = {}
+    for user in get_all_users():
+        if not user.get("email_opt_in", 1):
+            continue
+        try:
+            results[user["id"]] = send_weekly_email_for_user(
+                user["id"], api_key=api_key, http_client=http_client,
+                today=today)
+        except EmailError as exc:
+            results[user["id"]] = str(exc)
+    return results
+
+
+if __name__ == "__main__":
+    db.init_db()
+    for user_id, result in send_all_weekly_emails().items():
+        if isinstance(result, tuple):
+            print(f"user {user_id}: sent - {result[0]}")
+        else:
+            print(f"user {user_id}: failed - {result}")

@@ -825,17 +825,34 @@ def format_sleep(minutes):
     return f"{int(minutes) // 60}h {int(minutes) % 60:02d}m"
 
 
+def score_band(score):
+    """Band for a 0-100 sleep score: poor below 60, fair 60-79, good 80
+    and up. UltraDash's own display bands, not COROS's official bands.
+    None stays None."""
+    if score is None:
+        return None
+    if score < 60:
+        return "poor"
+    if score < 80:
+        return "fair"
+    return "good"
+
+
+
 def sleep_summary(rows):
     """Summarize sleep rows for the dashboard card.
 
     Returns the last night (raw row + display strings), the 7-day
     average and how many nights it covers, and the 7-day average sleep
-    score when COROS reports one. Sleep is context only: nothing here
+    score when COROS reports one, plus the last night's score with a
+    display band for each score. Sleep is context only: nothing here
     feeds load, fitness, or fatigue math, by design.
     """
     empty = {"last": None, "last_date": None, "last_total_display": None,
              "last_deep_display": None, "last_rem_display": None,
-             "avg_7d_display": None, "nights_7d": 0, "avg_score_7d": None}
+             "avg_7d_display": None, "nights_7d": 0, "avg_score_7d": None,
+             "last_score": None, "last_score_band": None,
+             "avg_score_band": None}
     if not rows:
         return empty
     ordered = sorted(rows, key=lambda r: r["date"])
@@ -846,6 +863,7 @@ def sleep_summary(rows):
     scores = [r["score"] for r in week if r.get("score") is not None]
     avg_7d = round(sum(totals) / len(totals)) if totals else None
     avg_score = round(sum(scores) / len(scores)) if scores else None
+    last_score = round(last["score"]) if last.get("score") is not None else None
     return {
         "last": last,
         "last_date": last["date"],
@@ -855,4 +873,7 @@ def sleep_summary(rows):
         "avg_7d_display": format_sleep(avg_7d),
         "nights_7d": len(totals),
         "avg_score_7d": avg_score,
+        "last_score": last_score,
+        "last_score_band": score_band(last_score),
+        "avg_score_band": score_band(avg_score),
     }

@@ -54,6 +54,7 @@ def init_db():
     _migrate_sleep()
     _migrate_users_username()
     _migrate_follows()
+    _migrate_users_email_opt_in()
 
 def _migrate_users_display_name():
     """Add the display_name column to a pre-existing users table.
@@ -376,6 +377,30 @@ def get_following(user_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def _migrate_users_email_opt_in():
+    """Add the weekly-email opt-in column. 1 (on) by default: the
+    weekly email goes to the user themself, and they can turn it off
+    in Settings."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "email_opt_in" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN email_opt_in INTEGER DEFAULT 1")
+        conn.commit()
+    conn.close()
+
+
+def set_email_opt_in(user_id, opted_in):
+    """Turn the scheduled weekly email on (True) or off (False)."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET email_opt_in = ? WHERE id = ?",
+        (1 if opted_in else 0, user_id),
+    )
+    conn.commit()
+    conn.close()
 
 
 def _migrate_activities_ngp_rtss():

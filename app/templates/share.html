@@ -5,15 +5,26 @@
 <title>Ultra Dash — Shared training profile</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-  body { background:#141414; color:#e8e8e8; font-family:system-ui,sans-serif; max-width:960px; margin:2rem auto; padding:0 1rem; }
-  .card { background:#1f1f1f; border-radius:10px; padding:1.25rem; margin-bottom:1.25rem; }
+  :root { color-scheme: dark; }
+  body { background:#0E0E0E; color:#F2F2F2; font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; max-width:960px; margin:0 auto; padding:0 1rem 2rem; line-height:1.55; }
+  .site-header { display:flex; align-items:center; padding:1.25rem 0 1rem; margin-bottom:1.25rem; border-bottom:1px solid #2A2A2A; }
+  .wordmark { display:flex; align-items:center; gap:.6rem; color:#F2F2F2; font-weight:800; font-size:1.05rem; letter-spacing:.18em; text-decoration:none; }
+  .fade-mark { display:block; flex:none; }
+  h2 { color:#9A9A9A; font-size:.8rem; line-height:1.4; letter-spacing:.1em; text-transform:uppercase; font-weight:700; margin:0 0 .75rem; }
+  h3 { color:#F2F2F2; font-size:1rem; line-height:1.3; margin:0 0 .5rem; }
+  a { color:#BEF264; text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .card { background:#1A1A1A; border:1px solid #2A2A2A; border-radius:8px; padding:1.25rem; margin-bottom:1rem; }
   table { width:100%; border-collapse:collapse; }
-  th,td { padding:.5rem .25rem; text-align:left; border-bottom:1px solid #333; }
-  .flag { color:#ff8787; } .good { color:#69db7c; } .muted { color:#999; } .warn { color:#ffd43b; }
+  th { padding:.5rem .25rem; text-align:left; border-bottom:1px solid #2A2A2A; color:#9A9A9A; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; font-weight:700; }
+  td { padding:.5rem .25rem; text-align:left; border-bottom:1px solid #2A2A2A; }
+  .flag { color:#FF8787; } .good { color:#69DB7C; } .muted { color:#9A9A9A; } .warn { color:#FFD43B; }
 </style>
 </head>
 <body>
-<h1>🏃 Ultra Dash</h1>
+<header class="site-header">
+  <span class="wordmark"><svg class="fade-mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="1" y="2" width="3" height="16" fill="#BEF264"/><rect x="6" y="6" width="3" height="12" fill="#BEF264"/><rect x="11" y="9" width="3" height="9" fill="#BEF264"/><rect x="16" y="13" width="3" height="5" fill="#BEF264"/></svg><span>ULTRA DASH</span></span>
+</header>
 <p class="muted">Shared training profile — read-only.</p>
 
 <div class="card">
@@ -33,8 +44,8 @@
 <div class="card">
   <h2>Overtraining alerts</h2>
   {% if alerts %}
-    {% for a in alerts %}<p class="{{ 'flag' if a.severity == 'high' else 'warn' }}">⚠️ {{ a.message }}</p>{% endfor %}
-  {% else %}<p class="good">✓ Workload looks steady — no alerts.</p>{% endif %}
+    {% for a in alerts %}<p class="{{ 'flag' if a.severity == 'high' else 'warn' }}">{{ a.message }}</p>{% endfor %}
+  {% else %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
 </div>
 
 <div class="card">
@@ -50,10 +61,10 @@
 <div class="card">
   <h2>Flags</h2>
   {% if spikes %}
-    {% for s in spikes %}<p class="flag">⚠️ {{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} km)</p>{% endfor %}
-  {% else %}<p class="good">✓ No workload spikes detected.</p>{% endif %}
+    {% for s in spikes %}<p class="flag">{{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} km)</p>{% endfor %}
+  {% else %}<p class="good">No workload spikes detected.</p>{% endif %}
   {% if back_to_backs %}
-    {% for b in back_to_backs %}<p class="good">🔥 Back-to-back: {{ b.day1 }} ({{ b.day1_km }} km) + {{ b.day2 }} ({{ b.day2_km }} km)</p>{% endfor %}
+    {% for b in back_to_backs %}<p class="good">Back-to-back: {{ b.day1 }} ({{ b.day1_km }} km) + {{ b.day2 }} ({{ b.day2_km }} km)</p>{% endfor %}
   {% else %}<p class="muted">No back-to-backs detected yet.</p>{% endif %}
 </div>
 
@@ -74,17 +85,17 @@ const rolling = {{ rolling | tojson }};
 new Chart(document.getElementById('weeklyChart'), {
   type: 'bar',
   data: { labels: weekly.map(w => w.week),
-    datasets: [{ data: weekly.map(w => w.km), backgroundColor: '#4dabf7' }] },
+    datasets: [{ data: weekly.map(w => w.km), backgroundColor: '#A3E635' }] },
   options: { plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#999' } }, y: { ticks: { color: '#999' } } } }
+    scales: { x: { ticks: { color: '#9A9A9A' } }, y: { ticks: { color: '#9A9A9A' } } } }
 });
 
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69db7c', tension: 0.2 }] },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69DB7C', tension: 0.2 }] },
   options: { plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#999', maxTicksLimit: 8 } }, y: { ticks: { color: '#999' } } } }
+    scales: { x: { ticks: { color: '#9A9A9A', maxTicksLimit: 8 } }, y: { ticks: { color: '#9A9A9A' } } } }
 });
 </script>
 </body>

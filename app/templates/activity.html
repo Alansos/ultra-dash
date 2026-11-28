@@ -115,7 +115,7 @@
       {% endfor %}
     </select>
     <label for="notes">Comments</label>
-    <textarea id="notes" name="notes" rows="3" style="width:100%; box-sizing:border-box;">{{ activity.notes or "" }}</textarea>
+    <textarea id="notes" name="notes" rows="3">{{ activity.notes or "" }}</textarea>
     <p><button type="submit">Save notes</button></p>
   </form>
   <p class="muted">Notes only — how a run felt never changes your load, fitness, or fatigue numbers.</p>

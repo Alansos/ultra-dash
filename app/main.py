@@ -16,10 +16,11 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary
+from app.weekly_email import EmailError, send_weekly_email_for_user
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -587,6 +588,7 @@ def settings_page(request: Request):
         "stored_display_name": user.get("display_name") or "",
         "stored_username": username,
         "profile_url": f"/u/{username}" if username else None,
+        "email_opt_in": bool(user.get("email_opt_in", 1)),
         "settings_message": request.session.pop("settings_message", None),
     })
 
@@ -613,6 +615,34 @@ def save_username(request: Request, username: str = Form("")):
         set_username(user["id"], username)
         request.session["settings_message"] = "Username saved."
     except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/email-opt-in")
+def save_email_opt_in(request: Request, email_opt_in: str = Form("")):
+    """Weekly email on/off. The checkbox only sends a value when it is
+    checked, so an empty form value means off."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    set_email_opt_in(user["id"], email_opt_in == "on")
+    request.session["settings_message"] = (
+        "Weekly email on." if email_opt_in == "on" else "Weekly email off.")
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/email/weekly")
+def send_weekly_email_now(request: Request):
+    """Send my weekly email right now. A manual send is an explicit
+    request, so it sends even when the scheduled weekly email is off."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        subject, _body = send_weekly_email_for_user(user["id"], force=True)
+        request.session["settings_message"] = f"Weekly email sent: {subject}"
+    except EmailError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)
 

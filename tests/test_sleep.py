@@ -17,7 +17,7 @@ import app.db as db
 from app.coros_mcp import CorosMcpError, parse_sleep_data
 from app.coros_sync import sync_recent_activities, sync_summary_text
 from app.main import app
-from app.metrics import format_sleep, sleep_summary
+from app.metrics import format_sleep, score_band, sleep_summary
 from test_coros_sync import FakeMcpClient, _register, _save_connection, _user_id
 
 
@@ -201,6 +201,43 @@ def test_sleep_summary_week_and_score():
     assert summary["nights_7d"] == 2
     assert summary["avg_score_7d"] == 76
     assert sleep_summary([])["last"] is None
+
+
+def test_score_band_boundaries():
+    assert score_band(None) is None
+    assert score_band(0) == "poor"
+    assert score_band(59) == "poor"
+    assert score_band(60) == "fair"
+    assert score_band(79) == "fair"
+    assert score_band(80) == "good"
+    assert score_band(100) == "good"
+
+
+def test_sleep_summary_last_score_and_bands():
+    rows = [
+        {"date": "2026-11-20", "total_minutes": 400, "deep_minutes": 60,
+         "rem_minutes": 80, "score": 70},
+        {"date": "2026-11-26", "total_minutes": 443, "deep_minutes": 70,
+         "rem_minutes": 90, "score": 82},
+    ]
+    summary = sleep_summary(rows)
+    assert summary["last_score"] == 82
+    assert summary["last_score_band"] == "good"
+    assert summary["avg_score_7d"] == 76
+    assert summary["avg_score_band"] == "fair"
+
+
+def test_sleep_summary_no_score_is_none():
+    rows = [{"date": "2026-11-26", "total_minutes": 443,
+             "deep_minutes": 70, "rem_minutes": 90, "score": None}]
+    summary = sleep_summary(rows)
+    assert summary["last_score"] is None
+    assert summary["last_score_band"] is None
+    assert summary["avg_score_7d"] is None
+    assert summary["avg_score_band"] is None
+    empty = sleep_summary([])
+    assert empty["last_score"] is None
+    assert empty["avg_score_band"] is None
 
 
 # ---------------------------------------------------------------------------
