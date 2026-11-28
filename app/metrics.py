@@ -1412,3 +1412,61 @@ def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
         "total_sodium_mg": total_sodium,
         "total_fluid_ml": total_fluid,
     }
+# --- Race picker: seeded race directory ---
+
+# Distances in km, vert in metres. Vert figures are each race's own
+# published number, converted from feet at 0.3048 m/ft. Only races with
+# a verified vert are seeded with one - a missing vert stays None and
+# the plan form leaves it blank for manual fill.
+SEEDED_RACES = [
+    # Frozen Gnome 50K, Crystal Lake IL: 5 x 10 km loops, 4,100 ft vert
+    # (UltraRunning Magazine race calendar).
+    {"key": "frozen-gnome-50k", "name": "Frozen Gnome 50K",
+     "distance_km": 50.0, "vert_m": 1250.0, "loops": 5,
+     "location": "Crystal Lake, IL"},
+    # CMAR 100 (Cry Me a River), Chillicothe IL: four 25-mile loops,
+    # 18,500 ft climb (navrun.app course data).
+    {"key": "cmar-100", "name": "CMAR 100 (Cry Me a River)",
+     "distance_km": 160.9, "vert_m": 5639.0, "loops": 4,
+     "location": "Chillicothe, IL"},
+    # Leadville Trail 100, Leadville CO: out-and-back, standard course
+    # 15,744 ft gain (Trail Runner Magazine / race press release).
+    {"key": "leadville-100", "name": "Leadville Trail 100",
+     "distance_km": 160.9, "vert_m": 4799.0, "loops": None,
+     "location": "Leadville, CO"},
+    # Mammoth 200, Mammoth Lakes CA: single 351 km loop, ~31,000 ft gain
+    # (iRunFar / UltraRunning Magazine / Mono County).
+    {"key": "mammoth-200", "name": "Mammoth 200",
+     "distance_km": 351.0, "vert_m": 9449.0, "loops": None,
+     "location": "Mammoth Lakes, CA"},
+    # Potawatomi 100, Pekin IL: 10-mile loop, 1,600 ft per loop, 10 loops
+    # (UltraRunning Magazine race calendar).
+    {"key": "potawatomi-100", "name": "Potawatomi 100",
+     "distance_km": 160.9, "vert_m": 4877.0, "loops": 10,
+     "location": "Pekin, IL"},
+    # Kettle Moraine 100, La Grange WI: two out-and-back legs, 8,800 ft
+    # gain (the race's own figure, via Wikipedia / Trail Runner).
+    {"key": "kettle-moraine-100", "name": "Kettle Moraine 100",
+     "distance_km": 160.9, "vert_m": 2682.0, "loops": None,
+     "location": "La Grange, WI"},
+]
+
+
+def search_seeded_races(query):
+    """Seeded races whose name or location contains the query
+    (case-insensitive substring). An empty query returns the whole
+    directory, in seed order."""
+    needle = (query or "").strip().lower()
+    if not needle:
+        return list(SEEDED_RACES)
+    return [r for r in SEEDED_RACES
+            if needle in r["name"].lower()
+            or needle in r["location"].lower()]
+
+
+def get_seeded_race(key):
+    """One seeded race by its key, or None."""
+    for race in SEEDED_RACES:
+        if race["key"] == key:
+            return race
+    return None

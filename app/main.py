@@ -21,8 +21,8 @@ from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
 from app.weekly_email import EmailError, send_weekly_email_for_user
-from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s
-
+from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
+from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 
@@ -262,11 +262,13 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
     return RedirectResponse("/", status_code=303)
 
 @app.get("/race-plan")
-def race_plan_page(request: Request):
+def race_plan_page(request: Request, q: str = ""):
     """Race execution plan: the inputs form plus the computed plan
     table. Login required. The plan is built for the user's current
     race (users.race_date); the page says so when there is no race
-    date, no threshold pace, or no saved plan yet."""
+    date, no threshold pace, or no saved plan yet. The ?q= search box
+    picks a race from the seeded directory (and RunSignup, when its API
+    key is configured) and pre-fills the form; picking saves nothing."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -277,6 +279,30 @@ def race_plan_page(request: Request):
     ctx = race_plan_context(plan, threshold, acts, get_fuel_targets(user["id"]))
     distance = plan["distance_km"] if plan else 50.0
     suggested = suggested_goal_s(distance, fitness)
+    query = (q or "").strip()
+    picker_results = search_seeded_races(query) if query else []
+    runsignup_results = []
+    runsignup_error = None
+    if query and runsignup_configured():
+        try:
+            runsignup_results = search_runsignup_races(query)
+        except RunSignupError as exc:
+            runsignup_error = str(exc)
+    prefill = request.session.pop("race_pick", None)
+    if prefill:
+        form_values = {
+            "race_name": prefill.get("race_name") or "",
+            "distance_km": prefill.get("distance_km"),
+            "vert_m": prefill.get("vert_m"),
+            "loops": prefill.get("loops"),
+    }
+    else:
+        form_values = {
+            "race_name": plan["race_name"] if plan else "",
+            "distance_km": plan["distance_km"] if plan else 50,
+            "vert_m": plan["vert_m"] if plan else None,
+            "loops": plan["loops"] if plan else None,
+    }
     return templates.TemplateResponse(request, "race_plan.html", {
         "user": user,
         "display_name": display_name_for(user),
@@ -286,6 +312,12 @@ def race_plan_page(request: Request):
         "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
         "suggested_goal_s": suggested,
         "suggested_goal_display": format_duration(suggested) if suggested else None,
+        "form_values": form_values,
+        "picker_query": query,
+        "picker_results": picker_results,
+        "runsignup_results": runsignup_results,
+        "runsignup_configured": runsignup_configured(),
+        "runsignup_error": runsignup_error,
         "plan_message": request.session.pop("plan_message", None),
     })
 
@@ -324,6 +356,36 @@ def save_race_plan_route(request: Request, race_name: str = Form(""), distance_k
     except ValueError as exc:
         request.session["plan_message"] = f"Could not save the plan: {exc}"
     return RedirectResponse("/race-plan", status_code=303)
+
+
+@app.post("/race-plan/pick")
+def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form(""), race_name: str = Form(""), distance_km: str = Form("")):
+    """Fill the plan form from a picked race. Seeded picks are looked up
+    server-side by key; RunSignup picks post back the name + distance from
+    the search result (RunSignup has no vert, so that stays blank for
+    manual fill). Nothing is saved yet - the values pre-fill the form and
+    the user still presses Save plan. Login required."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    pick = None
+    if source == "seeded":
+        race = get_seeded_race((key or "").strip())
+        if race:
+            pick = {"race_name": race["name"],
+                    "distance_km": race["distance_km"],
+                    "vert_m": race["vert_m"],
+                    "loops": race["loops"]}
+    elif source == "runsignup":
+        distance = _parse_float(distance_km)
+        name = (race_name or "").strip()
+        if name and distance is not None and 0 < distance <= 1000:
+            pick = {"race_name": name, "distance_km": distance,
+                    "vert_m": None, "loops": None}
+    if pick is not None:
+        request.session["race_pick"] = pick
+    return RedirectResponse("/race-plan", status_code=303)
+
 
 
 def _coros_redirect_uri(request: Request):

@@ -9,16 +9,70 @@
 <p class="muted">Set your threshold pace on the dashboard first — the plan is anchored to it. Roughly your fastest pace you can hold for about an hour, or your 10K race pace.</p>
 {% else %}
 <div class="card">
+  <h2>Pick a race</h2>
+  <form action="/race-plan" method="get">
+    <label for="picker_q">Search races</label>
+    <input type="text" id="picker_q" name="q" value="{{ picker_query or '' }}" placeholder="Frozen Gnome, Leadville...">
+    <button type="submit">Search</button>
+  </form>
+  {% if picker_query %}
+    {% if picker_results %}
+    <p>From the UltraDash directory:</p>
+    {% for r in picker_results %}
+    <div>
+      <p><strong>{{ r.name }}</strong> — {{ r.distance_km }} km{% if r.vert_m is not none %} · {{ r.vert_m }} m vert{% endif %}{% if r.loops %} · {{ r.loops }} loops{% endif %} · {{ r.location }}</p>
+      <form action="/race-plan/pick" method="post">
+        <input type="hidden" name="source" value="seeded">
+        <input type="hidden" name="key" value="{{ r.key }}">
+        <button type="submit">Use this race</button>
+      </form>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="muted">No matches in the UltraDash directory.</p>
+    {% endif %}
+    {% if runsignup_configured %}
+      {% if runsignup_error %}
+      <p class="flag">RunSignup search failed: {{ runsignup_error }}</p>
+      {% elif runsignup_results %}
+      <p>From RunSignup (online search — no vert, fill that in yourself):</p>
+      {% for r in runsignup_results %}
+      <div>
+        <p><strong>{{ r.name }}</strong>{% if r.city %} — {{ r.city }}{% if r.state %}, {{ r.state }}{% endif %}{% endif %}{% if r.race_date %} · {{ r.race_date }}{% endif %}</p>
+        {% for e in r.events %}
+        {% if e.distance_km %}
+        <p>{{ e.name or 'Event' }} — {{ e.distance_km }} km</p>
+        <form action="/race-plan/pick" method="post">
+          <input type="hidden" name="source" value="runsignup">
+          <input type="hidden" name="race_name" value="{{ r.name }}">
+          <input type="hidden" name="distance_km" value="{{ e.distance_km }}">
+          <button type="submit">Use this race</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+      {% else %}
+      <p class="muted">No RunSignup matches for "{{ picker_query }}".</p>
+      {% endif %}
+    {% else %}
+    <p class="muted">Online search needs a RunSignup API key — set RUNSIGNUP_API_KEY and RUNSIGNUP_API_SECRET and restart the server. The directory above still works.</p>
+    {% endif %}
+  {% else %}
+  <p class="muted">Directory: Frozen Gnome, CMAR, Leadville, Mammoth, Potawatomi, Kettle Moraine. Pick one to fill in the form below — or search RunSignup by name.</p>
+  {% endif %}
+</div>
+<div class="card">
   <h2>Your race</h2>
   <form action="/race-plan" method="post">
     <label for="race_name">Race name</label>
-    <input type="text" id="race_name" name="race_name" value="{{ plan.race_name or '' }}" placeholder="Frozen Gnome 50K">
+    <input type="text" id="race_name" name="race_name" value="{{ form_values.race_name }}" placeholder="Frozen Gnome 50K">
     <label for="distance_km">Distance (km)</label>
-    <input type="number" id="distance_km" name="distance_km" value="{{ plan.distance_km if plan else 50 }}" min="1" step="0.1" required>
+    <input type="number" id="distance_km" name="distance_km" value="{{ form_values.distance_km }}" min="1" step="0.1" required>
     <label for="vert_m">Elevation gain (m)</label>
-    <input type="number" id="vert_m" name="vert_m" value="{{ plan.vert_m if plan else '' }}" min="0" step="10" placeholder="1250">
+    <input type="number" id="vert_m" name="vert_m" value="{{ form_values.vert_m or '' }}" min="0" step="10" placeholder="1250">
     <label for="loops">Loops (optional — leave blank for a point-to-point course)</label>
-    <input type="number" id="loops" name="loops" value="{{ plan.loops or '' }}" min="2" step="1" placeholder="5">
+    <input type="number" id="loops" name="loops" value="{{ form_values.loops or '' }}" min="2" step="1" placeholder="5">
     <label for="goal_time">Goal time (H:MM:SS, e.g. 5:30:00)</label>
     <input type="text" id="goal_time" name="goal_time" value="{{ race_plan.goal_display if race_plan else (suggested_goal_display or '') }}" placeholder="5:30:00" required>
     {% if suggested_goal_display and (not plan or plan.goal_s != suggested_goal_s) %}<p class="muted">Suggested from your COROS 50K prediction: {{ suggested_goal_display }}.</p>{% endif %}
