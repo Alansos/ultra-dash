@@ -59,6 +59,8 @@ def init_db():
     _migrate_follows()
     _migrate_users_email_opt_in()
     _migrate_race_plans()
+    _migrate_users_ultrasignup_url()
+
 
 def _migrate_users_display_name():
     """Add the display_name column to a pre-existing users table.
@@ -67,6 +69,16 @@ def _migrate_users_display_name():
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
     if "display_name" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+        conn.commit()
+    conn.close()
+
+def _migrate_users_ultrasignup_url():
+    """Add the ultrasignup_url column to a pre-existing users table.
+    NULL means no UltraSignup link set yet."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "ultrasignup_url" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN ultrasignup_url TEXT")
         conn.commit()
     conn.close()
 

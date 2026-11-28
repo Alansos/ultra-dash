@@ -22,6 +22,12 @@
   {% else %}
   <p class="muted">Set a username to get a public profile at /u/yourname — 3–20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.</p>
   {% endif %}
+  <form action="/settings/ultrasignup" method="post">
+    <label for="ultrasignup_url">UltraSignup results link</label>
+    <input type="text" id="ultrasignup_url" name="ultrasignup_url" value="{{ stored_ultrasignup_url }}" maxlength="500" placeholder="https://ultrasignup.com/results_participant.aspx?fname=...">
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Paste your UltraSignup results page URL — find yourself on ultrasignup.com, open your results, copy the address. Your past races and upcoming events show on your public profile. Leave blank to remove it.</p>
 </div>
 <div class="card">
   <h2>Weekly email</h2>

@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime
 
 from app.db import get_connection
+from app.ultrasignup import validate_ultrasignup_url
 
 
 def hash_password(password: str) -> str:
@@ -49,7 +50,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-       "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -68,7 +69,7 @@ def get_user_by_id(user_id: int):
     """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -167,7 +168,7 @@ def get_user_by_username(username: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, display_name, username, race_date, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
+        "SELECT id, email, display_name, username, race_date, ultrasignup_url, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
     ).fetchone()
     conn.close()
     return dict(row) if row else None
@@ -238,6 +239,24 @@ def set_username(user_id: int, value: str):
     conn.execute(
         "UPDATE users SET username = ? WHERE id = ?",
         (name, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+def set_ultrasignup_url(user_id: int, value: str):
+    """Save the user's UltraSignup results URL. Empty string clears it.
+    Raises ValueError when the URL does not look like an UltraSignup
+    results page (see app.ultrasignup.validate_ultrasignup_url).
+    Returns the updated user, or None if the user doesn't exist."""
+    url = (value or "").strip()
+    if url:
+        url = validate_ultrasignup_url(url)
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET ultrasignup_url = ? WHERE id = ?",
+        (url or None, user_id),
     )
     conn.commit()
     conn.close()

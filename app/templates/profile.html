@@ -28,6 +28,32 @@
   {% endfor %}
 </div>
 {% endif %}
+{% if ultrasignup_url %}
+<div class="card">
+  <h2>UltraSignup</h2>
+  {% if ultrasignup_upcoming %}
+  <p>Upcoming events</p>
+  {% for e in ultrasignup_upcoming %}
+  <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}</p>
+  {% endfor %}
+  {% endif %}
+  {% if ultrasignup_past %}
+  <p>Past races</p>
+  {% for e in ultrasignup_past %}
+  <p><strong>{{ e.name }}</strong> · {{ e.date }}{% if e.distance %} · {{ e.distance }}{% endif %}</p>
+  {% endfor %}
+  {% endif %}
+  {% if not ultrasignup_upcoming and not ultrasignup_past %}
+  {% if ultrasignup_error %}
+  <p class="muted">Couldn't load the results right now — <a href="{{ ultrasignup_url }}">view them on UltraSignup</a>.</p>
+  {% else %}
+  <p class="muted">No races found on that page yet — <a href="{{ ultrasignup_url }}">view it on UltraSignup</a>.</p>
+  {% endif %}
+  {% else %}
+  <p class="muted"><a href="{{ ultrasignup_url }}">Full results on UltraSignup</a></p>
+  {% endif %}
+</div>
+{% endif %}
 <div class="card">
   <h2>Recent activities</h2>
   {% if activities %}

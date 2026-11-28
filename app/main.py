@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
@@ -23,6 +23,7 @@ from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to
 from app.weekly_email import EmailError, send_weekly_email_for_user
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
+from app.ultrasignup import get_ultrasignup_results
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 
@@ -712,6 +713,10 @@ def public_profile(request: Request, username: str):
     acts = get_activities_for_user(user["id"])
     viewer = current_user(request)
     is_own = viewer is not None and viewer["id"] == user["id"]
+    ultrasignup_url = user.get("ultrasignup_url") or ""
+    ultrasignup = (get_ultrasignup_results(ultrasignup_url)
+                  if ultrasignup_url
+                  else {"past": [], "upcoming": [], "error": None})
     return templates.TemplateResponse(request, "profile.html", {
         "profile_name": display_name_for(user),
         "profile_username": user.get("username"),
@@ -724,6 +729,10 @@ def public_profile(request: Request, username: str):
         "is_following": bool(viewer and not is_own and is_following(viewer["id"], user["id"])),
         "is_own": is_own,
         "following_list": get_following(user["id"]) if is_own else [],
+        "ultrasignup_url": ultrasignup_url or None,
+        "ultrasignup_past": ultrasignup["past"],
+        "ultrasignup_upcoming": ultrasignup["upcoming"],
+        "ultrasignup_error": ultrasignup["error"],
     })
 
 
@@ -786,6 +795,7 @@ def settings_page(request: Request):
         "display_name": display_name_for(user),
         "stored_display_name": user.get("display_name") or "",
         "stored_username": username,
+        "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
         "profile_url": f"/u/{username}" if username else None,
         "email_opt_in": bool(user.get("email_opt_in", 1)),
         "settings_message": request.session.pop("settings_message", None),
@@ -813,6 +823,21 @@ def save_username(request: Request, username: str = Form("")):
     try:
         set_username(user["id"], username)
         request.session["settings_message"] = "Username saved."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/ultrasignup")
+def save_ultrasignup_url(request: Request, ultrasignup_url: str = Form("")):
+    """Save the user's UltraSignup results URL. Login required; the
+    route only ever touches the logged-in user's own row."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        set_ultrasignup_url(user["id"], ultrasignup_url)
+        request.session["settings_message"] = "UltraSignup link saved."
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)
