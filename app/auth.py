@@ -129,6 +129,17 @@ def display_name_for(user):
     return email.split("@")[0] if email else ""
 
 
+def login_name_for(user):
+    """The name on the 'Logged in as' line: @username when one is set,
+    else the display name, else the part of the email before @."""
+    if not user:
+        return ""
+    username = (user.get("username") or "").strip()
+    if username:
+        return "@" + username
+    return display_name_for(user)
+
+
 def set_display_name(user_id: int, value: str):
     """Save the user's display name. Empty string clears it back to the
     email fallback. Raises ValueError when the name is too long.
@@ -160,6 +171,25 @@ def get_user_by_username(username: str):
     ).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+def search_users(query: str, limit: int = 20):
+    """Public users whose username or display name contains the query,
+    case-insensitive. Only users with a public username set are ever
+    returned; an empty query returns no results."""
+    q = (query or "").strip()
+    if not q:
+        return []
+    like = f"%{q}%"
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT id, display_name, username, created_at FROM users "
+        "WHERE username IS NOT NULL AND username != '' "
+        "AND (LOWER(username) LIKE LOWER(?) OR LOWER(display_name) LIKE LOWER(?)) "
+        "ORDER BY username LIMIT ?",
+        (like, like, limit)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 def get_all_users():

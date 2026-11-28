@@ -34,6 +34,17 @@
   {% endif %}
 </div>
 
+<div class="card">
+  <h2>Descent load</h2>
+  {% if activity.has_descent %}
+  <p>Descent load: <strong>{{ activity.descent_display }}</strong> · Descent: <strong>{{ activity.descent_vert_display }} m</strong></p>
+  <p class="muted">Descent metres x descent speed over every downhill steeper than 1%. A dose against your weekly baseline, not a damage score — this is UltraDash's own heuristic, not a validated measure of muscle damage.</p>
+  {% else %}
+  <p class="muted">No descent data for this run — runs uploaded before this update show "—". Re-upload it to measure the downhill.</p>
+  {% endif %}
+</div>
+
+
 {% if activity.is_multi_day %}
 <div class="card">
   <h2>Per-day breakdown</h2>

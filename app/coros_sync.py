@@ -38,8 +38,7 @@ from app import db
 from app.coros_mcp import MAX_FILES_PER_SYNC, CorosMcpClient, CorosMcpError
 from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
 from app.fit_parser import parse_fit
-from app.metrics import day_chunks_json, fade_columns, normalized_graded_pace, rtss
-
+from app.metrics import day_chunks_json, descent_columns, fade_columns, normalized_graded_pace, rtss
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 
 FIRST_SYNC_DAYS = 30
@@ -115,6 +114,7 @@ def _enrich_with_metrics(parsed, threshold_s_per_km):
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, threshold_s_per_km)
     parsed.update(fade_columns(parsed.get("points") or [],
                                parsed["distance_km"], parsed["duration_s"]))
+    parsed.update(descent_columns(parsed.get("points") or []))
     parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [],
                                            parsed["start_time"], threshold_s_per_km)
     return parsed
@@ -173,6 +173,10 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     is optional: when the client has it, the same sync also pulls the
     user's sleep nights for the window (a sleep failure never fails
     the activity sync - it is recorded in summary["sleep_errors"]).
+    query_fitness_assessment is likewise optional: when the client
+    has it, the sync also pulls the COROS fitness assessment and
+    stores the flat 50K prediction (a fitness failure is recorded
+    in summary["fitness_errors"] and never fails the activity sync).
     Tests inject a fake; the default builds a real CorosMcpClient.
     Raises CorosNotConnected when no COROS account is linked,
     CorosSyncError when auth is dead or COROS is unreachable.
@@ -196,7 +200,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     client = client_factory(access_token)
 
     summary = {"imported": 0, "skipped": 0, "failed": 0, "errors": [],
-               "sleep_nights": 0, "sleep_errors": []}
+               "sleep_nights": 0, "sleep_errors": [], "fitness_errors": []}
     start, end = _sync_window(connection, today, days=days)
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     downloads = 0
@@ -267,6 +271,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 if outcome == "imported":
                     existing.add(filename)
         _sync_sleep(client, user_id, start, end, summary)
+        _sync_fitness(client, user_id, summary)
     finally:
         close = getattr(client, "close", None)
         if callable(close):
@@ -303,6 +308,29 @@ def _sync_sleep(client, user_id, start, end, summary):
         summary["sleep_nights"] = len({n["date"] for n in nights})
 
 
+def _sync_fitness(client, user_id, summary):
+    """Pull the COROS fitness assessment and store the flat 50K
+    prediction with it.
+
+    A fitness failure is recorded, never raised: the activity sync
+    already ran, and a bad fitness call must not fail it or block
+    the last-synced update. A client without
+    query_fitness_assessment (older fakes) simply skips fitness.
+    """
+    from app.metrics import predict_50k
+
+    fetch = getattr(client, "query_fitness_assessment", None)
+    if fetch is None:
+        return
+    try:
+        fitness = fetch()
+    except CorosMcpError as exc:
+        summary["fitness_errors"].append(str(exc))
+        return
+    db.upsert_fitness_assessment(user_id, fitness, predict_50k(fitness))
+
+
+
 def sync_summary_text(summary):
     """One line for the dashboard after a sync."""
     parts = []
@@ -322,4 +350,6 @@ def sync_summary_text(summary):
         text += " " + summary["errors"][0]
     if summary.get("sleep_errors"):
         text += " Sleep sync failed: " + summary["sleep_errors"][0]
+    if summary.get("fitness_errors"):
+        text += " Fitness sync failed: " + summary["fitness_errors"][0]
     return text

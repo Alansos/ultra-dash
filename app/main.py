@@ -9,18 +9,19 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
 from app.weekly_email import EmailError, send_weekly_email_for_user
+from app.metrics import race_prep_context, long_runs
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -68,6 +69,11 @@ def _activity_display(a):
     ngp = a.get("ngp_s_per_km")
     a["ngp_display"] = format_pace(ngp, 1) if ngp else "—"
     a["rtss_display"] = f"{a['rtss']:.0f}" if a.get("rtss") is not None else "—"
+    dl = a.get("descent_load")
+    a["has_descent"] = dl is not None
+    a["descent_display"] = f"{dl:.0f}" if dl is not None else None
+    dv = a.get("descent_vert_m")
+    a["descent_vert_display"] = f"{dv:.0f}" if dv is not None else None
     a["quarters"] = [
         {"ngp_display": format_pace(a.get(f"ngp_q{i}_s_per_km"), 1),
          "vert_m": a.get(f"vert_q{i}_m")}
@@ -126,6 +132,42 @@ def _activity_display(a):
     return a
 
 
+def _race_prediction_context(fitness):
+    """Display-ready race predictions for the dashboard card, or an
+    empty context when nothing is stored yet. Context only: nothing
+    here feeds load, fitness, or fatigue math."""
+    empty = {"fitness": None, "pred_50k_display": None,
+             "pred_50k_pace_display": None, "threshold_display": None,
+             "based_on_label": None, "based_on_display": None,
+             "pred_5k_display": None, "pred_10k_display": None,
+             "pred_half_display": None, "pred_marathon_display": None}
+    if not fitness:
+        return empty
+    based_on = fitness.get("pred_50k_based_on")
+    labels = {"marathon": "Marathon", "half": "Half marathon",
+              "10k": "10K", "5k": "5K"}
+    source_seconds = {"marathon": fitness.get("pred_marathon_s"),
+                      "half": fitness.get("pred_half_s"),
+                      "10k": fitness.get("pred_10k_s"),
+                      "5k": fitness.get("pred_5k_s")}.get(based_on)
+    threshold = fitness.get("threshold_pace_s_per_km")
+    pred_50k_s = fitness.get("pred_50k_s")
+    return {
+        "fitness": fitness,
+        "pred_50k_display": format_duration(pred_50k_s),
+        "pred_50k_pace_display": (format_pace(pred_50k_s, 50)
+                                  if pred_50k_s else None),
+        "threshold_display": (format_pace(threshold, 1)
+                              if threshold else None),
+        "based_on_label": labels.get(based_on),
+        "based_on_display": format_duration(source_seconds),
+        "pred_5k_display": format_duration(fitness.get("pred_5k_s")),
+        "pred_10k_display": format_duration(fitness.get("pred_10k_s")),
+        "pred_half_display": format_duration(fitness.get("pred_half_s")),
+        "pred_marathon_display": format_duration(
+            fitness.get("pred_marathon_s")),
+    }
+
 
 
 @app.get("/")
@@ -147,10 +189,12 @@ def dashboard(request: Request):
         format_pace(threshold_pace, 1) if threshold_pace else None
     )
     coros_conn = get_coros_connection(user["id"])
+    sleep = sleep_summary(get_sleep_for_user(user["id"]))
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
     "display_name": display_name_for(user),
+    "login_name": login_name_for(user),
     "weekly": weekly,
     "rolling": rolling_7day(acts),
     "spikes": detect_spikes(weekly),
@@ -174,7 +218,17 @@ def dashboard(request: Request):
     "pmc": pmc(acts),
     "fade_trend": fade_trend(acts),
     "fuel_targets": get_fuel_targets(user["id"]),
-    "sleep": sleep_summary(get_sleep_for_user(user["id"])),
+    "sleep": sleep,
+    "race_prep": race_prep_context(
+    race_date, acts,
+    {a["id"]: get_fuel_logs(a["id"]) for a in long_runs(acts)},
+    get_fuel_targets(user["id"]),
+    sleep,
+    fitness=get_fitness_assessment(user["id"]),
+    threshold_pace_s_per_km=threshold_pace,
+),
+    "descent": descent_load_summary(acts),
+    "race_predictions": _race_prediction_context(get_fitness_assessment(user["id"])),
     "username": user.get("username"),
 
 })
@@ -330,6 +384,7 @@ def upload(request: Request, file: UploadFile):
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, user.get("threshold_pace_s_per_km"))
     parsed.update(fade_columns(parsed.get("points") or [], parsed["distance_km"], parsed["duration_s"]))
+    parsed.update(descent_columns(parsed.get("points") or []))
     parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [], parsed["start_time"], user.get("threshold_pace_s_per_km"))
     insert_activity(safe_name, parsed, user["id"])
     return RedirectResponse("/", status_code=303)
@@ -500,6 +555,19 @@ def shared_profile(request: Request, token: str):
         "guidance": guidance,
         "alerts": overtraining_alerts(acts),
     })
+
+
+@app.get("/users")
+def search_users_page(request: Request, q: str = ""):
+    """Search public profiles by username or display name. Only users
+    with a public username set are ever listed; an empty query shows
+    the search box, not every user. No login needed."""
+    results = search_users(q) if q.strip() else []
+    return templates.TemplateResponse(request, "users.html", {
+        "query": q.strip(),
+        "results": results,
+    })
+
 
 
 @app.get("/u/{username}")

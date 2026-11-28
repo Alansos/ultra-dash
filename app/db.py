@@ -1,6 +1,7 @@
 """SQLite storage for parsed activities. Plain sqlite3, no ORM."""
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "ultra.db"
@@ -45,6 +46,7 @@ def init_db():
     _migrate_users_threshold_pace()
     _migrate_activities_ngp_rtss()
     _migrate_activities_fade_quarters()
+    _migrate_activities_descent()
     _migrate_activities_day_chunks()
     _migrate_fuel_logs()
     _migrate_users_fuel_targets()
@@ -52,6 +54,7 @@ def init_db():
     _migrate_activities_feel_notes()
     _migrate_coros_connections()
     _migrate_sleep()
+    _migrate_fitness_assessment()
     _migrate_users_username()
     _migrate_follows()
     _migrate_users_email_opt_in()
@@ -96,6 +99,21 @@ def _migrate_activities_fade_quarters():
         conn.execute("ALTER TABLE activities ADD COLUMN fade_start_hour INTEGER")
     conn.commit()
     conn.close()
+
+def _migrate_activities_descent():
+    """Add the slice-23 descent-load columns to a pre-existing
+    activities table. All nullable: runs imported before this slice
+    simply show "-" for descent load."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(activities)").fetchall()]
+    if "descent_load" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN descent_load REAL")
+    if "descent_vert_m" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN descent_vert_m REAL")
+    conn.commit()
+    conn.close()
+
+
 
 def _migrate_activities_day_chunks():
     """Add the slice-14 per-day chunks column (JSON text) to a
@@ -281,6 +299,76 @@ def get_latest_sleep(user_id):
     rows = get_sleep_for_user(user_id, days=1)
     return rows[-1] if rows else None
 
+def _migrate_fitness_assessment():
+    """Create the per-user fitness assessment table (one row per user,
+    replaced on every COROS sync)."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS fitness_assessment (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL UNIQUE,
+          vo2max INTEGER,
+          running_level INTEGER,
+          threshold_pace_s_per_km INTEGER,
+          pred_5k_s INTEGER,
+          pred_10k_s INTEGER,
+          pred_half_s INTEGER,
+          pred_marathon_s INTEGER,
+          pred_50k_s INTEGER,
+          pred_50k_based_on TEXT,
+          updated_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def upsert_fitness_assessment(user_id, fitness, pred_50k=None):
+    """Save a fitness assessment (insert, or replace the user's row).
+    fitness is the parse_fitness_assessment shape; pred_50k is the
+    predict_50k result (or None when no prediction exists)."""
+    predictions = (fitness or {}).get("predictions") or {}
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO fitness_assessment
+           (user_id, vo2max, running_level, threshold_pace_s_per_km,
+            pred_5k_s, pred_10k_s, pred_half_s, pred_marathon_s,
+            pred_50k_s, pred_50k_based_on, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             vo2max = excluded.vo2max,
+             running_level = excluded.running_level,
+             threshold_pace_s_per_km = excluded.threshold_pace_s_per_km,
+             pred_5k_s = excluded.pred_5k_s,
+             pred_10k_s = excluded.pred_10k_s,
+             pred_half_s = excluded.pred_half_s,
+             pred_marathon_s = excluded.pred_marathon_s,
+             pred_50k_s = excluded.pred_50k_s,
+             pred_50k_based_on = excluded.pred_50k_based_on,
+             updated_at = excluded.updated_at""",
+        (user_id, (fitness or {}).get("vo2max"),
+         (fitness or {}).get("running_level"),
+         (fitness or {}).get("threshold_pace_s_per_km"),
+         predictions.get("5k"), predictions.get("10k"),
+         predictions.get("half"), predictions.get("marathon"),
+         (pred_50k or {}).get("seconds"),
+         (pred_50k or {}).get("based_on"),
+         datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_fitness_assessment(user_id):
+    """The user's stored fitness assessment row, or None."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM fitness_assessment WHERE user_id = ?",
+        (user_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 
 def _migrate_users_username():
     """Add the username column to a pre-existing users table.
@@ -458,12 +546,12 @@ def insert_activity(filename, parsed, user_id):
         "INSERT OR IGNORE INTO activities (filename, start_time, distance_km, duration_s, elev_gain_m, ngp_s_per_km, rtss, "
         "ngp_q1_s_per_km, ngp_q2_s_per_km, ngp_q3_s_per_km, ngp_q4_s_per_km, "
         "vert_q1_m, vert_q2_m, vert_q3_m, vert_q4_m, "
-        "ngp_first_half_s_per_km, ngp_second_half_s_per_km, fade_start_hour, day_chunks, user_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "ngp_first_half_s_per_km, ngp_second_half_s_per_km, fade_start_hour, day_chunks, descent_load, descent_vert_m, user_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (filename, parsed["start_time"], parsed["distance_km"], parsed["duration_s"], parsed["elev_gain_m"], parsed.get("ngp_s_per_km"), parsed.get("rtss"),
          parsed.get("ngp_q1_s_per_km"), parsed.get("ngp_q2_s_per_km"), parsed.get("ngp_q3_s_per_km"), parsed.get("ngp_q4_s_per_km"),
          parsed.get("vert_q1_m"), parsed.get("vert_q2_m"), parsed.get("vert_q3_m"), parsed.get("vert_q4_m"),
-         parsed.get("ngp_first_half_s_per_km"), parsed.get("ngp_second_half_s_per_km"), parsed.get("fade_start_hour"), parsed.get("day_chunks"), user_id),
+         parsed.get("ngp_first_half_s_per_km"), parsed.get("ngp_second_half_s_per_km"), parsed.get("fade_start_hour"), parsed.get("day_chunks"), parsed.get("descent_load"), parsed.get("descent_vert_m"), user_id),
     )
     conn.commit()
     conn.close()

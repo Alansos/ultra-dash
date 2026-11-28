@@ -493,6 +493,137 @@ shows up as an empty night list, never a crash.
     return []
 
 
+def _parse_clock(value):
+    """A '4:42' or '1:44:56' clock reading to seconds. Numbers pass
+    through as seconds; anything unparseable stays None."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    match = re.search(r"(\d+):(\d{2})(?::(\d{2}))?", str(value))
+    if not match:
+        return None
+    hours = int(match.group(1)) if match.group(3) else 0
+    minutes = int(match.group(1)) if not match.group(3) else int(match.group(2))
+    seconds = int(match.group(2)) if not match.group(3) else int(match.group(3))
+    if match.group(3):
+        return hours * 3600 + minutes * 60 + seconds
+    return minutes * 60 + seconds
+
+
+def _fitness_from_dict(d):
+    """One fitness-assessment dict to our shape. Field names are
+    guesses from the usual COROS vocabulary; anything missing stays
+    None. A predictions value may be a clock string or seconds."""
+    if not isinstance(d, dict):
+        return None
+    preds = d.get("predictions") or d.get("racePredictions") or {}
+    if not isinstance(preds, dict):
+        preds = {}
+    out = {
+        "vo2max": _first(d, ("vo2max", "VO2max", "vo2_max")),
+        "running_level": _first(d, ("runningLevel", "running_level")),
+        "threshold_pace_s_per_km": _parse_clock(
+            _first(d, ("thresholdPace", "threshold_pace",
+                       "thresholdPaceSPerKm", "threshold_pace_s_per_km"))),
+        "predictions": {
+            "5k": _parse_clock(_first(preds, ("5k", "5km", "fiveKm"))),
+            "10k": _parse_clock(_first(preds, ("10k", "10km", "tenKm"))),
+            "half": _parse_clock(_first(preds, ("half", "halfMarathon",
+                                              "half_marathon"))),
+            "marathon": _parse_clock(_first(preds, ("marathon",))),
+        },
+    }
+    try:
+        out["vo2max"] = int(out["vo2max"]) if out["vo2max"] is not None else None
+    except (TypeError, ValueError):
+        out["vo2max"] = None
+    try:
+        out["running_level"] = (int(out["running_level"])
+                                if out["running_level"] is not None else None)
+    except (TypeError, ValueError):
+        out["running_level"] = None
+    return out
+
+
+def _fitness_from_text(text):
+    """Parse the queryFitnessAssessmentOverview text summary (live
+    shape, Nov 2026): one line per field, e.g. 'VO2max: 56',
+    'Threshold Pace: 4:42 /km', 'Marathon Prediction: 3:40:15'."""
+    out = {"vo2max": None, "running_level": None,
+           "threshold_pace_s_per_km": None,
+           "predictions": {"5k": None, "10k": None, "half": None,
+                           "marathon": None}}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if "vo2max" in low:
+            try:
+                out["vo2max"] = int(line.split(":", 1)[1].strip())
+            except (IndexError, ValueError):
+                pass
+        elif "running level" in low:
+            try:
+                out["running_level"] = int(line.split(":", 1)[1].strip())
+            except (IndexError, ValueError):
+                pass
+        elif "threshold pace" in low:
+            out["threshold_pace_s_per_km"] = _parse_clock(line)
+        elif "half marathon prediction" in low:
+            out["predictions"]["half"] = _parse_clock(line)
+        elif "marathon prediction" in low:
+            out["predictions"]["marathon"] = _parse_clock(line)
+        elif "5 km prediction" in low or "5k prediction" in low:
+            out["predictions"]["5k"] = _parse_clock(line)
+        elif "10 km prediction" in low or "10k prediction" in low:
+            out["predictions"]["10k"] = _parse_clock(line)
+    return out
+
+
+def parse_fitness_assessment(result):
+    """Parse a queryFitnessAssessmentOverview tools/call result into
+    {"vo2max", "running_level", "threshold_pace_s_per_km",
+    "predictions": {"5k", "10k", "half", "marathon"}} (prediction
+    values are seconds, or None when COROS reports none).
+
+    Same defensive shape as the other parsers: structuredContent
+    first, JSON text next, the line-based text summary last. The text
+    path parses the live format (confirmed Nov 2026). A result with
+    no recognizable fields returns all-None, never a crash.
+    """
+    structured = _structured(result)
+    if isinstance(structured, dict):
+        parsed = _fitness_from_dict(structured)
+        if parsed and (parsed["vo2max"] is not None
+                       or parsed["running_level"] is not None
+                       or parsed["threshold_pace_s_per_km"] is not None
+                       or any(v is not None
+                              for v in parsed["predictions"].values())):
+            return parsed
+    text = _text_blocks(result)
+    if text.strip():
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            from_dict = _fitness_from_dict(parsed)
+            if from_dict and (from_dict["vo2max"] is not None
+                              or from_dict["running_level"] is not None
+                              or from_dict["threshold_pace_s_per_km"] is not None
+                              or any(v is not None for v in
+                                     from_dict["predictions"].values())):
+                return from_dict
+        return _fitness_from_text(text)
+    return {"vo2max": None, "running_level": None,
+            "threshold_pace_s_per_km": None,
+            "predictions": {"5k": None, "10k": None, "half": None,
+                            "marathon": None}}
+
+
+
 def _file_from_dict(d):
     """Normalize one FIT file entry to {label_id, filename, data, url}."""
     if not isinstance(d, dict):
@@ -690,6 +821,13 @@ class CorosMcpClient:
         if end_date:
             args["endDate"] = end_date
         return parse_sport_records(self.call_tool("querySportRecords", args))
+    
+    def query_fitness_assessment(self):
+        """VO2max, running level, threshold pace, and COROS race
+        predictions. The live probe (Nov 2026) showed this tool takes
+        no arguments."""
+        return parse_fitness_assessment(
+            self.call_tool("queryFitnessAssessmentOverview", {}))
 
     def query_sleep_data(self, start_date=None, end_date=None):
         """Sleep nights in a date window (dates as 'yyyyMMdd')."""

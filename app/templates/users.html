@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Find runners</h1>
+<p><a href="/">← Back to dashboard</a></p>
+<form action="/users" method="get" role="search">
+  <label for="q">Search by username or name</label>
+  <input type="text" id="q" name="q" value="{{ query }}" placeholder="e.g. alan" maxlength="50">
+  <button type="submit">Search</button>
+</form>
+{% if query %}
+  {% if results %}
+  <div class="card">
+    <h2>Results</h2>
+    {% for r in results %}
+    <p><a href="/u/{{ r.username }}">{{ r.display_name or r.username }}</a> <span class="muted">@{{ r.username }}</span></p>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">No runners found for "{{ query }}".</p>
+  {% endif %}
+{% else %}
+<p class="muted">Search for other runners by username or name.</p>
+{% endif %}
+{% endblock %}

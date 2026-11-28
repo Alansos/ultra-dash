@@ -643,6 +643,112 @@ def fade_trend(activities):
         })
     return sorted(out, key=lambda r: r["date"])
 
+# --- Descent load (slice 23) ---
+
+DESCENT_MIN_GRADE = 0.01  # 1% downhill: gentler segments do not count
+
+
+def descent_load(points):
+    """Descent dose for one run, from its per-point series.
+
+    For each descending segment, dose = descent vert (m) x descent
+    speed (m/s), summed over the run. Unit: m^2/s. Uphill segments
+    do not count; a flat run scores 0. The dose is exact arithmetic
+    on the watch's elevation and distance; what it means for muscle
+    damage is NOT measured - descent load is a dose against a rolling
+    baseline, never a damage score (Level 3 evidence: UltraDash's own
+    heuristic, unvalidated).
+
+    Elevation is smoothed with the same ~30 s centered moving average
+    NGP uses, and a segment only counts when it is steeper than 1%
+    downhill: raw GPS/baro elevation wanders on flat ground, and
+    without the floor a flat run would accumulate a phantom dose.
+    Returns {"load": ..., "vert_m": ...} (vert_m is the total descent
+    in metres), or None when there are too few points or no elevation
+    at all.
+    """
+    if not points or len(points) < 2:
+        return None
+    points = sorted(points, key=lambda p: p["t"])
+    smoothed = _smooth_elevation(points)
+    if smoothed is None:
+        return None
+    load = 0.0
+    vert = 0.0
+    for i, (a, b) in enumerate(zip(points, points[1:])):
+        dt = b["t"] - a["t"]
+        if dt <= 0:
+            continue
+        dd = b["dist_km"] - a["dist_km"]
+        if dd <= 0:
+            continue
+        drop = smoothed[i] - smoothed[i + 1]
+        if drop <= 0:
+            continue
+        grade = drop / (dd * 1000.0)
+        if grade < DESCENT_MIN_GRADE:
+            continue
+        speed = dd * 1000.0 / dt  # m/s
+        load += drop * speed
+        vert += drop
+    return {"load": round(load, 1), "vert_m": round(vert, 1)}
+
+
+def descent_columns(points):
+    """The activity-table columns slice 23 stores, from a parsed run's
+    point series. Both None when the run has no descent data (no
+    timestamps, no elevation, or a row imported before this slice)."""
+    cols = {"descent_load": None, "descent_vert_m": None}
+    result = descent_load(points)
+    if result is None:
+        return cols
+    cols["descent_load"] = result["load"]
+    cols["descent_vert_m"] = result["vert_m"]
+    return cols
+
+
+def descent_load_summary(activities, today=None):
+    """Descent load this week vs the 4-week baseline.
+
+    This week is the 7 days ending today; the baseline is the average
+    weekly descent load over the 28 days before that. Runs with no
+    stored descent load (imported before slice 23) are left out of
+    both sums - their dose is unknown, not zero. The whole activity
+    counts on its start date (a multi-day race is not split across
+    days for descent). Ratio is this week / baseline, or None when
+    there is no baseline to compare against.
+    """
+    if today is None:
+        today = date.today()
+    this_start = today - timedelta(days=6)
+    base_start = today - timedelta(days=34)
+    base_end = today - timedelta(days=7)
+    this_load = 0.0
+    this_vert = 0.0
+    base_load = 0.0
+    has_data = False
+    for a in _dated(activities):
+        load = a.get("descent_load")
+        if load is None:
+            continue
+        day = datetime.fromisoformat(a["start_time"]).date()
+        if this_start <= day <= today:
+            this_load += load
+            this_vert += a.get("descent_vert_m") or 0.0
+            has_data = True
+        elif base_start <= day <= base_end:
+            base_load += load
+            has_data = True
+    baseline = base_load / 4.0 if base_load > 0 else None
+    return {
+        "has_data": has_data,
+        "this_week_load": round(this_load),
+        "this_week_vert_m": round(this_vert),
+        "baseline_weekly_load": round(baseline) if baseline is not None else None,
+        "ratio": round(this_load / baseline, 1) if baseline else None,
+    }
+
+
 
 # --- Multi-day view (slice 14) ---
 
@@ -876,4 +982,243 @@ def sleep_summary(rows):
         "last_score": last_score,
         "last_score_band": score_band(last_score),
         "avg_score_band": score_band(avg_score),
+    }
+
+def format_duration(seconds):
+    """Seconds as '4:23:40' (h:mm:ss) or '22:36' (m:ss) under an hour;
+    None stays None."""
+    if seconds is None:
+        return None
+    total = int(round(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def predict_50k(fitness):
+    """Flat-course 50K prediction from COROS race predictions, via
+    Riegel's formula: T2 = T1 * (50 / D1) ** 1.06, where T1 is the
+    COROS prediction for distance D1 in km. Prefers the longest
+    prediction available (marathon, then half, 10K, 5K) because the
+    extrapolation is shortest from the longest race.
+
+    Returns {"seconds", "pace_s_per_km", "based_on"} or None when no
+    COROS prediction exists. This is a flat-course equivalent only:
+    a mountain 50K with big vert and altitude will be much slower.
+    Context only: nothing here feeds load, fitness, or fatigue math.
+    """
+    if not fitness:
+        return None
+    predictions = fitness.get("predictions") or {}
+    for based_on, distance_km in (("marathon", 42.195), ("half", 21.0975),
+                                  ("10k", 10.0), ("5k", 5.0)):
+        seconds = predictions.get(based_on)
+        if seconds is None:
+            continue
+        try:
+            seconds = float(seconds)
+        except (TypeError, ValueError):
+            continue
+        if seconds <= 0:
+            continue
+        total = round(seconds * (50.0 / distance_km) ** 1.06)
+        return {"seconds": total,
+                "pace_s_per_km": round(total / 50.0),
+                "based_on": based_on}
+    return None
+
+# --- Race preparation (slice 22) ---
+
+FADE_FLAG_PCT = 15.0
+FUEL_FLAG_PCT = 50.0
+
+
+def long_runs(activities):
+    """Long runs for the durability/fueling pillars: >= 50 km or >= 6 h,
+    dated, most recent first."""
+    runs = [a for a in _dated(activities)
+            if ((a.get("distance_km") or 0) >= LONG_RUN_MIN_KM
+                or (a.get("duration_s") or 0) >= LONG_RUN_MIN_HOURS * 3600)]
+    return sorted(runs, key=lambda a: a["start_time"], reverse=True)
+
+
+def _vert_between(activities, start, end):
+    """Total elevation gain (m) of runs starting in [start, end)."""
+    total = 0.0
+    for a in _dated(activities):
+        day = datetime.fromisoformat(a["start_time"]).date()
+        if start <= day < end:
+            total += a.get("elev_gain_m") or 0.0
+    return round(total)
+
+
+def _ranges_text(ranges):
+    """[{"start": 7, "end": 8}] -> "hours 7-8". A single-hour range
+    reads "hour 7". Same shape as the weekly email's version, kept
+    local so metrics stays free of the email module."""
+    parts = []
+    for r in ranges:
+        if r["start"] == r["end"]:
+            parts.append(f"hour {r['start']}")
+        else:
+            parts.append(f"hours {r['start']}-{r['end']}")
+    return ", ".join(parts)
+
+
+def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
+                      fitness=None, threshold_pace_s_per_km=None, today=None):
+    """Race preparation: measured pillars only, never an invented score.
+
+    race_date is "YYYY-MM-DD" or None (no race set -> the card shows
+    its empty state). fuel_logs maps activity id -> that run's fuel log
+    rows; sleep is the sleep_summary() dict; fitness is the stored
+    fitness assessment row or None. A pillar is flagged only when a
+    concrete rule fires: durability fade over 15%, fueling adherence
+    under 50%. Elevation, aerobic, and sleep are context numbers only.
+    """
+    if today is None:
+        today = date.today()
+    race_day = None
+    days_to_race = None
+    if race_date:
+        try:
+            race_day = datetime.fromisoformat(race_date).date()
+            days_to_race = (race_day - today).days
+        except ValueError:
+            race_day = None
+
+    # Durability: fade on the most recent long run, plus the longest
+    # run in the last 30 days. No quarter data -> no fade number and
+    # no flag; missing data never flags.
+    longs = long_runs(activities)
+    recent = longs[0] if longs else None
+    fade_pct = None
+    fade_start_hour = None
+    if recent is not None:
+        h1 = recent.get("ngp_first_half_s_per_km")
+        h2 = recent.get("ngp_second_half_s_per_km")
+        if h1 and h2:
+            fade_pct = round((h2 - h1) / h1 * 100, 1)
+        fade_start_hour = recent.get("fade_start_hour")
+    window_start = today - timedelta(days=29)
+    recent_30 = [a for a in _dated(activities)
+                 if window_start <= datetime.fromisoformat(a["start_time"]).date() <= today]
+    longest_30 = max(recent_30, key=lambda a: a["distance_km"], default=None)
+    durability = {
+        "has_long_run": recent is not None,
+        "fade_pct": fade_pct,
+        "run_date": recent["start_time"][:10] if recent else None,
+        "run_km": recent["distance_km"] if recent else None,
+        "fade_start_hour": fade_start_hour,
+        "flagged": fade_pct is not None and fade_pct > FADE_FLAG_PCT,
+        "longest_30d_km": longest_30["distance_km"] if longest_30 else None,
+        "longest_30d_date": longest_30["start_time"][:10] if longest_30 else None,
+    }
+
+    # Fueling: adherence on the most recent long run that has any fuel
+    # logged (unlogged hours count as missed, same as score_fuel_hour).
+    # No fuel logged on any long run is a state, not a score.
+    fueling = {"state": "no_long_runs", "adherence_pct": None,
+               "hit_hours": None, "total_hours": None, "run_date": None,
+               "flagged": False, "missed_text": None,
+               "carbs_target_g": (fuel_targets or {}).get("carbs_g")}
+    logged_run = None
+    for run in longs:
+        if (fuel_logs or {}).get(run["id"]):
+            logged_run = run
+            break
+    if longs:
+        fueling["state"] = "no_logs" if logged_run is None else "logged"
+    if logged_run is not None:
+        logs = fuel_logs[logged_run["id"]]
+        total = fuel_hours(logged_run["duration_s"])
+        by_hour = {row["hour"]: row for row in logs}
+        hits = sum(1 for h in range(1, total + 1)
+                   if score_fuel_hour(by_hour.get(h), fuel_targets).get("carbs_hit"))
+        missed = missed_fuel_hours(logs, logged_run["duration_s"])
+        adherence = round(hits / total * 100, 1) if total else None
+        fueling.update({
+            "adherence_pct": adherence,
+            "hit_hours": hits,
+            "total_hours": total,
+            "run_date": logged_run["start_time"][:10],
+            "flagged": adherence is not None and adherence < FUEL_FLAG_PCT,
+            "missed_text": _ranges_text(missed) if missed else None,
+        })
+
+    # Elevation: vert in the last 4 weeks vs the 4 weeks before that.
+    vert_4w = _vert_between(activities, today - timedelta(days=27),
+                            today + timedelta(days=1))
+    vert_prev = _vert_between(activities, today - timedelta(days=55),
+                              today - timedelta(days=27))
+    elevation = {
+        "vert_4w_m": vert_4w,
+        "vert_prev_4w_m": vert_prev,
+        "change_pct": (round((vert_4w - vert_prev) / vert_prev * 100, 1)
+                       if vert_prev > 0 else None),
+    }
+
+    # Aerobic: CTL now vs 7 days ago, plus VO2max / threshold pace from
+    # the stored fitness assessment when there is one (falling back to
+    # the user's own threshold pace). Context only, never flagged.
+    chart = pmc(activities, today)
+    ctl_7d_ago = None
+    if chart and len(chart["series"]) >= 8:
+        ctl_7d_ago = chart["series"][-8]["ctl"]
+    fitness = fitness or {}
+    threshold = fitness.get("threshold_pace_s_per_km") or threshold_pace_s_per_km
+    aerobic = {
+        "ctl": chart["ctl"] if chart else None,
+        "ctl_7d_ago": ctl_7d_ago,
+        "vo2max": fitness.get("vo2max"),
+        "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
+    }
+
+    # Sleep: 7-day average, context only (never feeds any score).
+    sleep = sleep or {}
+    sleep_pillar = {
+        "avg_7d_display": sleep.get("avg_7d_display"),
+        "nights_7d": sleep.get("nights_7d", 0),
+    }
+
+    # Priority recommendations: one concrete line per flagged pillar.
+    recommendations = []
+    if durability["flagged"]:
+        if durability["fade_start_hour"]:
+            recommendations.append(
+                f"Fade was {durability['fade_pct']}% on your "
+                f"{durability['run_km']} km run ({durability['run_date']}) "
+                f"- it started around hour {durability['fade_start_hour']}. "
+                "Hold your pace later into your next long run.")
+        else:
+            recommendations.append(
+                f"Fade was {durability['fade_pct']}% on your "
+                f"{durability['run_km']} km run ({durability['run_date']}). "
+                "Hold your pace later into your next long run.")
+    if fueling["flagged"]:
+        if fueling["missed_text"]:
+            recommendations.append(
+                f"Log fuel on your next long run - {fueling['missed_text']} "
+                "missed the carb target.")
+        else:
+            recommendations.append(
+                f"Only {fueling['adherence_pct']}% of hours hit the "
+                f"{fueling['carbs_target_g']:g}g carb target on your last "
+                f"long run ({fueling['run_date']}). Raise carbs per hour.")
+    if not recommendations:
+        recommendations.append("On track: no weak pillars right now.")
+
+    return {
+        "has_race": race_day is not None,
+        "race_date": race_date,
+        "days_to_race": days_to_race,
+        "durability": durability,
+        "fueling": fueling,
+        "elevation": elevation,
+        "aerobic": aerobic,
+        "sleep": sleep_pillar,
+        "recommendations": recommendations,
+        "all_clear": not durability["flagged"] and not fueling["flagged"],
     }

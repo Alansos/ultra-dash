@@ -14,7 +14,7 @@
   el.textContent = g + (name ? ', ' + name : '');
 })();
 </script>
-{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
+{% if user %}<p class="muted">Logged in as {{ login_name }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
 
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
@@ -60,6 +60,51 @@
   {% else %}
     <p class="muted">No sleep data yet — sync your COROS and your sleep comes in with your runs.</p>
   {% endif %}
+</div><div class="card">
+  <h2>Race predictions</h2>
+  {% if race_predictions.fitness %}
+    {% if race_predictions.pred_50k_display %}
+    <p class="big-num">{{ race_predictions.pred_50k_display }}</p>
+    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} /km</p>
+    {% else %}
+    <p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
+    {% endif %}
+    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} /km{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
+    <p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
+    {% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
+  {% else %}
+    <p class="muted">No race predictions yet — sync your COROS and your fitness assessment comes in with your runs.</p>
+  {% endif %}
+</div>
+<div class="card">
+  <h2>Race preparation</h2>
+  {% if race_prep.has_race %}
+    {% if race_prep.days_to_race is not none and race_prep.days_to_race >= 0 %}
+    <p class="big-num">{{ race_prep.days_to_race }} days to race day</p>
+    {% else %}
+    <p class="muted">Race day has passed — set your next race date.</p>
+    {% endif %}
+    <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} km run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
+    {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} km on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
+    <p><strong>Fueling</strong> — {% if race_prep.fueling.state == 'logged' %}{{ race_prep.fueling.hit_hours }} of {{ race_prep.fueling.total_hours }} long-run hours hit the carb target ({{ race_prep.fueling.adherence_pct }}%){% if race_prep.fueling.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.fueling.state == 'no_logs' %}no fuel logged on your long runs{% else %}no long runs yet — fueling is scored on runs over 50 km or 6 hours{% endif %}</p>
+    <p><strong>Elevation</strong> — {{ race_prep.elevation.vert_4w_m }} m climbed in the last 4 weeks{% if race_prep.elevation.change_pct is not none %} ({{ race_prep.elevation.change_pct }}% vs the 4 weeks before){% endif %}</p>
+    <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} /km{% endif %}</p>
+    <p><strong>Sleep</strong> — {% if race_prep.sleep.avg_7d_display %}7-day average {{ race_prep.sleep.avg_7d_display }} over {{ race_prep.sleep.nights_7d }} night{{ 's' if race_prep.sleep.nights_7d != 1 else '' }}{% else %}no sleep data yet{% endif %} · context only, it never changes your load numbers.</p>
+    <p><strong>Priority</strong></p>
+    {% for r in race_prep.recommendations %}<p class="{{ 'good' if race_prep.all_clear else 'flag' }}">{{ r }}</p>{% endfor %}
+  {% else %}
+    <p class="muted">Set your race date below.</p>
+  {% endif %}
+</div>
+<div class="card">
+  <h2>Descent load</h2>
+  {% if descent.has_data %}
+    <p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>
+    {% if descent.baseline_weekly_load is not none %}<p class="muted">4-week baseline: {{ descent.baseline_weekly_load }} per week.</p>{% else %}<p class="muted">No downhill in the last 4 weeks to compare against yet.</p>{% endif %}
+  {% else %}
+    <p class="muted">No descent data yet — re-upload a run to measure it. Runs imported before this update show "—".</p>
+  {% endif %}
+  <p class="muted">Descent load is a dose, not a damage score: it adds up descent metres x descent speed over every downhill. NGP treats up and down symmetrically and your body doesn't. Estimate — UltraDash's own heuristic, not a validated damage score.</p>
 </div>
 <div class="card">
   <h2>Taper guidance</h2>
