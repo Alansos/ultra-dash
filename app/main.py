@@ -9,7 +9,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, disable_sharing, verify_password, set_race_date, set_threshold_pace
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, change_password
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
@@ -149,6 +149,7 @@ def dashboard(request: Request):
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
+    "display_name": display_name_for(user),
     "weekly": weekly,
     "rolling": rolling_7day(acts),
     "spikes": detect_spikes(weekly),
@@ -494,6 +495,46 @@ def turn_off_sharing(request: Request):
         return RedirectResponse("/login", status_code=303)
     disable_sharing(user["id"])
     return RedirectResponse("/", status_code=303)
+
+
+@app.get("/settings")
+def settings_page(request: Request):
+    """Account settings: display name + change password."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(request, "settings.html", {
+        "user": user,
+        "display_name": display_name_for(user),
+        "stored_display_name": user.get("display_name") or "",
+        "settings_message": request.session.pop("settings_message", None),
+    })
+
+
+@app.post("/settings/display-name")
+def save_display_name(request: Request, display_name: str = Form("")):
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        set_display_name(user["id"], display_name)
+        request.session["settings_message"] = "Display name saved."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/password")
+def save_new_password(request: Request, current_password: str = Form(""), new_password: str = Form(""), confirm_password: str = Form("")):
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        change_password(user["id"], current_password, new_password, confirm_password)
+        request.session["settings_message"] = "Password changed."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
 
 
 @app.get("/register")

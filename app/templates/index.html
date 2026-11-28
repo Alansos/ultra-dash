@@ -2,7 +2,21 @@
 {% block content %}
 <h1>🏃 Ultra Dash</h1>
 <p class="muted">Training-load analytics for ultrarunners.</p>
-{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
+<p id="greeting" data-name="{{ display_name }}" style="font-size:1.25rem; font-weight:600;">Hello, {{ display_name }}</p>
+<script>
+(function () {
+  var el = document.getElementById('greeting');
+  if (!el) return;
+  var name = el.dataset.name || '';
+  var h = new Date().getHours();
+  var g = 'Hello';
+  if (h >= 5 && h < 12) g = 'Good morning';
+  else if (h >= 12 && h < 17) g = 'Good afternoon';
+  else if (h >= 17 && h < 22) g = 'Good evening';
+  el.textContent = g + (name ? ', ' + name : '');
+})();
+</script>
+{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings" style="color:#4dabf7;">Settings</a> · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
 
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>

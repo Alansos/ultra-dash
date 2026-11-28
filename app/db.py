@@ -48,7 +48,18 @@ def init_db():
     _migrate_activities_day_chunks()
     _migrate_fuel_logs()
     _migrate_users_fuel_targets()
+    _migrate_users_display_name()
     _migrate_coros_connections()
+
+def _migrate_users_display_name():
+    """Add the display_name column to a pre-existing users table.
+    NULL means "fall back to the email name" (see app.auth)."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "display_name" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+        conn.commit()
+    conn.close()
 
 def _migrate_activities_fade_quarters():
     """Add the slice-12 night-fade columns to a pre-existing activities

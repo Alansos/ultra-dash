@@ -48,7 +48,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-       "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -64,10 +64,10 @@ def get_user_by_email(email: str):
     return dict(row) if row else None
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, race_date, share_token, created_at) or None."""
+    """Return the user (id, email, display_name, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -102,11 +102,74 @@ def get_user_by_share_token(token: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE share_token = ?",
+        "SELECT id, email, display_name, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE share_token = ?",
         (token,),
     ).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+MAX_DISPLAY_NAME_LEN = 50
+
+
+def display_name_for(user):
+    """The name shown in the greeting: the stored display name, or the
+    part of the email before @ when none is set."""
+    if not user:
+        return ""
+    name = (user.get("display_name") or "").strip()
+    if name:
+        return name
+    email = (user.get("email") or "").strip()
+    return email.split("@")[0] if email else ""
+
+
+def set_display_name(user_id: int, value: str):
+    """Save the user's display name. Empty string clears it back to the
+    email fallback. Raises ValueError when the name is too long.
+    Returns the updated user, or None if the user doesn't exist."""
+    name = (value or "").strip()
+    if len(name) > MAX_DISPLAY_NAME_LEN:
+        raise ValueError(
+            f"display name must be {MAX_DISPLAY_NAME_LEN} characters or fewer"
+        )
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET display_name = ? WHERE id = ?",
+        (name or None, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+def change_password(user_id: int, current_password: str, new_password: str,
+                    confirm_password: str):
+    """Change the user's password. Verifies the current password first.
+    Raises ValueError on a wrong current password, an empty new
+    password, or a confirmation mismatch; the saved password is left
+    unchanged. Returns the updated user."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    if row is None:
+        raise ValueError("Account not found.")
+    if not verify_password(current_password or "", row["password_hash"]):
+        raise ValueError("Current password is incorrect.")
+    if not (new_password or "").strip():
+        raise ValueError("New password cannot be empty.")
+    if new_password != confirm_password:
+        raise ValueError("New passwords do not match.")
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (hash_password(new_password), user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
 
 
 def disable_sharing(user_id: int):
