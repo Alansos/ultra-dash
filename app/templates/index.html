@@ -97,6 +97,15 @@
   {% endif %}
 </div>
 <div class="card">
+  {% if race_plan %}
+<div class="card">
+  <h2>Race plan</h2>
+  <p><strong>{{ race_plan.race_name or 'Your race' }}</strong> — {{ race_plan.distance_km }} km · goal {{ race_plan.goal_display }}</p>
+  <p class="big-num">{{ race_plan.total_display }}</p>
+  <p>Plan total at your goal pace{% if race_plan.over_goal_display %} — {{ race_plan.over_goal_display }} over your goal with your fade applied{% endif %}</p>
+  <p><a href="/race-plan">Full plan</a></p>
+</div>
+{% endif %}
   <h2>Descent load</h2>
   {% if descent.has_data %}
     <p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>

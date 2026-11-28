@@ -2,6 +2,7 @@
 No database, no web code here — that keeps every function trivially testable."""
 
 import json
+import math
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
@@ -1221,4 +1222,193 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
         "sleep": sleep_pillar,
         "recommendations": recommendations,
         "all_clear": not durability["flagged"] and not fueling["flagged"],
+    }
+# --- Race execution plan (slice 24) ---
+
+RACE_PLAN_SEGMENT_KM = 10.0  # non-looped races split into 10 km chunks
+RACE_PLAN_MAX_SEGMENTS = 12  # chunk size grows past this many segments
+RACE_PLAN_FADE_FLAG_PCT = 15.0  # same bar as the race-prep durability flag
+BOTTLE_ML = 500.0  # assumed bottle size for the checklist counts
+GEL_CARBS_G = 25.0  # assumed carbs per gel for the checklist counts
+
+
+def parse_goal_time(value):
+    """Parse a race goal time into seconds, or None for empty input.
+
+    Accepts "H:MM:SS" (e.g. "5:30:00"), "H:MM" (e.g. "5:30" - race
+    goals are hours-long, so two parts read as hours and minutes), or
+    plain seconds (e.g. "19800"). Raises ValueError on bad input or a
+    total outside 1 minute to 7 days."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    if ":" in value:
+        parts = value.split(":")
+        if len(parts) not in (2, 3):
+            raise ValueError(f"bad goal time: {value!r}")
+        try:
+            nums = [float(p) for p in parts]
+        except ValueError:
+            raise ValueError(f"bad goal time: {value!r}")
+        if any(n < 0 for n in nums):
+            raise ValueError(f"bad goal time: {value!r}")
+        if any(n >= 60 for n in nums[1:]):
+            raise ValueError(f"bad goal time: {value!r}")
+        if len(nums) == 2:
+            total = nums[0] * 3600 + nums[1] * 60
+        else:
+            total = nums[0] * 3600 + nums[1] * 60 + nums[2]
+    else:
+        try:
+            total = float(value)
+        except ValueError:
+            raise ValueError(f"bad goal time: {value!r}")
+    if not 60 <= total <= 7 * 24 * 3600:
+        raise ValueError(f"goal time out of range (1m-7d): {value!r}")
+    return int(total)
+
+
+def suggested_goal_s(distance_km, fitness):
+    """The 50K predictor's value as the goal-time suggestion, when the
+    race is a 50K and a fitness assessment with a prediction exists.
+    Anything else returns None: the goal is the runner's to set."""
+    if distance_km == 50 and (fitness or {}).get("pred_50k_s"):
+        return fitness["pred_50k_s"]
+    return None
+
+
+def course_cost_factor(distance_km, vert_m):
+    """How much more energy this course costs than flat ground, from
+    total vert via the same Minetti 2002 curve NGP uses.
+
+    The course profile is unknown, so the only honest assumption is
+    stated here: half the distance climbs at grade 2*vert/distance
+    and half descends at the same grade. A flat course costs exactly
+    1.0x. This is an estimate, not a measurement."""
+    if not distance_km or not vert_m or vert_m <= 0:
+        return 1.0
+    grade = 2 * vert_m / (distance_km * 1000.0)
+    avg_cost = (_minetti_cost(grade) + _minetti_cost(-grade)) / 2
+    return round(avg_cost / _MINETTI_FLAT, 3)
+
+
+def latest_fade_pct(activities):
+    """Fade % on the most recent long run (second-half vs first-half
+    NGP, slice 12), or None when no long run has quarter data."""
+    longs = long_runs(activities)
+    recent = longs[0] if longs else None
+    if recent is None:
+        return None
+    h1 = recent.get("ngp_first_half_s_per_km")
+    h2 = recent.get("ngp_second_half_s_per_km")
+    if not h1 or not h2:
+        return None
+    return round((h2 - h1) / h1 * 100, 1)
+
+
+def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
+    """A race-day plan from the stored inputs, or None when it cannot
+    be built (no plan saved, no threshold pace, no goal, no distance).
+
+    The goal time sets the average pace on the course. The course
+    factor (Minetti, from total vert) gives the flat-equivalent pace:
+    the even-effort pace the goal asks for. Segments are one per loop
+    on a looped course, else 10 km chunks. When the most recent long
+    run faded over 15%, segments starting at or after the halfway
+    mark run slower by exactly that fade % - the plan total then runs
+    over the goal, and the page says so plainly instead of speeding
+    up the early segments (running faster early is what causes the
+    fade). Fuel is the per-hour targets times each segment's duration.
+    Nothing here is a score, and the course factor and fade adjustment
+    are estimates, labeled as such.
+    """
+    if not plan or not threshold_s_per_km:
+        return None
+    distance_km = plan.get("distance_km")
+    goal_s = plan.get("goal_s")
+    if not distance_km or distance_km <= 0 or not goal_s or goal_s <= 0:
+        return None
+    vert_m = plan.get("vert_m") or 0.0
+    loops = plan.get("loops")
+    targets = fuel_targets or DEFAULT_FUEL_TARGETS
+
+    goal_avg_pace = goal_s / distance_km
+    factor = course_cost_factor(distance_km, vert_m)
+    flat_equiv_pace = goal_avg_pace / factor
+    fade_pct = latest_fade_pct(activities)
+    fade_applied = fade_pct is not None and fade_pct > RACE_PLAN_FADE_FLAG_PCT
+
+    # Segment boundaries: loops, else 10 km chunks (growing past 12).
+    if loops and loops >= 2:
+        bounds = [(i * distance_km / loops, (i + 1) * distance_km / loops)
+                  for i in range(loops)]
+        labels = [f"Loop {i + 1}" for i in range(loops)]
+    else:
+        chunk = RACE_PLAN_SEGMENT_KM
+        while distance_km / chunk > RACE_PLAN_MAX_SEGMENTS:
+            chunk += RACE_PLAN_SEGMENT_KM
+        bounds = []
+        start = 0.0
+        while start < distance_km:
+            bounds.append((start, min(distance_km, start + chunk)))
+            start += chunk
+        labels = [f"Km {a:g}-{b:g}" for a, b in bounds]
+
+    segments = []
+    cum_s = 0.0
+    total_carbs = total_sodium = total_fluid = 0
+    half_km = distance_km / 2
+    for (start_km, end_km), label in zip(bounds, labels):
+        seg_km = end_km - start_km
+        pace = goal_avg_pace
+        if fade_applied and start_km >= half_km:
+            pace = goal_avg_pace * (1 + fade_pct / 100)
+        duration_s = seg_km * pace
+        cum_s += duration_s
+        hours = duration_s / 3600
+        carbs = round(targets["carbs_g"] * hours)
+        sodium = round(targets["sodium_mg"] * hours)
+        fluid = round(targets["fluid_ml"] * hours)
+        total_carbs += carbs
+        total_sodium += sodium
+        total_fluid += fluid
+        segments.append({
+            "label": label,
+            "km": round(seg_km, 1),
+            "pace_display": format_pace(pace, 1),
+            "flat_equiv_display": format_pace(flat_equiv_pace, 1),
+            "duration_display": format_duration(duration_s),
+            "cum_display": format_duration(cum_s),
+            "carbs_g": carbs,
+            "sodium_mg": sodium,
+            "fluid_ml": fluid,
+            "bottles": math.ceil(fluid / BOTTLE_ML) if fluid > 0 else 0,
+            "gels": math.ceil(carbs / GEL_CARBS_G) if carbs > 0 else 0,
+            "faded": fade_applied and start_km >= half_km,
+        })
+
+    return {
+        "race_name": plan.get("race_name"),
+        "distance_km": distance_km,
+        "vert_m": vert_m,
+        "loops": loops,
+        "goal_s": goal_s,
+        "goal_display": format_duration(goal_s),
+        "goal_avg_pace_display": format_pace(goal_avg_pace, 1),
+        "threshold_pace_display": format_pace(threshold_s_per_km, 1),
+        "effort_ratio": round(goal_avg_pace / threshold_s_per_km, 2),
+        "goal_faster_than_threshold": goal_avg_pace <= threshold_s_per_km,
+        "course_factor": factor,
+        "flat_equiv_pace_display": format_pace(flat_equiv_pace, 1),
+        "fade_pct": fade_pct,
+        "fade_applied": fade_applied,
+        "segments": segments,
+        "total_s": int(round(cum_s)),
+        "total_display": format_duration(cum_s),
+        "over_goal_s": int(round(cum_s - goal_s)) if cum_s > goal_s else None,
+        "over_goal_display": (format_duration(cum_s - goal_s)
+                              if cum_s > goal_s else None),
+        "total_carbs_g": total_carbs,
+        "total_sodium_mg": total_sodium,
+        "total_fluid_ml": total_fluid,
     }

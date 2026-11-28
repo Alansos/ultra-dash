@@ -58,6 +58,7 @@ def init_db():
     _migrate_users_username()
     _migrate_follows()
     _migrate_users_email_opt_in()
+    _migrate_race_plans()
 
 def _migrate_users_display_name():
     """Add the display_name column to a pre-existing users table.
@@ -489,6 +490,60 @@ def set_email_opt_in(user_id, opted_in):
     )
     conn.commit()
     conn.close()
+
+def _migrate_race_plans():
+    """Create the race execution plan table (one row per user, latest
+    wins). Only the inputs are stored - the plan itself is computed
+    at render time from the current threshold, fade, and fuel targets,
+    so it stays live when any of those change."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS race_plans (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL UNIQUE,
+          race_name TEXT,
+          distance_km REAL NOT NULL,
+          vert_m REAL DEFAULT 0,
+          loops INTEGER,
+          goal_s INTEGER NOT NULL,
+          updated_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def save_race_plan(user_id, race_name, distance_km, vert_m, loops, goal_s):
+    """Save the user's race plan inputs (insert, or replace the row).
+    Returns the saved row."""
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO race_plans
+           (user_id, race_name, distance_km, vert_m, loops, goal_s, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             race_name = excluded.race_name,
+             distance_km = excluded.distance_km,
+             vert_m = excluded.vert_m,
+             loops = excluded.loops,
+             goal_s = excluded.goal_s,
+             updated_at = excluded.updated_at""",
+        (user_id, race_name, distance_km, vert_m, loops, goal_s,
+         datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
+    conn.close()
+    return get_race_plan(user_id)
+
+
+def get_race_plan(user_id):
+    """The user's stored race plan inputs, or None."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM race_plans WHERE user_id = ?",
+        (user_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
 
 
 def _migrate_activities_ngp_rtss():

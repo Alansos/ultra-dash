@@ -16,12 +16,12 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
 from app.weekly_email import EmailError, send_weekly_email_for_user
-from app.metrics import race_prep_context, long_runs
+from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -190,6 +190,8 @@ def dashboard(request: Request):
     )
     coros_conn = get_coros_connection(user["id"])
     sleep = sleep_summary(get_sleep_for_user(user["id"]))
+    fitness = get_fitness_assessment(user["id"])
+    plan_threshold = threshold_pace or (fitness or {}).get("threshold_pace_s_per_km")
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
@@ -229,6 +231,9 @@ def dashboard(request: Request):
 ),
     "descent": descent_load_summary(acts),
     "race_predictions": _race_prediction_context(get_fitness_assessment(user["id"])),
+    "race_plan": race_plan_context(
+    get_race_plan(user["id"]), plan_threshold, acts,
+    get_fuel_targets(user["id"])),
     "username": user.get("username"),
 
 })
@@ -255,6 +260,70 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
     except ValueError:
         pass  # bad pace from the form; leave the saved pace unchanged
     return RedirectResponse("/", status_code=303)
+
+@app.get("/race-plan")
+def race_plan_page(request: Request):
+    """Race execution plan: the inputs form plus the computed plan
+    table. Login required. The plan is built for the user's current
+    race (users.race_date); the page says so when there is no race
+    date, no threshold pace, or no saved plan yet."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    plan = get_race_plan(user["id"])
+    fitness = get_fitness_assessment(user["id"])
+    threshold = user.get("threshold_pace_s_per_km") or (fitness or {}).get("threshold_pace_s_per_km")
+    acts = get_activities_for_user(user["id"])
+    ctx = race_plan_context(plan, threshold, acts, get_fuel_targets(user["id"]))
+    distance = plan["distance_km"] if plan else 50.0
+    suggested = suggested_goal_s(distance, fitness)
+    return templates.TemplateResponse(request, "race_plan.html", {
+        "user": user,
+        "display_name": display_name_for(user),
+        "race_date": user.get("race_date"),
+        "plan": plan,
+        "race_plan": ctx,
+        "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
+        "suggested_goal_s": suggested,
+        "suggested_goal_display": format_duration(suggested) if suggested else None,
+        "plan_message": request.session.pop("plan_message", None),
+    })
+
+
+@app.post("/race-plan")
+def save_race_plan_route(request: Request, race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form(""), loops: str = Form(""), goal_time: str = Form("")):
+    """Save the race plan inputs (one row per user, latest wins).
+    Bad input leaves the saved plan unchanged and reports the
+    problem; the plan itself is computed at render time."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        distance = _parse_float(distance_km)
+        if distance is None or not 0 < distance <= 1000:
+            raise ValueError("distance must be over 0 km")
+        vert = _parse_float(vert_m)
+        if vert is None:
+            vert = 0.0
+        if vert > 30000:
+            raise ValueError("vert looks too high (max 30000 m)")
+        loop_count = None
+        if loops.strip():
+            try:
+                loop_count = int(loops)
+            except ValueError:
+                raise ValueError("loops must be a whole number")
+            if loop_count < 2 or loop_count > 100:
+                raise ValueError("loops must be between 2 and 100")
+        goal_s = parse_goal_time(goal_time)
+        if goal_s is None:
+            raise ValueError("goal time is required (e.g. 5:30:00)")
+        save_race_plan(user["id"], race_name.strip() or None,
+                       distance, vert, loop_count, goal_s)
+        request.session["plan_message"] = "Race plan saved."
+    except ValueError as exc:
+        request.session["plan_message"] = f"Could not save the plan: {exc}"
+    return RedirectResponse("/race-plan", status_code=303)
 
 
 def _coros_redirect_uri(request: Request):
