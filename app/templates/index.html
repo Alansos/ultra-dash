@@ -39,6 +39,7 @@
   {% if coros_connected %}
     <p class="good">Connected to your COROS account.</p>
     {% if coros_last_sync %}<p class="muted">Last sync: {{ coros_last_sync[:10] }}</p>{% endif %}
+    {% if coros_auto_sync_enabled %}<p class="muted">Auto-sync on{% if coros_last_auto_sync %} · last run {{ coros_last_auto_sync[:10] }}{% endif %}</p>{% else %}<p class="muted">Auto-sync off — turn it on in <a href="/settings">Settings</a>.</p>{% endif %}
     <form action="/coros/sync" method="post">
       <button type="submit">Sync now</button>
     </form>

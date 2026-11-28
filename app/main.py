@@ -4,19 +4,21 @@ import json
 import shutil
 
 import os
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse
+import secrets
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url
+from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
@@ -212,6 +214,8 @@ def dashboard(request: Request):
     "upload_error": request.session.pop("upload_error", None),
     "coros_connected": coros_conn is not None,
     "coros_last_sync": coros_conn.get("last_synced_at") if coros_conn else None,
+    "coros_auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
+    "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
     "coros_message": request.session.pop("coros_message", None),
     "stats": dashboard_stats(acts),
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
@@ -456,19 +460,24 @@ def coros_callback(request: Request, code: str = "", state: str = "", error: str
 @app.post("/coros/sync")
 def coros_sync(request: Request):
     """Manual sync: pull recent COROS activities and import them.
-    No background polling yet — the user hits the button."""
+    If an auto-sync is already running, say so instead of starting
+    a second sync for the same user."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    if not try_begin_auto_sync():
+        request.session["coros_message"] = (
+            "A sync is already running - try again in a minute.")
+        return RedirectResponse("/", status_code=303)
     try:
         summary = sync_recent_activities(user["id"])
+        request.session["coros_message"] = sync_summary_text(summary)
     except CorosNotConnected:
         request.session["coros_message"] = "Connect your COROS account first."
-        return RedirectResponse("/", status_code=303)
     except (CorosSyncError, CorosMcpError) as exc:
         request.session["coros_message"] = f"COROS sync failed: {exc}"
-        return RedirectResponse("/", status_code=303)
-    request.session["coros_message"] = sync_summary_text(summary)
+    finally:
+        finish_auto_sync()
     return RedirectResponse("/", status_code=303)
 
 
@@ -486,6 +495,37 @@ def coros_disconnect(request: Request):
     request.session["coros_message"] = "COROS disconnected."
     return RedirectResponse("/", status_code=303)
 
+
+
+def _run_auto_sync_in_background():
+    """Background-task wrapper for the hourly trigger: run every due
+    auto-sync, then release the in-process lock whatever happened."""
+    try:
+        run_auto_sync_all()
+    finally:
+        finish_auto_sync()
+
+
+@app.post("/internal/auto-sync")
+def trigger_auto_sync_endpoint(request: Request, background_tasks: BackgroundTasks):
+    """Hourly trigger for COROS auto-sync. Called by the Fly scheduled
+    Machine (python -m app.auto_sync), which only POSTs here - it
+    cannot read the DB itself because a Fly volume attaches to one
+    Machine only. Authenticated by a shared secret, never by login:
+    the trigger machine is not a user. Returns 202 at once; the sync
+    runs in a background task so a slow COROS call cannot hang the
+    trigger or hit the proxy timeout. If AUTO_SYNC_SECRET is unset
+    the endpoint is closed (503), never open."""
+    secret = os.environ.get("AUTO_SYNC_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    if not secret:
+        return JSONResponse({"status": "not-configured"}, status_code=503)
+    if not secrets.compare_digest(auth, f"Bearer {secret}"):
+        return JSONResponse({"status": "unauthorized"}, status_code=401)
+    if not try_begin_auto_sync():
+        return JSONResponse({"status": "already-running"}, status_code=202)
+    background_tasks.add_task(_run_auto_sync_in_background)
+    return JSONResponse({"status": "started"}, status_code=202)
 
 
 @app.post("/upload")
@@ -790,6 +830,7 @@ def settings_page(request: Request):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     username = user.get("username") or ""
+    coros_conn = get_coros_connection(user["id"])
     return templates.TemplateResponse(request, "settings.html", {
         "user": user,
         "display_name": display_name_for(user),
@@ -798,6 +839,10 @@ def settings_page(request: Request):
         "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
         "profile_url": f"/u/{username}" if username else None,
         "email_opt_in": bool(user.get("email_opt_in", 1)),
+        "coros_connected": coros_conn is not None,
+        "auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
+        "auto_sync_last": coros_conn.get("last_auto_sync_at") if coros_conn else None,
+        "auto_sync_error": coros_conn.get("last_auto_sync_error") if coros_conn else None,
         "settings_message": request.session.pop("settings_message", None),
     })
 
@@ -840,6 +885,25 @@ def save_ultrasignup_url(request: Request, ultrasignup_url: str = Form("")):
         request.session["settings_message"] = "UltraSignup link saved."
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/auto-sync")
+def save_auto_sync(request: Request, auto_sync: str = Form("")):
+    """COROS auto-sync on/off. The checkbox only sends a value when it
+    is checked, so an empty form value means off. Only applies when a
+    COROS account is connected."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    conn = get_coros_connection(user["id"])
+    if conn is None:
+        request.session["settings_message"] = "Connect your COROS account first."
+        return RedirectResponse("/settings", status_code=303)
+    set_coros_auto_sync_enabled(user["id"], auto_sync == "on")
+    request.session["settings_message"] = (
+        "Auto-sync on - COROS will sync about once an hour."
+        if auto_sync == "on" else "Auto-sync off.")
     return RedirectResponse("/settings", status_code=303)
 
 

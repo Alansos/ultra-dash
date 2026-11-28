@@ -53,6 +53,7 @@ def init_db():
     _migrate_users_display_name()
     _migrate_activities_feel_notes()
     _migrate_coros_connections()
+    _migrate_coros_auto_sync()
     _migrate_sleep()
     _migrate_fitness_assessment()
     _migrate_users_username()
@@ -234,6 +235,58 @@ def save_coros_connection(user_id, tokens, client_id, redirect_uri):
 def delete_coros_connection(user_id):
     conn = get_connection()
     conn.execute("DELETE FROM coros_connections WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def _migrate_coros_auto_sync():
+    """Add the auto-sync columns to coros_connections. auto_sync_enabled
+    is 1 (on) by default: the point of auto-sync is not having to press
+    Sync now, and the daily COROS cap plus the skip-if-recently-synced
+    rule make that safe. last_auto_sync_at stamps every attempt (so a
+    failed run never causes a retry storm); last_auto_sync_error holds
+    the first error of the last attempt, or NULL when it was clean."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(coros_connections)").fetchall()]
+    for name, ddl in (
+        ("auto_sync_enabled", "ALTER TABLE coros_connections ADD COLUMN auto_sync_enabled INTEGER NOT NULL DEFAULT 1"),
+        ("last_auto_sync_at", "ALTER TABLE coros_connections ADD COLUMN last_auto_sync_at TEXT"),
+        ("last_auto_sync_error", "ALTER TABLE coros_connections ADD COLUMN last_auto_sync_error TEXT"),
+    ):
+        if name not in cols:
+            conn.execute(ddl)
+    conn.commit()
+    conn.close()
+
+
+def list_coros_connections():
+    """All COROS connections (one row per connected user)."""
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM coros_connections ORDER BY user_id").fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+def set_coros_auto_sync_enabled(user_id, enabled):
+    """Turn hourly auto-sync on (True) or off (False) for one user."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE coros_connections SET auto_sync_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+        (1 if enabled else 0, user_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def record_auto_sync_attempt(user_id, when_iso, error):
+    """Stamp an auto-sync attempt: when it ran + the first error (None
+    when the run was clean). Called at the START of the attempt too,
+    so even a crashed run counts as attempted and cannot retry-storm."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE coros_connections SET last_auto_sync_at = ?, last_auto_sync_error = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+        (when_iso, error, user_id),
+    )
     conn.commit()
     conn.close()
 

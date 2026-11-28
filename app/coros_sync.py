@@ -13,7 +13,10 @@ Flow (manual "Sync now" button; no background polling yet):
      50-file daily quota). Otherwise download its FIT file by
      labelId+sportType and import it. One bad download does not abort
      the sync: it counts as failed, records the error, and the sync
-     moves on to the next activity. At most 40 downloads per sync, so
+     moves on to the next activity. One exception: a download that
+     fails with the daily FIT cap ('limit'/'quota' in the error) stops
+     the sync right there instead of failing every remaining record
+     the same way. At most 40 downloads per sync, so
      a manual retry the same day still works.
   4. The filename is coros_<labelId>.fit, so a second sync of the same
      activity is a no-op: INSERT OR IGNORE + an explicit filename check
@@ -79,6 +82,16 @@ def _ensure_access_token(connection, http_client=None):
     db.save_coros_connection(connection["user_id"], fresh,
                              connection["client_id"], connection.get("redirect_uri"))
     return fresh["access_token"]
+
+
+def _is_fit_limit_error(exc):
+    """True when a COROS error looks like the daily FIT-download cap.
+    COROS publishes no error code for it, so this matches the error
+    text: 'limit', 'quota', or 'too many'. A limit error means every
+    further download in this sync would fail the same way, so the
+    record loop breaks out early instead of failing each one."""
+    msg = str(exc).lower()
+    return "limit" in msg or "quota" in msg or "too many" in msg
 
 
 def _sync_window(connection, today, days=FIRST_SYNC_DAYS):
@@ -204,6 +217,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     start, end = _sync_window(connection, today, days=days)
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     downloads = 0
+    limit_reached = False
     try:
         client.initialize()
         for chunk_start, chunk_end in _chunks(start, end):
@@ -219,7 +233,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 summary["errors"].append(str(exc))
                 break
             for record in records:
-                if downloads >= max_files:
+                if downloads >= max_files or limit_reached:
                     break
                 label_id = record.get("label_id")
                 if not label_id:
@@ -245,6 +259,11 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 except CorosMcpError as exc:
                     summary["failed"] += 1
                     summary["errors"].append(str(exc))
+                    if _is_fit_limit_error(exc):
+                    # The daily FIT cap is spent: stop now instead
+                    # of failing every remaining record the same way.
+                        limit_reached = True
+                        break
                     continue
                 downloads += 1
                 if not files:
@@ -260,6 +279,9 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                     except CorosMcpError as exc:
                         summary["failed"] += 1
                         summary["errors"].append(str(exc))
+                        if _is_fit_limit_error(exc):
+                            limit_reached = True
+                            break
                         continue
                 if data is None:
                     summary["failed"] += 1

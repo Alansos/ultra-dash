@@ -40,6 +40,18 @@
     <button type="submit" class="btn-secondary">Send my weekly email now</button>
   </form>
 </div>
+{% if coros_connected %}
+<div class="card">
+  <h2>COROS auto-sync</h2>
+  <form action="/settings/auto-sync" method="post">
+    <label><input type="checkbox" name="auto_sync" value="on" {% if auto_sync_enabled %}checked{% endif %}> Sync my COROS runs automatically, about once an hour</label>
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Runs in the background on Fly — no need to press Sync now. It skips you if you synced in the last hour, and never downloads more than 40 files per run. Turn it off any time.</p>
+  {% if auto_sync_last %}<p class="muted">Last auto-sync run: {{ auto_sync_last[:10] }}</p>{% endif %}
+  {% if auto_sync_error %}<p class="muted">Last auto-sync error: {{ auto_sync_error }}</p>{% endif %}
+</div>
+{% endif %}
 <div class="card">
   <h2>Change password</h2>
   <form action="/settings/password" method="post">
