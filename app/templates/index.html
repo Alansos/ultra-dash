@@ -16,7 +16,7 @@
   el.textContent = g + (name ? ', ' + name : '');
 })();
 </script>
-{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings" style="color:#4dabf7;">Settings</a> · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
+{% if user %}<p class="muted">Logged in as {{ user.email }} · <a href="/settings" style="color:#4dabf7;">Settings</a>{% if username %} · <a href="/u/{{ username }}" style="color:#4dabf7;">View public profile</a>{% endif %} · <a href="/logout" style="color:#4dabf7;">Log out</a></p>{% endif %}
 
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
@@ -50,6 +50,16 @@
   {% else %}
     <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Ultra Dash never sees your password.</p>
     <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
+  {% endif %}
+</div>
+<div class="card">
+  <h2>Sleep</h2>
+  {% if sleep.last %}
+    <p>Last night ({{ sleep.last_date }}): <strong>{{ sleep.last_total_display or '—' }}</strong>{% if sleep.last_deep_display %} · Deep {{ sleep.last_deep_display }}{% endif %}{% if sleep.last_rem_display %} · REM {{ sleep.last_rem_display }}{% endif %}</p>
+    {% if sleep.avg_score_7d %}<p>Sleep score (7-day avg): <strong>{{ sleep.avg_score_7d }}</strong></p>{% endif %}
+    <p class="muted">7-day average: {{ sleep.avg_7d_display or '—' }} over {{ sleep.nights_7d }} night{{ 's' if sleep.nights_7d != 1 else '' }}. Sleep is context — it never changes your load, fitness, or fatigue numbers.</p>
+  {% else %}
+    <p class="muted">No sleep data yet — sync your COROS and your sleep comes in with your runs.</p>
   {% endif %}
 </div>
 <div class="card">
@@ -174,12 +184,13 @@
     {% for week in heatmap.weeks %}
     <div class="heat-col">
       {% for d in week %}
-      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} km"></div>
+      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} km" data-date="{{ d.date }}" onclick="showDay('{{ d.date }}')"></div>
       {% endfor %}
     </div>
     {% endfor %}
   </div>
-  <p class="muted">Less <span class="heat heat-0"></span> <span class="heat heat-1"></span> <span class="heat heat-2"></span> <span class="heat heat-3"></span> <span class="heat heat-4"></span> More · last 16 weeks · hover a square for the day's distance</p>
+  <p class="muted">Less <span class="heat heat-0"></span> <span class="heat heat-1"></span> <span class="heat heat-2"></span> <span class="heat heat-3"></span> <span class="heat heat-4"></span> More · last 16 weeks · click a square to see that day's runs</p>
+  <div id="dayDetail" class="muted"><p>Click a square to see that day's runs.</p></div>
   {% else %}
   <p class="muted">No runs logged yet — upload a GPX to fill in your heatmap.</p>
   {% endif %}
@@ -228,6 +239,7 @@ if (fileInput) {
 const weekly = {{ weekly | tojson }};
 const rolling = {{ rolling | tojson }};
 const weeklyDetail = {{ weekly_detail | tojson }};
+const heatmapData = {{ heatmap | tojson }};
 const pmcSeries = {{ pmc.series | tojson if pmc else '[]' }};
 const fadeTrend = {{ fade_trend | tojson }};
 
@@ -236,6 +248,23 @@ function showWeek(i) {
   if (!w) return;
   const rows = w.runs.map(r => `<p>${r.date} — ${r.km} km · ${r.hours} h · ${r.elev_m} m</p>`).join('');
   document.getElementById('weekDetail').innerHTML = `<h3>${w.week}</h3>` + rows;
+}
+
+function showDay(dateStr) {
+  const detail = document.getElementById('dayDetail');
+  if (!detail) return;
+  let day = null;
+  for (const week of heatmapData.weeks) {
+    day = week.find(d => d.date === dateStr);
+    if (day) break;
+  }
+  if (!day) return;
+  if (!day.runs || !day.runs.length) {
+    detail.innerHTML = `<h3>${dateStr}</h3><p>Rest day — no runs logged.</p>`;
+    return;
+  }
+  const rows = day.runs.map(r => `<p><a href="/activities/${r.id}">${r.km} km · ${r.hours} h · ${r.elev_m} m</a></p>`).join('');
+  detail.innerHTML = `<h3>${dateStr} — ${day.km} km</h3>` + rows;
 }
 
 new Chart(document.getElementById('weeklyChart'), {

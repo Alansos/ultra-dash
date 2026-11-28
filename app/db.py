@@ -49,7 +49,11 @@ def init_db():
     _migrate_fuel_logs()
     _migrate_users_fuel_targets()
     _migrate_users_display_name()
+    _migrate_activities_feel_notes()
     _migrate_coros_connections()
+    _migrate_sleep()
+    _migrate_users_username()
+    _migrate_follows()
 
 def _migrate_users_display_name():
     """Add the display_name column to a pre-existing users table.
@@ -60,6 +64,20 @@ def _migrate_users_display_name():
         conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
         conn.commit()
     conn.close()
+
+def _migrate_activities_feel_notes():
+    """Add the slice-18 feel + notes columns to a pre-existing
+    activities table. NULL means "not answered yet". Notes only:
+    feel never feeds load, fitness, or fatigue math."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(activities)").fetchall()]
+    if "feel" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN feel TEXT")
+    if "notes" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN notes TEXT")
+    conn.commit()
+    conn.close()
+
 
 def _migrate_activities_fade_quarters():
     """Add the slice-12 night-fade columns to a pre-existing activities
@@ -197,6 +215,169 @@ def set_coros_last_synced(user_id, when_iso):
     conn.commit()
     conn.close()
 
+
+def _migrate_sleep():
+    """Create the per-day sleep table (one row per user per night)."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sleep (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          date TEXT NOT NULL,
+          total_minutes INTEGER,
+          deep_minutes INTEGER,
+          light_minutes INTEGER,
+          rem_minutes INTEGER,
+          awake_minutes INTEGER,
+          avg_hr INTEGER,
+          score INTEGER,
+          UNIQUE(user_id, date)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def upsert_sleep(user_id, nights):
+    """Save sleep nights (insert, or replace the row for that date)."""
+    conn = get_connection()
+    for night in nights:
+        conn.execute(
+            """INSERT INTO sleep
+               (user_id, date, total_minutes, deep_minutes, light_minutes,
+                rem_minutes, awake_minutes, avg_hr, score)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, date) DO UPDATE SET
+                 total_minutes = excluded.total_minutes,
+                 deep_minutes = excluded.deep_minutes,
+                 light_minutes = excluded.light_minutes,
+                 rem_minutes = excluded.rem_minutes,
+                 awake_minutes = excluded.awake_minutes,
+                 avg_hr = excluded.avg_hr,
+                 score = excluded.score""",
+            (user_id, night["date"], night.get("total_minutes"),
+             night.get("deep_minutes"), night.get("light_minutes"),
+             night.get("rem_minutes"), night.get("awake_minutes"),
+             night.get("avg_hr"), night.get("score")),
+        )
+    conn.commit()
+    conn.close()
+
+
+def get_sleep_for_user(user_id, days=30):
+    """Sleep rows for a user, oldest first (latest `days` nights)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM sleep WHERE user_id = ? ORDER BY date DESC LIMIT ?",
+        (user_id, days),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows][::-1]
+
+
+def get_latest_sleep(user_id):
+    """The user's most recent sleep night, or None."""
+    rows = get_sleep_for_user(user_id, days=1)
+    return rows[-1] if rows else None
+
+
+def _migrate_users_username():
+    """Add the username column to a pre-existing users table.
+    NULL means "no public profile" (see slice 21)."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "username" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+        conn.commit()
+    conn.close()
+
+
+def _migrate_follows():
+    """Create the follows table (one row per follower -> followed pair)."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS follows (
+          follower_id INTEGER NOT NULL,
+          followed_id INTEGER NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(follower_id, followed_id)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def follow_user(follower_id, followed_id):
+    """Follow someone. Returns True when a new follow was created,
+    False when it already existed."""
+    conn = get_connection()
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO follows (follower_id, followed_id) VALUES (?, ?)",
+        (follower_id, followed_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def unfollow_user(follower_id, followed_id):
+    """Unfollow someone. Returns True when a follow was removed."""
+    conn = get_connection()
+    cur = conn.execute(
+        "DELETE FROM follows WHERE follower_id = ? AND followed_id = ?",
+        (follower_id, followed_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def is_following(follower_id, followed_id):
+    """Whether follower_id follows followed_id."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT 1 FROM follows WHERE follower_id = ? AND followed_id = ?",
+        (follower_id, followed_id),
+    ).fetchone()
+    conn.close()
+    return row is not None
+
+
+def follower_count(user_id):
+    """How many users follow this user."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT COUNT(*) FROM follows WHERE followed_id = ?",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return row[0]
+
+
+def following_count(user_id):
+    """How many users this user follows."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT COUNT(*) FROM follows WHERE follower_id = ?",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return row[0]
+
+
+def get_following(user_id):
+    """The users this user follows, as [{id, display_name, username}]."""
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT u.id, u.display_name, u.username FROM users u
+           JOIN follows f ON f.followed_id = u.id
+           WHERE f.follower_id = ? ORDER BY u.username""",
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 def _migrate_activities_ngp_rtss():
     """Add the ngp_s_per_km and rtss columns to a pre-existing activities table."""
     conn = get_connection()
@@ -277,6 +458,27 @@ def get_activity_by_id(activity_id):
     ).fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+FEEL_CHOICES = ("Very easy", "Easy", "Moderate", "Hard", "Very hard")
+
+
+def set_activity_notes(activity_id, feel, notes):
+    """Save how a run felt + a comment. Empty feel/notes clear them.
+    Raises ValueError on a feel outside FEEL_CHOICES; the saved values
+    are left unchanged. Returns the updated activity, or None."""
+    feel = (feel or "").strip()
+    notes = (notes or "").strip()
+    if feel and feel not in FEEL_CHOICES:
+        raise ValueError(f"feel must be one of: {', '.join(FEEL_CHOICES)}")
+    conn = get_connection()
+    conn.execute(
+        "UPDATE activities SET feel = ?, notes = ? WHERE id = ?",
+        (feel or None, notes or None, activity_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_activity_by_id(activity_id)
 
 
 def get_fuel_targets(user_id):

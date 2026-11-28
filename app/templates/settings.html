@@ -12,6 +12,16 @@
     <button type="submit">Save</button>
   </form>
   <p class="muted">Shown in your greeting on the dashboard. Currently showing as: <strong>{{ display_name }}</strong>. Leave blank to use your email name instead.</p>
+  <form action="/settings/username" method="post">
+    <label for="username">Username</label>
+    <input type="text" id="username" name="username" value="{{ stored_username }}" maxlength="20" placeholder="alan">
+    <button type="submit">Save</button>
+  </form>
+  {% if profile_url %}
+  <p class="muted">Your public profile: <a href="{{ profile_url }}">{{ profile_url }}</a></p>
+  {% else %}
+  <p class="muted">Set a username to get a public profile at /u/yourname — 3–20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.</p>
+  {% endif %}
 </div>
 <div class="card">
   <h2>Change password</h2>

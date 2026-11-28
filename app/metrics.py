@@ -79,17 +79,26 @@ def acwr_gauge(acwr):
 
 def weekly_heatmap(activities, weeks=16, today=None):
     """Daily km grouped into Mon–Sun weeks for a GitHub-style heatmap.
-    Returns {"weeks": [[{date, km, level} x7] ...], "max_km": float}.
-    Level 0 is a rest day; 1–4 are quartiles of the biggest day."""
+    Returns {"weeks": [[{date, km, level, runs} x7] ...], "max_km": float}.
+    Level 0 is a rest day; 1-4 are quartiles of the biggest day.
+    runs lists the activities that STARTED that day (a multi-day run
+    counts on its start day only): [{id, km, hours, elev_m}]."""
     activities = _dated(activities)
     if today is None:
         today = date.today()
     monday = today - timedelta(days=today.weekday())
     start = monday - timedelta(weeks=weeks - 1)
     by_date = defaultdict(float)
-    for a in activities:
+    runs_by_date = defaultdict(list)
+    for a in sorted(activities, key=lambda x: x["start_time"]):
         day = datetime.fromisoformat(a["start_time"]).date()
         by_date[day] += a["distance_km"]
+        runs_by_date[day].append({
+            "id": a.get("id"),
+            "km": round(a["distance_km"], 1),
+            "hours": round((a.get("duration_s") or 0) / 3600, 1),
+            "elev_m": a.get("elev_gain_m"),
+        })
     max_km = max(by_date.values(), default=0.0)
     out_weeks = []
     day = start
@@ -102,11 +111,11 @@ def weekly_heatmap(activities, weeks=16, today=None):
             else:
                 ratio = km / max_km
                 level = 1 if ratio <= 0.25 else 2 if ratio <= 0.5 else 3 if ratio <= 0.75 else 4
-            week.append({"date": str(day), "km": km, "level": level})
+            week.append({"date": str(day), "km": km, "level": level,
+                         "runs": runs_by_date.get(day, [])})
             day += timedelta(days=1)
         out_weeks.append(week)
     return {"weeks": out_weeks, "max_km": round(max_km, 1)}
-
 
 def weekly_detail(activities):
     """Runs grouped by ISO week, ascending — same order as weekly_load,
@@ -806,4 +815,44 @@ def pmc(activities, today=None):
         "atl": latest["atl"],
         "tsb": latest["tsb"],
         "series": series[-90:],
+    }
+
+def format_sleep(minutes):
+    """Minutes of sleep as '7h 23m'; None stays None (the template
+    renders the dash) so this module keeps no non-ASCII literals."""
+    if minutes is None:
+        return None
+    return f"{int(minutes) // 60}h {int(minutes) % 60:02d}m"
+
+
+def sleep_summary(rows):
+    """Summarize sleep rows for the dashboard card.
+
+    Returns the last night (raw row + display strings), the 7-day
+    average and how many nights it covers, and the 7-day average sleep
+    score when COROS reports one. Sleep is context only: nothing here
+    feeds load, fitness, or fatigue math, by design.
+    """
+    empty = {"last": None, "last_date": None, "last_total_display": None,
+             "last_deep_display": None, "last_rem_display": None,
+             "avg_7d_display": None, "nights_7d": 0, "avg_score_7d": None}
+    if not rows:
+        return empty
+    ordered = sorted(rows, key=lambda r: r["date"])
+    last = ordered[-1]
+    week = ordered[-7:]
+    totals = [r["total_minutes"] for r in week
+              if r.get("total_minutes") is not None]
+    scores = [r["score"] for r in week if r.get("score") is not None]
+    avg_7d = round(sum(totals) / len(totals)) if totals else None
+    avg_score = round(sum(scores) / len(scores)) if scores else None
+    return {
+        "last": last,
+        "last_date": last["date"],
+        "last_total_display": format_sleep(last.get("total_minutes")),
+        "last_deep_display": format_sleep(last.get("deep_minutes")),
+        "last_rem_display": format_sleep(last.get("rem_minutes")),
+        "avg_7d_display": format_sleep(avg_7d),
+        "nights_7d": len(totals),
+        "avg_score_7d": avg_score,
     }

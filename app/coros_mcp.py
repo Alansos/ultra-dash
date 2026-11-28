@@ -16,7 +16,7 @@ data as JSON. So every parser here is defensive: it accepts structured
 content when present, JSON text when the text parses, and falls back to
 regex-parsing the text summary. The sync path only depends on
 downloadActivityFitFiles by date range (no labelId parsing needed), so a
-change in the list format cannot break imports — only the summary.
+change in the list format cannot break imports - only the summary.
 
 No new dependency: plain httpx (already in the freeze) + stdlib json.
 """
@@ -76,7 +76,8 @@ def _find_records(data):
     if isinstance(data, list):
         return data
     if isinstance(data, dict):
-        for key in ("records", "activities", "sportRecords", "data", "items"):
+        for key in ("records", "activities", "sportRecords", "sleepRecords",
+                    "sleep", "nights", "data", "items"):
             value = data.get(key)
             if isinstance(value, list):
                 return value
@@ -85,7 +86,7 @@ def _find_records(data):
 
 def _record_from_dict(d):
     """Normalize one activity record dict to our shape. Missing fields
-    stay None — the sync never requires more than an identifier."""
+    stay None - the sync never requires more than an identifier."""
     if not isinstance(d, dict):
         return None
     label = d.get("labelId") or d.get("label_id") or d.get("id")
@@ -109,15 +110,18 @@ _HEADER_RE = re.compile(r"^\d+\.\s+.+?\s+(\d{4}-\d{2}-\d{2})")
 _LABEL_RE = re.compile(r"LabelId:\s*(\d+)\s*\|\s*SportType:\s*(\d+)")
 _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _KM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*km")
+_SLEEP_DATE_RE = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})")
+_SLEEP_HM_RE = re.compile(r"(\d+)\s*h(?:ours?)?\s*(\d+)?\s*m(?:in(?:utes?)?)?", re.I)
+_SLEEP_MIN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*min(?:utes?)?", re.I)
 
 
 def parse_sport_records(result):
     """Parse a querySportRecords tools/call result into activity dicts.
 
     Tries, in order: structuredContent, JSON text, the text summary the
-    Tool Guide shows (e.g. 'Sport(9807) — 2026-10-03' + 'Duration: 2:12:38
+    Tool Guide shows (e.g. 'Sport(9807) - 2026-10-03' + 'Duration: 2:12:38
     | Distance: 12.03 km'). A record without an identifier is still
-    returned — the sync only uses this list for reporting.
+    returned - the sync only uses this list for reporting.
     """
     records = [_record_from_dict(d) for d in _find_records(_structured(result))]
     records = [r for r in records if r]
@@ -136,11 +140,11 @@ def parse_sport_records(result):
             pass
 
     # Text-summary fallback. Two shapes exist in the wild:
-    #  - the Tool Guide example: "Sport(9807) — 2026-10-03" + H:MM:SS durations
-    #  - the real server format (seen live 2026-11-26): "1. Outdoor Run —
+    #  - the Tool Guide example: "Sport(9807) - 2026-10-03" + H:MM:SS durations
+    #  - the real server format (seen live 2026-11-26): "1. Outdoor Run -
     #    2026-11-26" + M:SS or H:MM:SS durations + "LabelId: ... | SportType: ..."
     #    lines. The old parser only knew the first shape and returned [] on
-    #    the real one — the sync then reported "nothing new" while 20 runs
+    #    the real one - the sync then reported "nothing new" while 20 runs
     #    sat in the cloud.
     out = []
     current = None
@@ -181,6 +185,212 @@ def parse_sport_records(result):
     if current:
         out.append(current)
     return out
+
+
+def _first(d, keys):
+    """First non-None value for any of these keys, or None."""
+    for key in keys:
+        value = d.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _sleep_date(value):
+    """Normalize a date-ish value to 'YYYY-MM-DD', or None."""
+    if value is None or isinstance(value, (int, float)):
+        return None
+    m = _SLEEP_DATE_RE.search(str(value).strip())
+    if not m:
+        return None
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+
+
+def _sleep_unit(total_raw):
+    """Minutes, seconds or hours? Inferred from the total: a sleep total
+    over 1500 can only be seconds, under 24 can only be hours."""
+    if total_raw is None:
+        return "min"
+    try:
+        value = float(total_raw)
+    except (TypeError, ValueError):
+        return "min"
+    if value > 1500:
+        return "s"
+    if value < 24:
+        return "h"
+    return "min"
+
+
+def _sleep_minutes(value, unit="min"):
+    """One duration field to whole minutes, or None."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if unit == "s":
+        return round(number / 60)
+    if unit == "h":
+        return round(number * 60)
+    return round(number)
+
+
+def _stage_minutes(value, unit, total):
+    """A sleep-stage field to whole minutes. A stage can never exceed
+    the night's total, so when the converted value does, the field was
+    in minutes all along (mixed units in one record) - read it as such."""
+    minutes = _sleep_minutes(value, unit)
+    if minutes is None or total is None or minutes <= total:
+        return minutes
+    return _sleep_minutes(value, "min")
+
+
+def _sleep_score(value):
+    """A sleep score to int 0-100, or None. Accepts 0-1 floats too."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if 0 < number <= 1:
+        return round(number * 100)
+    if 0 <= number <= 100:
+        return round(number)
+    return None
+
+
+def _night_from_dict(d):
+    """Normalize one sleep-night dict to our shape. Missing fields stay
+    None - the sync never requires more than a date and a total."""
+    if not isinstance(d, dict):
+        return None
+    night_date = _sleep_date(_first(d, ("date", "sleepDate", "day", "startDate")))
+    if night_date is None:
+        return None
+    total_raw = _first(d, ("totalMinutes", "totalSleep", "durationMinutes",
+                           "duration", "total"))
+    unit = _sleep_unit(total_raw)
+    total = _sleep_minutes(total_raw, unit)
+    deep = _stage_minutes(_first(d, ("deepMinutes", "deep", "deepSleepMinutes",
+                                     "deepSleep")), unit, total)
+    light = _stage_minutes(_first(d, ("lightMinutes", "light", "lightSleepMinutes",
+                                      "lightSleep")), unit, total)
+    rem = _stage_minutes(_first(d, ("remMinutes", "rem", "remSleepMinutes",
+                                    "remSleep")), unit, total)
+    awake = _stage_minutes(_first(d, ("awakeMinutes", "awake", "awakeSleepMinutes",
+                                      "awakeSleep")), unit, total)
+    avg_hr = _first(d, ("avgHr", "averageHeartRate", "avgHeartRate"))
+    try:
+        avg_hr = int(avg_hr) if avg_hr is not None else None
+    except (TypeError, ValueError):
+        avg_hr = None
+    score = _sleep_score(_first(d, ("sleepScore", "score", "qualityScore",
+                                    "quality")))
+    if total is None and deep is None and light is None and rem is None:
+        return None
+    return {
+        "date": night_date,
+        "total_minutes": total,
+        "deep_minutes": deep,
+        "light_minutes": light,
+        "rem_minutes": rem,
+        "awake_minutes": awake,
+        "avg_hr": avg_hr,
+        "score": score,
+    }
+
+
+def _nights_from_text(text):
+    """Line-based fallback: a line with a date starts a night; later
+    lines fill it until the next date line. Totals come from a line
+    mentioning sleep/total (or the date line itself) with an Hh Mm or
+    N min duration; stages from keyword lines."""
+    out = []
+    current = None
+    for line in text.splitlines():
+        date_m = _SLEEP_DATE_RE.search(line)
+        if date_m:
+            if current:
+                out.append(current)
+            current = {"date": f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}",
+                       "total_minutes": None, "deep_minutes": None,
+                       "light_minutes": None, "rem_minutes": None,
+                       "awake_minutes": None, "avg_hr": None, "score": None}
+        if current is None:
+            continue
+        low = line.lower()
+        minutes = None
+        hm = _SLEEP_HM_RE.search(line)
+        if hm:
+            minutes = int(hm.group(1)) * 60 + int(hm.group(2) or 0)
+        else:
+            min_m = _SLEEP_MIN_RE.search(line)
+            if min_m:
+                minutes = round(float(min_m.group(1)))
+        if minutes is None:
+            continue
+        if "deep" in low:
+            current["deep_minutes"] = minutes
+        elif "rem" in low:
+            current["rem_minutes"] = minutes
+        elif "light" in low:
+            current["light_minutes"] = minutes
+        elif "awake" in low:
+            current["awake_minutes"] = minutes
+        elif "sleep" in low or "total" in low or date_m:
+            if current["total_minutes"] is None:
+                current["total_minutes"] = minutes
+    if current:
+        out.append(current)
+    return [n for n in out
+            if n["total_minutes"] is not None or n["deep_minutes"] is not None]
+
+
+def _dedupe_nights(nights):
+    """One row per date (first wins), oldest first."""
+    seen = {}
+    for night in nights:
+        seen.setdefault(night["date"], night)
+    return [seen[d] for d in sorted(seen)]
+
+
+def parse_sleep_data(result):
+    """Parse a querySleepData tools/call result into night dicts.
+
+    COROS publishes no result shape for this tool (same as sport
+    records), so this is defensive in the same way: structuredContent
+    first, JSON text next, a line-based text summary last. Field names
+    are guessed from the usual COROS vocabulary; the first live sync
+    will confirm the real shape, and a miss here shows up as an empty
+    night list, never a crash.
+    """
+    structured = _structured(result)
+    nights = [_night_from_dict(d) for d in _find_records(structured)]
+    nights = [n for n in nights if n]
+    if not nights and isinstance(structured, dict):
+        one = _night_from_dict(structured)
+        if one:
+            nights = [one]
+    if nights:
+        return _dedupe_nights(nights)
+
+    text = _text_blocks(result)
+    if text.strip():
+        try:
+            parsed = json.loads(text)
+            nights = [_night_from_dict(d) for d in _find_records(parsed)]
+            nights = [n for n in nights if n]
+            if nights:
+                return _dedupe_nights(nights)
+        except (ValueError, TypeError):
+            pass
+        nights = _nights_from_text(text)
+        if nights:
+            return _dedupe_nights(nights)
+    return []
 
 
 def _file_from_dict(d):
@@ -273,10 +483,10 @@ class CorosMcpClient:
     """
 
     def __init__(self, access_token, base_url=MCP_URL, http_client=None):
-        # base_url is the FULL MCP endpoint URL — MCP_URL already ends in
+        # base_url is the FULL MCP endpoint URL - MCP_URL already ends in
         # "/mcp", so nothing is appended here. (An earlier version added
         # "/mcp" again and posted to /mcp/mcp, which COROS 404s with
-        # "Static resource not found" — invisible in tests because the
+        # "Static resource not found" - invisible in tests because the
         # mock transport never checked the request path.)
         self.mcp_url = base_url.rstrip("/")
         self.access_token = access_token
@@ -331,7 +541,7 @@ class CorosMcpClient:
         except httpx.HTTPError as exc:
             raise CorosMcpError(f"Could not reach the COROS MCP server: {exc}") from exc
         if resp.status_code == 401:
-            raise CorosMcpError("COROS rejected the access token (401) — reconnect your account.")
+            raise CorosMcpError("COROS rejected the access token (401) - reconnect your account.")
         if resp.status_code >= 400:
             raise CorosMcpError(f"COROS MCP server error ({resp.status_code}): {resp.text[:200]}")
         return self._parse_response(resp)
@@ -381,10 +591,19 @@ class CorosMcpClient:
             args["endDate"] = end_date
         return parse_sport_records(self.call_tool("querySportRecords", args))
 
+    def query_sleep_data(self, start_date=None, end_date=None):
+        """Sleep nights in a date window (dates as 'yyyyMMdd')."""
+        args = {}
+        if start_date:
+            args["startDate"] = start_date
+        if end_date:
+            args["endDate"] = end_date
+        return parse_sleep_data(self.call_tool("querySleepData", args))
+
     def download_fit_files(self, start_date=None, end_date=None,
                            label_id=None, sport_type=None, limit=5):
         """FIT files for one activity (labelId+sportType) or a date range.
-        Returns [{label_id, filename, data, url}] — data is bytes when the
+        Returns [{label_id, filename, data, url}] - data is bytes when the
         server embedded the file, url when it only gave a download link."""
         args = {"limit": limit}
         if label_id:

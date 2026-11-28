@@ -9,17 +9,17 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, change_password
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
@@ -173,6 +173,8 @@ def dashboard(request: Request):
     "pmc": pmc(acts),
     "fade_trend": fade_trend(acts),
     "fuel_targets": get_fuel_targets(user["id"]),
+    "sleep": sleep_summary(get_sleep_for_user(user["id"])),
+    "username": user.get("username"),
 
 })
 
@@ -370,6 +372,7 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_missed": missed_fuel_hours(logs, a["duration_s"]),
         "fuel_all_hit": bool(fuel_rows) and all(
             r["carbs_pct"] is not None and r["carbs_pct"] >= 100 for r in fuel_rows),
+        "notes_message": request.session.pop("notes_message", None),
     })
 
 
@@ -420,6 +423,25 @@ async def save_fuel_log(request: Request, activity_id: int):
             delete_fuel_log(activity_id, h)
         else:
             upsert_fuel_log(activity_id, h, carbs, sodium, fluid, notes)
+    return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+
+
+
+@app.post("/activities/{activity_id}/notes")
+def save_activity_notes(request: Request, activity_id: int, feel: str = Form(""), notes: str = Form("")):
+    """Save how the run felt + a comment. Notes only: this never feeds
+    load, fitness, or fatigue math - dose stays exact arithmetic."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    try:
+        set_activity_notes(activity_id, feel, notes)
+        request.session["notes_message"] = "Notes saved."
+    except ValueError as exc:
+        request.session["notes_message"] = str(exc)
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
@@ -479,6 +501,61 @@ def shared_profile(request: Request, token: str):
     })
 
 
+@app.get("/u/{username}")
+def public_profile(request: Request, username: str):
+    """Public profile page at /u/{username}. No login needed, no email
+    shown, nothing editable - the user object is never passed to the
+    template. A profile only exists once the user sets a username."""
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    acts = get_activities_for_user(user["id"])
+    viewer = current_user(request)
+    is_own = viewer is not None and viewer["id"] == user["id"]
+    return templates.TemplateResponse(request, "profile.html", {
+        "profile_name": display_name_for(user),
+        "profile_username": user.get("username"),
+        "member_since": (user.get("created_at") or "")[:10],
+        "stats": dashboard_stats(acts),
+        "run_count": len(acts),
+        "activities": [_activity_display(a) for a in acts[-10:][::-1]],
+        "followers": follower_count(user["id"]),
+        "following": following_count(user["id"]),
+        "is_following": bool(viewer and not is_own and is_following(viewer["id"], user["id"])),
+        "is_own": is_own,
+        "following_list": get_following(user["id"]) if is_own else [],
+    })
+
+
+@app.post("/u/{username}/follow")
+def follow_profile(request: Request, username: str):
+    """Follow a public profile. Login required; following yourself is
+    a no-op. Redirects back to the profile."""
+    viewer = current_user(request)
+    if viewer is None:
+        return RedirectResponse("/login", status_code=303)
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    if user["id"] != viewer["id"]:
+        follow_user(viewer["id"], user["id"])
+    return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+
+
+@app.post("/u/{username}/unfollow")
+def unfollow_profile(request: Request, username: str):
+    """Unfollow a public profile. Login required. Redirects back."""
+    viewer = current_user(request)
+    if viewer is None:
+        return RedirectResponse("/login", status_code=303)
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    if user["id"] != viewer["id"]:
+        unfollow_user(viewer["id"], user["id"])
+    return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+
+
 @app.post("/share/enable")
 def enable_sharing(request: Request):
     user = current_user(request)
@@ -499,14 +576,17 @@ def turn_off_sharing(request: Request):
 
 @app.get("/settings")
 def settings_page(request: Request):
-    """Account settings: display name + change password."""
+    """Account settings: display name + username + change password."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    username = user.get("username") or ""
     return templates.TemplateResponse(request, "settings.html", {
         "user": user,
         "display_name": display_name_for(user),
         "stored_display_name": user.get("display_name") or "",
+        "stored_username": username,
+        "profile_url": f"/u/{username}" if username else None,
         "settings_message": request.session.pop("settings_message", None),
     })
 
@@ -519,6 +599,19 @@ def save_display_name(request: Request, display_name: str = Form("")):
     try:
         set_display_name(user["id"], display_name)
         request.session["settings_message"] = "Display name saved."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/username")
+def save_username(request: Request, username: str = Form("")):
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        set_username(user["id"], username)
+        request.session["settings_message"] = "Username saved."
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)

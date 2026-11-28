@@ -102,6 +102,24 @@
   <p class="muted">No fuel log for this run — it has no recorded duration, so there are no hours to log.</p>
   {% endif %}
 </div>
+
+<div class="card">
+  <h2>How did it feel?</h2>
+  {% if notes_message %}<p class="muted">{{ notes_message }}</p>{% endif %}
+  <form action="/activities/{{ activity.id }}/notes" method="post">
+    <label for="feel">How did it feel?</label>
+    <select id="feel" name="feel">
+      <option value=""{% if not activity.feel %} selected{% endif %}>—</option>
+      {% for choice in ["Very easy", "Easy", "Moderate", "Hard", "Very hard"] %}
+      <option value="{{ choice }}"{% if activity.feel == choice %} selected{% endif %}>{{ choice }}</option>
+      {% endfor %}
+    </select>
+    <label for="notes">Comments</label>
+    <textarea id="notes" name="notes" rows="3" style="width:100%; box-sizing:border-box;">{{ activity.notes or "" }}</textarea>
+    <p><button type="submit">Save notes</button></p>
+  </form>
+  <p class="muted">Notes only — how a run felt never changes your load, fitness, or fatigue numbers.</p>
+</div>
 <script>
 document.querySelectorAll('.preset').forEach(btn => {
   btn.addEventListener('click', () => {

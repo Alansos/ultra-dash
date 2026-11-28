@@ -5,6 +5,7 @@ Passwords are never stored — only the salted scrypt hash.
 """
 
 import hashlib
+import re
 import secrets
 import sqlite3
 from datetime import datetime
@@ -48,7 +49,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-       "SELECT id, email, display_name, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -64,10 +65,10 @@ def get_user_by_email(email: str):
     return dict(row) if row else None
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, race_date, share_token, created_at) or None."""
+    """Return the user (id, email, display_name, username, race_date, share_token, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -113,13 +114,17 @@ MAX_DISPLAY_NAME_LEN = 50
 
 
 def display_name_for(user):
-    """The name shown in the greeting: the stored display name, or the
-    part of the email before @ when none is set."""
+    """The name shown in the greeting: the stored display name, then
+    the username, then the part of the email before @ when neither
+    is set."""
     if not user:
         return ""
     name = (user.get("display_name") or "").strip()
     if name:
         return name
+    username = (user.get("username") or "").strip()
+    if username:
+        return username
     email = (user.get("email") or "").strip()
     return email.split("@")[0] if email else ""
 
@@ -137,6 +142,61 @@ def set_display_name(user_id: int, value: str):
     conn.execute(
         "UPDATE users SET display_name = ? WHERE id = ?",
         (name or None, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+def get_user_by_username(username: str):
+    """Return the public profile user (no password hash, no share token)
+    for a username, or None. Case-insensitive; usernames are stored
+    lowercase."""
+    if not username:
+        return None
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT id, email, display_name, username, race_date, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$")
+MAX_USERNAME_LEN = 20
+
+
+def set_username(user_id: int, value: str):
+    """Save the user's public username. Empty string clears it (no
+    public profile). Raises ValueError on a bad format (3-20 chars,
+    lowercase letters, digits, underscore only) or a name another
+    user already has. Returns the updated user, or None if the user
+    doesn't exist."""
+    name = (value or "").strip().lower()
+    if not name:
+        conn = get_connection()
+        conn.execute(
+            "UPDATE users SET username = NULL WHERE id = ?",
+            (user_id,),
+        )
+        conn.commit()
+        conn.close()
+        return get_user_by_id(user_id)
+    if not USERNAME_RE.match(name):
+        raise ValueError(
+            "username must be 3-20 characters: lowercase letters, digits, or underscore"
+        )
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT id FROM users WHERE LOWER(username) = ? AND id != ?",
+        (name, user_id),
+    ).fetchone()
+    if row is not None:
+        conn.close()
+        raise ValueError("that username is already taken")
+    conn.execute(
+        "UPDATE users SET username = ? WHERE id = ?",
+        (name, user_id),
     )
     conn.commit()
     conn.close()

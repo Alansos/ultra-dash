@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ profile_name }}</h1>
+<p class="muted">@{{ profile_username }}{% if member_since %} · Member since {{ member_since }}{% endif %}</p>
+<p class="muted">{{ followers }} follower{{ 's' if followers != 1 else '' }} · {{ following }} following</p>
+{% if is_own %}
+  <p><a class="btn" href="/settings">Edit profile</a></p>
+{% elif is_following %}
+  <form action="/u/{{ profile_username }}/unfollow" method="post">
+    <button type="submit" class="btn-secondary">Following</button>
+  </form>
+{% else %}
+  <form action="/u/{{ profile_username }}/follow" method="post">
+    <button type="submit">Follow {{ profile_name }}</button>
+  </form>
+{% endif %}
+<div class="stats">
+  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div></div>
+  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} km</div></div>
+  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{{ stats.longest_run.km if stats.longest_run else '—' }} km</div></div>
+  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} km · {{ run_count }} runs</div></div>
+</div>
+{% if following_list %}
+<div class="card">
+  <h2>Following</h2>
+  {% for f in following_list %}
+  <p><a href="/u/{{ f.username }}">{{ f.display_name or f.username }}</a> · @{{ f.username }}</p>
+  {% endfor %}
+</div>
+{% endif %}
+<div class="card">
+  <h2>Recent activities</h2>
+  {% if activities %}
+  <table>
+    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th></tr>
+    {% for a in activities %}
+    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">No runs logged yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

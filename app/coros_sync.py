@@ -169,9 +169,13 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     client_factory(access_token) -> an object with initialize(),
     list_activities(start_date, end_date, limit),
     download_fit_files(label_id, sport_type, limit) and
-    download_file_bytes(url). Tests inject a fake; the default builds a
-    real CorosMcpClient. Raises CorosNotConnected when no COROS account
-    is linked, CorosSyncError when auth is dead or COROS is unreachable.
+    download_file_bytes(url). query_sleep_data(start_date, end_date)
+    is optional: when the client has it, the same sync also pulls the
+    user's sleep nights for the window (a sleep failure never fails
+    the activity sync - it is recorded in summary["sleep_errors"]).
+    Tests inject a fake; the default builds a real CorosMcpClient.
+    Raises CorosNotConnected when no COROS account is linked,
+    CorosSyncError when auth is dead or COROS is unreachable.
     """
     from app.auth import get_user_by_id
 
@@ -191,7 +195,8 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
             return CorosMcpClient(token, http_client=_http_client)
     client = client_factory(access_token)
 
-    summary = {"imported": 0, "skipped": 0, "failed": 0, "errors": []}
+    summary = {"imported": 0, "skipped": 0, "failed": 0, "errors": [],
+               "sleep_nights": 0, "sleep_errors": []}
     start, end = _sync_window(connection, today, days=days)
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     downloads = 0
@@ -261,6 +266,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 summary[outcome] += 1
                 if outcome == "imported":
                     existing.add(filename)
+        _sync_sleep(client, user_id, start, end, summary)
     finally:
         close = getattr(client, "close", None)
         if callable(close):
@@ -269,6 +275,32 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     if not summary["errors"]:
         db.set_coros_last_synced(user_id, datetime.now(timezone.utc).isoformat())
     return summary
+
+
+def _sync_sleep(client, user_id, start, end, summary):
+    """Pull sleep nights for the sync window and store them.
+
+    A sleep failure is recorded, never raised: the activity sync
+    already ran, and a bad sleep call must not fail it or block the
+    last-synced update. A client without query_sleep_data (older
+    fakes) simply skips sleep.
+    """
+    fetch = getattr(client, "query_sleep_data", None)
+    if fetch is None:
+        return
+    nights = []
+    for chunk_start, chunk_end in _chunks(start, end):
+        try:
+            nights.extend(fetch(
+                start_date=chunk_start.strftime("%Y%m%d"),
+                end_date=chunk_end.strftime("%Y%m%d"),
+            ))
+        except CorosMcpError as exc:
+            summary["sleep_errors"].append(str(exc))
+            return
+    if nights:
+        db.upsert_sleep(user_id, nights)
+        summary["sleep_nights"] = len({n["date"] for n in nights})
 
 
 def sync_summary_text(summary):
@@ -280,9 +312,14 @@ def sync_summary_text(summary):
         parts.append(f"{summary['skipped']} already imported")
     if summary["failed"]:
         parts.append(f"{summary['failed']} failed")
+    if summary.get("sleep_nights"):
+        nights = summary["sleep_nights"]
+        parts.append(f"{nights} night{'s' if nights != 1 else ''} of sleep")
     if not parts:
         return "COROS sync: nothing new since your last sync."
     text = "COROS sync: " + ", ".join(parts) + "."
     if summary["errors"]:
         text += " " + summary["errors"][0]
+    if summary.get("sleep_errors"):
+        text += " Sleep sync failed: " + summary["sleep_errors"][0]
     return text
