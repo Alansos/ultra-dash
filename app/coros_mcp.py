@@ -14,8 +14,8 @@ What COROS does NOT publish: the exact shape of a tool result. The Tool
 Guide shows querySportRecords rendering as human-readable text, and lap
 data as JSON. So every parser here is defensive: it accepts structured
 content when present, JSON text when the text parses, and falls back to
-regex-parsing the text summary. The sync path only depends on
-downloadActivityFitFiles by date range (no labelId parsing needed), so a
+regex-parsing the text summary. The sync lists activities with
+querySportRecords and downloads each FIT by labelId+sportType, so a
 change in the list format cannot break imports - only the summary.
 
 No new dependency: plain httpx (already in the freeze) + stdlib json.
@@ -842,7 +842,13 @@ class CorosMcpClient:
                            label_id=None, sport_type=None, limit=5):
         """FIT files for one activity (labelId+sportType) or a date range.
         Returns [{label_id, filename, data, url}] - data is bytes when the
-        server embedded the file, url when it only gave a download link."""
+        server embedded the file, url when it only gave a download link.
+
+        The date-range form is NOT used by the sync: live on COROS's
+        side it fails with a "tool call anomalies detected" error (seen
+        for both 30-day and 7-day ranges, 2026-11-27), so the sync
+        lists first and downloads by labelId instead. Kept here only
+        because the tool documents the form; do not call it from sync."""
         args = {"limit": limit}
         if label_id:
             args["labelId"] = label_id

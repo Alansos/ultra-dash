@@ -73,18 +73,24 @@ class FakeMcpClient:
     server. downloads: {label_id: file dict} as download_fit_files
     returns it ({"data": bytes} or {"data": None, "url": str}); a label
     with no entry gets FIT_BYTES. fail_labels: labels whose download
-    raises CorosMcpError. urls: {url: bytes} for download_file_bytes.
-    list_calls / download_calls record every call for assertions.
+    raises CorosMcpError. limit_labels: labels whose download raises
+    a daily-cap CorosMcpError. urls: {url: bytes} for
+    download_file_bytes. list_calls / download_calls record every call
+    for assertions; date_range_download_calls records any
+    download_fit_files call made with a date range (the sync must
+    never make one).
     """
 
     def __init__(self, activities, downloads=None, fail_labels=None,
-                 urls=None):
+                 limit_labels=None, urls=None):
         self.activities = list(activities)
         self.downloads = downloads or {}
         self.fail_labels = set(fail_labels or [])
+        self.limit_labels = set(limit_labels or [])
         self.urls = urls or {}
         self.list_calls = []
         self.download_calls = []
+        self.date_range_download_calls = []
         self.initialized = False
 
     def initialize(self):
@@ -103,10 +109,16 @@ class FakeMcpClient:
             found.append(dict(activity))
         return found[:limit]
 
-    def download_fit_files(self, label_id=None, sport_type=None, limit=5):
+    def download_fit_files(self, label_id=None, sport_type=None, limit=5,
+                       start_date=None, end_date=None):
+        if start_date is not None or end_date is not None:
+            self.date_range_download_calls.append((start_date, end_date))
         self.download_calls.append((label_id, sport_type))
         if label_id in self.fail_labels:
             raise CorosMcpError(f"download failed for {label_id}")
+        if label_id in self.limit_labels:
+            raise CorosMcpError(
+            "FIT download limit reached: 50 files per day")
         entry = self.downloads.get(label_id)
         if entry is None:
             return [{"label_id": label_id, "filename": None,
@@ -671,3 +683,52 @@ def test_sync_caps_downloads_at_max_files(client):
     assert summary["imported"] == 1
     assert fake.download_calls == [("one", 100)]
     assert len(db.get_all_activities()) == 1
+
+
+def test_sync_stops_after_fit_limit_error(client):
+    # The daily FIT cap, hit mid-list: the sync stops right there -
+    # no further downloads, and no further chunk listings either.
+    # The remaining records stay for the next sync after the cap
+    # resets (the error blocks the last-synced stamp).
+    _register(client)
+    user_id = _user_id(client)
+    _save_connection(user_id)
+    fake = FakeMcpClient(
+        [{"label_id": "a", "sport_type": 100, "date": "2026-10-28"},
+         {"label_id": "cap", "sport_type": 100, "date": "2026-10-29"},
+         {"label_id": "b", "sport_type": 100, "date": "2026-10-30"},
+         {"label_id": "c", "sport_type": 100, "date": "2026-11-12"},
+         {"label_id": "d", "sport_type": 100, "date": "2026-11-27"}],
+        limit_labels={"cap"})
+    summary = sync_recent_activities(user_id, client_factory=lambda t: fake,
+                                     today=date(2026, 11, 27))
+    assert summary["imported"] == 1
+    assert summary["failed"] == 1
+    assert summary["errors"] == ["FIT download limit reached: 50 files per day"]
+    # "b", "c" and "d" are never attempted.
+    assert fake.download_calls == [("a", 100), ("cap", 100)]
+    # Only the first chunk is listed: the sync stops instead of
+    # listing the remaining four chunks of the 30-day window.
+    assert fake.list_calls == [("20261028", "20261103", 20)]
+    assert db.get_coros_connection(user_id)["last_synced_at"] is None
+
+
+def test_sync_never_downloads_by_date_range(client):
+    # The date-range form of downloadActivityFitFiles fails live on
+    # COROS's side ("tool call anomalies detected", 2026-11-27), so
+    # the sync must never call it - not even for records the list
+    # returned without an id. Pin that across a multi-chunk window.
+    _register(client)
+    user_id = _user_id(client)
+    _save_connection(user_id)
+    fake = FakeMcpClient(
+        [{"label_id": None, "sport_type": 100, "date": "2026-10-29"},
+         {"label_id": None, "sport_type": 100, "date": "2026-11-12"},
+         {"label_id": "ok", "sport_type": 100, "date": "2026-11-27"},
+         {"label_id": None, "sport_type": 100, "date": "2026-11-27"}])
+    summary = sync_recent_activities(user_id, client_factory=lambda t: fake,
+                                     today=date(2026, 11, 27))
+    assert summary["imported"] == 1
+    assert summary["failed"] == 3
+    assert fake.date_range_download_calls == []
+    assert fake.download_calls == [("ok", 100)]

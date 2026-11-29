@@ -89,7 +89,7 @@ def _is_fit_limit_error(exc):
     COROS publishes no error code for it, so this matches the error
     text: 'limit', 'quota', or 'too many'. A limit error means every
     further download in this sync would fail the same way, so the
-    record loop breaks out early instead of failing each one."""
+    sync stops right there instead of failing each remaining record."""
     msg = str(exc).lower()
     return "limit" in msg or "quota" in msg or "too many" in msg
 
@@ -221,7 +221,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     try:
         client.initialize()
         for chunk_start, chunk_end in _chunks(start, end):
-            if downloads >= max_files:
+            if downloads >= max_files or limit_reached:
                 break
             try:
                 records = client.list_activities(
