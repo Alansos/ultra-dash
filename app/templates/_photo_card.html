@@ -1,0 +1,20 @@
+<div class="card" id="photo-card">
+  <h2>Profile photo</h2>
+  {% if has_photo %}
+  <img class="profile-photo-sm" src="/settings/photo{% if photo_v %}?v={{ photo_v }}{% endif %}" alt="Your profile photo">
+  <form action="/settings/photo/remove" method="post" data-ajax data-update="photo">
+    <button type="submit" class="btn-secondary">Remove photo</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  {% else %}
+  <p class="muted">No photo yet — your initials show on your public profile instead.</p>
+  {% endif %}
+  <form action="/settings/photo" method="post" enctype="multipart/form-data" data-ajax data-update="photo">
+    <label class="btn" for="photo">Choose a photo</label>
+    <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp,image/gif" required>
+    <span id="photoName" class="muted file-name">No file chosen</span>
+    <button type="submit">Upload photo</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  <p class="muted">JPEG, PNG, WebP or GIF, up to 2 MB. Stored with your account — it shows on your public profile.</p>
+</div>

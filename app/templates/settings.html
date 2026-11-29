@@ -6,83 +6,70 @@
 <div class="card">
   <h2>Profile</h2>
   <p class="muted">Signed in as {{ user.email }}{% if user.created_at %} · Member since {{ user.created_at[:10] }}{% endif %}</p>
-  <form action="/settings/display-name" method="post">
+  <form action="/settings/display-name" method="post" data-ajax data-update="display-name">
     <label for="display_name">Display name</label>
     <input type="text" id="display_name" name="display_name" value="{{ stored_display_name }}" maxlength="50" placeholder="Alan">
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
-  <p class="muted">Shown in your greeting on the dashboard. Currently showing as: <strong>{{ display_name }}</strong>. Leave blank to use your email name instead.</p>
-  <form action="/settings/username" method="post">
+  <p class="muted">Shown in your greeting on the dashboard. Currently showing as: <strong id="display-name-current">{{ display_name }}</strong>. Leave blank to use your email name instead.</p>
+  <form action="/settings/username" method="post" data-ajax data-update="username">
     <label for="username">Username</label>
     <input type="text" id="username" name="username" value="{{ stored_username }}" maxlength="20" placeholder="alan">
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
-  {% if profile_url %}
-  <p class="muted">Your public profile: <a href="{{ profile_url }}">{{ profile_url }}</a></p>
-  {% else %}
-  <p class="muted">Set a username to get a public profile at /u/yourname — 3–20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.</p>
-  {% endif %}
-  <form action="/settings/ultrasignup" method="post">
+  <p class="muted" id="profile-url-line">{% if profile_url %}Your public profile: <a href="{{ profile_url }}">{{ profile_url }}</a>{% else %}Set a username to get a public profile at /u/yourname — 3–20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.{% endif %}</p>
+  <form action="/settings/ultrasignup" method="post" data-ajax>
     <label for="ultrasignup_url">UltraSignup results link</label>
     <input type="text" id="ultrasignup_url" name="ultrasignup_url" value="{{ stored_ultrasignup_url }}" maxlength="500" placeholder="https://ultrasignup.com/results_participant.aspx?fname=...">
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
   <p class="muted">Paste your UltraSignup results page URL — find yourself on ultrasignup.com, open your results, copy the address. Your past races and upcoming events show on your public profile. Leave blank to remove it.</p>
-  <form action="/settings/ultrasignup-age-group" method="post">
+  <form action="/settings/ultrasignup-age-group" method="post" data-ajax>
   <label for="ultrasignup_age_group">UltraSignup age group</label>
   <input type="text" id="ultrasignup_age_group" name="ultrasignup_age_group" value="{{ stored_ultrasignup_age_group }}" maxlength="4" placeholder="M21">
   <button type="submit">Save</button>
+  <span class="ajax-msg muted"></span>
 </form>
 <p class="muted">Only needed if someone shares your name on UltraSignup — it picks your age-group block, e.g. M21. Leave blank otherwise.</p>
 
 </div>
-<div class="card">
-  <h2>Profile photo</h2>
-  {% if has_photo %}
-  <img class="profile-photo-sm" src="/settings/photo" alt="Your profile photo">
-  <form action="/settings/photo/remove" method="post">
-    <button type="submit" class="btn-secondary">Remove photo</button>
-  </form>
-  {% else %}
-  <p class="muted">No photo yet — your initials show on your public profile instead.</p>
-  {% endif %}
-  <form action="/settings/photo" method="post" enctype="multipart/form-data">
-    <label class="btn" for="photo">Choose a photo</label>
-    <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp,image/gif" required>
-    <span id="photoName" class="muted file-name">No file chosen</span>
-    <button type="submit">Upload photo</button>
-  </form>
-  <p class="muted">JPEG, PNG, WebP or GIF, up to 2 MB. Stored with your account — it shows on your public profile.</p>
-</div>
+{% include "_photo_card.html" %}
 <div class="card">
   <h2>Units</h2>
-  <form action="/settings/units" method="post">
+  <form action="/settings/units" method="post" data-ajax>
     <label for="units">Distances and paces</label>
     <select id="units" name="units">
       <option value="km"{% if units == 'km' %} selected{% endif %}>Kilometres (km, min/km)</option>
       <option value="mi"{% if units == 'mi' %} selected{% endif %}>Miles (mi, min/mi)</option>
     </select>
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
   <p class="muted">Your runs are always stored in kilometres — this only changes how distances and paces are shown. Race plans stay in kilometres.</p>
 </div>
 <div class="card">
   <h2>Weekly email</h2>
-  <form action="/settings/email-opt-in" method="post">
+  <form action="/settings/email-opt-in" method="post" data-ajax>
     <label><input type="checkbox" name="email_opt_in" value="on" {% if email_opt_in %}checked{% endif %}> Send me a weekly summary email</label>
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
   <p class="muted">Every week: miles, workouts, CTL/ATL/TSB, night fade, fueling, sleep — specific numbers, nothing vague. Sent by Resend (free tier) from onboarding@resend.dev until a domain is verified.</p>
-  <form action="/email/weekly" method="post">
+  <form action="/email/weekly" method="post" data-ajax>
     <button type="submit" class="btn-secondary">Send my weekly email now</button>
+    <span class="ajax-msg muted"></span>
   </form>
 </div>
 {% if coros_connected %}
 <div class="card">
   <h2>COROS auto-sync</h2>
-  <form action="/settings/auto-sync" method="post">
+  <form action="/settings/auto-sync" method="post" data-ajax>
     <label><input type="checkbox" name="auto_sync" value="on" {% if auto_sync_enabled %}checked{% endif %}> Sync my COROS runs automatically, about once an hour</label>
     <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
   </form>
   <p class="muted">Runs in the background on Fly — no need to press Sync now. It skips you if you synced in the last hour, and never downloads more than 40 files per run. Turn it off any time.</p>
   {% if auto_sync_last %}<p class="muted">Last auto-sync run: {{ auto_sync_last[:10] }}</p>{% endif %}
@@ -91,7 +78,7 @@
 {% endif %}
 <div class="card">
   <h2>Change password</h2>
-  <form action="/settings/password" method="post">
+  <form action="/settings/password" method="post" data-ajax data-update="password">
     <label for="current_password">Current password</label>
     <input type="password" id="current_password" name="current_password" required>
     <label for="new_password">New password</label>
@@ -99,14 +86,18 @@
     <label for="confirm_password">Confirm new password</label>
     <input type="password" id="confirm_password" name="confirm_password" required>
     <button type="submit">Change password</button>
+    <span class="ajax-msg muted"></span>
   </form>
 </div>
 <script>
-const photoInput = document.getElementById('photo');
-if (photoInput) {
-  photoInput.addEventListener('change', () => {
-    document.getElementById('photoName').textContent = photoInput.files[0] ? photoInput.files[0].name : 'No file chosen';
-  });
-}
+// Photo file name display. Delegated (not bound to the one input) so
+// it keeps working after the photo card is swapped in place by a
+// background save.
+document.addEventListener('change', function (e) {
+  if (e.target && e.target.id === 'photo') {
+    var name = document.getElementById('photoName');
+    if (name) name.textContent = e.target.files[0] ? e.target.files[0].name : 'No file chosen';
+  }
+});
 </script>
 {% endblock %}

@@ -170,7 +170,7 @@ def test_self_follow_rejected(client):
     assert r.status_code == 200
     assert db.follower_count(user["id"]) == 0
     assert "Edit profile" in r.text  # own profile: no follow button
-    assert "Following" not in r.text
+    assert "Following</button>" not in r.text
 
 
 def test_duplicate_follow_stays_one(client):

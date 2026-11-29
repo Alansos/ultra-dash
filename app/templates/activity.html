@@ -67,57 +67,15 @@
 
 <div class="card">
   <h2>Fuel log</h2>
-  <p class="muted">Targets: {{ fuel_targets.carbs_g | round(0) | int }}g carbs, {{ fuel_targets.sodium_mg | round(0) | int }}mg sodium, {{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}oz fluid per hour — set them on the dashboard.</p>
-  {% if fuel_missed %}
-    <p class="flag">Missed fuel hours: {% for r in fuel_missed %}hours {{ r.start }}{% if r.end != r.start %}-{{ r.end }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} (0g carbs logged)</p>
-  {% elif fuel_all_hit %}
-    <p class="good">Every hour hit the carb target.</p>
-  {% endif %}
-  {% if fuel_rows %}
-  <div class="fuel-strip-label">Carbs per hour vs target</div>
-  <div class="fuel-strip">
-    {% for row in fuel_rows %}
-    <div class="fuel-bar {% if not row.has_log %}missed{% elif row.carbs_pct < 100 %}short{% endif %}" style="height: {{ [row.carbs_pct, 100] | min }}%" title="Hour {{ row.hour }}: {{ row.carbs_g or 0 }}g carbs ({{ row.carbs_pct }}% of target)"></div>
-    {% endfor %}
+  <div id="fuel-log-body">
+{% include "_fuel_log.html" %}
   </div>
-  <div class="fuel-strip-label">Sodium per hour vs target</div>
-  <div class="fuel-strip">
-    {% for row in fuel_rows %}
-    <div class="fuel-bar {% if not row.has_log %}missed{% elif row.sodium_pct < 100 %}short{% endif %}" style="height: {{ [row.sodium_pct, 100] | min }}%" title="Hour {{ row.hour }}: {{ row.sodium_mg or 0 }}mg sodium ({{ row.sodium_pct }}% of target)"></div>
-    {% endfor %}
-  </div>
-  <form action="/activities/{{ activity.id }}/fuel" method="post">
-    <table>
-      <tr><th>Hour</th><th>Carbs (g)</th><th>Sodium (mg)</th><th>Fluid (ml)</th><th>Notes</th><th>vs target</th><th></th></tr>
-      {% for row in fuel_rows %}
-      <tr>
-        <td>{{ row.hour }}</td>
-        <td><input type="number" name="carbs_{{ row.hour }}" value="{{ row.carbs_g if row.carbs_g is not none else '' }}" min="0" step="1"></td>
-        <td><input type="number" name="sodium_{{ row.hour }}" value="{{ row.sodium_mg if row.sodium_mg is not none else '' }}" min="0" step="1"></td>
-        <td><input type="number" name="fluid_{{ row.hour }}" value="{{ row.fluid_ml if row.fluid_ml is not none else '' }}" min="0" step="1"></td>
-        <td><input type="text" name="notes_{{ row.hour }}" value="{{ row.notes }}"></td>
-        <td class="muted">{% if row.has_log %}{{ row.carbs_pct }}% carbs · {{ row.sodium_pct }}% sodium{% else %}—{% endif %}</td>
-        <td>
-          <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="310" data-fluid="0">+Tailwind</button>
-          <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="0" data-fluid="0">+Gel</button>
-          <button type="button" class="btn-secondary preset" data-carbs="39" data-sodium="0" data-fluid="355">+Coke</button>
-          <button type="button" class="btn-secondary preset" data-carbs="0" data-sodium="0" data-fluid="500">+Water</button>
-        </td>
-      </tr>
-      {% endfor %}
-    </table>
-    <p><button type="submit">Save fuel log</button></p>
-  </form>
-  <p class="muted">Presets add to the hour: Tailwind scoop = 25g carbs / 310mg sodium; gel = 25g carbs; Coke 12oz = 39g carbs / 355ml; water = 500ml. Log after the run, one row per hour.</p>
-  {% else %}
-  <p class="muted">No fuel log for this run — it has no recorded duration, so there are no hours to log.</p>
-  {% endif %}
 </div>
 
 <div class="card">
   <h2>How did it feel?</h2>
   {% if notes_message %}<p class="muted">{{ notes_message }}</p>{% endif %}
-  <form action="/activities/{{ activity.id }}/notes" method="post">
+  <form action="/activities/{{ activity.id }}/notes" method="post" data-ajax>
     <label for="feel">How did it feel?</label>
     <select id="feel" name="feel">
       <option value=""{% if not activity.feel %} selected{% endif %}>—</option>
@@ -127,23 +85,27 @@
     </select>
     <label for="notes">Comments</label>
     <textarea id="notes" name="notes" rows="3">{{ activity.notes or "" }}</textarea>
-    <p><button type="submit">Save notes</button></p>
+    <p><button type="submit">Save notes</button> <span class="ajax-msg muted"></span></p>
   </form>
   <p class="muted">Notes only — how a run felt never changes your load, fitness, or fatigue numbers.</p>
 </div>
 <script>
-document.querySelectorAll('.preset').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const row = btn.closest('tr');
-    const add = (name, val) => {
-      const input = row.querySelector(`input[name^="${name}_"]`);
-      if (!input || !val) return;
-      input.value = (parseFloat(input.value) || 0) + val;
-    };
-    add('carbs', parseFloat(btn.dataset.carbs));
-    add('sodium', parseFloat(btn.dataset.sodium));
-    add('fluid', parseFloat(btn.dataset.fluid));
-  });
+// Preset buttons add to the hour's inputs. Delegated (not bound per
+// button) so it keeps working after the fuel card is swapped in place
+// by a background save.
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest ? e.target.closest('.preset') : null;
+  if (!btn) return;
+  var row = btn.closest('tr');
+  if (!row) return;
+  var add = function (name, val) {
+    var input = row.querySelector('input[name^="' + name + '_"]');
+    if (!input || !val) return;
+    input.value = (parseFloat(input.value) || 0) + val;
+  };
+  add('carbs', parseFloat(btn.dataset.carbs));
+  add('sodium', parseFloat(btn.dataset.sodium));
+  add('fluid', parseFloat(btn.dataset.fluid));
 });
 </script>
 {% endblock %}

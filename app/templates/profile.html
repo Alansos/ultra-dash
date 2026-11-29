@@ -7,16 +7,18 @@
 {% endif %}
 <h1>{{ profile_name }}</h1>
 <p class="muted">@{{ profile_username }}{% if member_since %} · Member since {{ member_since }}{% endif %}</p>
-<p class="muted">{{ followers }} follower{{ 's' if followers != 1 else '' }} · {{ following }} following</p>
+<p class="muted"><span id="follower-count">{{ followers }} follower{{ 's' if followers != 1 else '' }}</span> · <span id="following-count">{{ following }} following</span></p>
 {% if is_own %}
   <p><a class="btn" href="/settings">Edit profile</a></p>
 {% elif is_following %}
-  <form action="/u/{{ profile_username }}/unfollow" method="post">
+  <form action="/u/{{ profile_username }}/unfollow" method="post" data-ajax data-update="follow" data-profile-name="{{ profile_name }}">
     <button type="submit" class="btn-secondary">Following</button>
+    <span class="ajax-msg muted"></span>
   </form>
 {% else %}
-  <form action="/u/{{ profile_username }}/follow" method="post">
+  <form action="/u/{{ profile_username }}/follow" method="post" data-ajax data-update="follow" data-profile-name="{{ profile_name }}">
     <button type="submit">Follow {{ profile_name }}</button>
+    <span class="ajax-msg muted"></span>
   </form>
 {% endif %}
 <div class="stats">

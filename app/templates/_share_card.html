@@ -1,0 +1,18 @@
+<div class="card" id="share-card">
+  <h2>Share my profile</h2>
+  {% if share_url %}
+    <p class="muted">Anyone with this link can see your training — read-only, your email stays hidden.</p>
+    <input type="text" value="{{ share_url }}" readonly id="shareLink" class="share-link">
+    <p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('shareLink').value)">Copy link</button></p>
+    <form action="/share/disable" method="post" data-ajax data-update="share">
+      <button type="submit">Turn off sharing</button>
+      <span class="ajax-msg muted"></span>
+    </form>
+  {% else %}
+    <p class="muted">Share a read-only link to your training. Your email stays hidden, and you can turn it off anytime.</p>
+    <form action="/share/enable" method="post" data-ajax data-update="share">
+      <button type="submit">Enable sharing</button>
+      <span class="ajax-msg muted"></span>
+    </form>
+  {% endif %}
+</div>

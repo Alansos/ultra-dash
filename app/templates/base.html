@@ -74,6 +74,7 @@
   label.btn { display:inline-block; margin:0; }
   textarea { width:100%; box-sizing:border-box; }
   .share-link { width:100%; box-sizing:border-box; }
+  .ajax-msg { display:block; margin-top:.5rem; }
   .file-name { margin-left:.5rem; }
   .fade-strip { display:grid; grid-template-columns:repeat(4, 1fr); gap:.75rem; align-items:end; margin:.75rem 0; }
   .fade-col { text-align:center; }
@@ -101,5 +102,137 @@
   <form class="site-search" action="/users" method="get" role="search"><input type="text" name="q" placeholder="Search runners" aria-label="Search runners"><button type="submit">Search</button></form>
 </header>
 {% block content %}{% endblock %}
+<script>
+// Quick-save: forms marked data-ajax submit in the background (fetch)
+// and update the page in place - no reload, no jump back to the top.
+// With JS off, the same forms post normally and redirect as before.
+// The submit listener is delegated, so forms swapped in by a save
+// keep working too.
+(function () {
+  var updaters = {};
+  window.UltraDashAjax = updaters;
+
+  function showMessageIn(container, text, ok) {
+    var m = container && container.querySelector('.ajax-msg');
+    if (m) { m.textContent = text; m.className = 'ajax-msg ' + (ok ? 'good' : 'flag'); }
+  }
+
+  function swapInner(id, html) {
+    var el = document.getElementById(id);
+    if (el && typeof html === 'string') el.innerHTML = html;
+  }
+
+  function swapOuter(id, html) {
+    var el = document.getElementById(id);
+    if (el && typeof html === 'string') el.outerHTML = html;
+  }
+
+  document.addEventListener('submit', async function (e) {
+    var form = e.target;
+    if (!form || !form.hasAttribute || !form.hasAttribute('data-ajax')) return;
+    e.preventDefault();
+    var btn = form.querySelector('button[type="submit"]');
+    var msg = form.querySelector('.ajax-msg');
+    if (btn) btn.disabled = true;
+    if (msg) { msg.textContent = 'Saving...'; msg.className = 'ajax-msg muted'; }
+    try {
+      var res = await fetch(form.action, {
+        method: 'POST',
+        body: new FormData(form),
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      });
+      if (res.status === 401) { window.location = '/login'; return; }
+      var data;
+      try { data = await res.json(); }
+      catch (err) { data = { ok: false, message: 'Could not save - try again.' }; }
+      if (msg) {
+        msg.textContent = data.message || (data.ok ? 'Saved.' : 'Could not save - try again.');
+        msg.className = 'ajax-msg ' + (data.ok ? 'good' : 'flag');
+      }
+      if (data.ok && form.dataset.update && updaters[form.dataset.update]) {
+        updaters[form.dataset.update](form, data);
+      }
+    } catch (err) {
+      if (msg) { msg.textContent = 'Could not save - check your connection and try again.'; msg.className = 'ajax-msg flag'; }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  // --- Per-form in-place updates (run after a successful save) ---
+
+  updaters.taper = function (form, data) {
+    swapInner('taper-guidance', data.guidance_html);
+    swapInner('race-prep-card', data.race_prep_html);
+  };
+
+  updaters.threshold = function (form, data) {
+    swapInner('threshold-status', data.threshold_html);
+    swapInner('race-prep-card', data.race_prep_html);
+  };
+
+  updaters.share = function (form, data) {
+    swapOuter('share-card', data.share_html);
+    showMessageIn(document.getElementById('share-card'), data.message, true);
+  };
+
+  updaters.fuel = function (form, data) {
+    swapInner('fuel-log-body', data.fuel_html);
+    showMessageIn(document.getElementById('fuel-log-body'), data.message, true);
+  };
+
+  updaters.photo = function (form, data) {
+    var wasRemove = /\/remove$/.test(form.action);
+    swapOuter('photo-card', data.photo_html);
+    var card = document.getElementById('photo-card');
+    if (!card) return;
+    var target = wasRemove
+      ? card.querySelector('form[action$="/settings/photo/remove"] .ajax-msg')
+      : card.querySelector('form[action$="/settings/photo"] .ajax-msg');
+    if (target) { target.textContent = data.message; target.className = 'ajax-msg good'; }
+  };
+
+  updaters.follow = function (form, data) {
+    var btn = form.querySelector('button[type="submit"]');
+    var name = form.getAttribute('data-profile-name') || '';
+    if (data.following) {
+      form.action = form.action.replace(/\/follow$/, '/unfollow');
+      if (btn) { btn.textContent = 'Following'; btn.className = 'btn-secondary'; }
+    } else {
+      form.action = form.action.replace(/\/unfollow$/, '/follow');
+      if (btn) { btn.textContent = name ? 'Follow ' + name : 'Follow'; btn.className = ''; }
+    }
+    var followers = document.getElementById('follower-count');
+    if (followers && typeof data.followers === 'number') {
+      followers.textContent = data.followers + ' follower' + (data.followers === 1 ? '' : 's');
+    }
+    var following = document.getElementById('following-count');
+    if (following && typeof data.following_count === 'number') {
+      following.textContent = data.following_count + ' following';
+    }
+  };
+
+  updaters['display-name'] = function (form, data) {
+    var el = document.getElementById('display-name-current');
+    if (el && typeof data.display_name === 'string') el.textContent = data.display_name;
+  };
+
+  updaters.username = function (form, data) {
+    var line = document.getElementById('profile-url-line');
+    if (!line) return;
+    if (data.profile_url) {
+      line.innerHTML = 'Your public profile: <a href="' + data.profile_url + '">' + data.profile_url + '</a>';
+    } else {
+      line.textContent = 'Set a username to get a public profile at /u/yourname - 3-20 characters, lowercase letters, digits, or underscore. Leave blank to remove it.';
+    }
+  };
+
+  updaters.password = function (form) {
+    form.querySelectorAll('input[type="password"]').forEach(function (input) {
+      input.value = '';
+    });
+  };
+})();
+</script>
 </body>
 </html>

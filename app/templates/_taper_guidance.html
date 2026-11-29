@@ -1,0 +1,17 @@
+{% if guidance %}
+  {% if guidance.days_to_race is not none and guidance.days_to_race >= 0 %}
+  <p class="big-num">{{ guidance.days_to_race }} days to race day</p>
+  {% if taper_pct is not none %}
+  <div class="progress"><div class="progress-fill" style="width: {{ taper_pct }}%"></div></div>
+  <p class="muted">Taper progress: {{ taper_pct }}% through the 3-week taper window</p>
+  {% endif %}
+  {% endif %}
+  <p class="{{ 'good' if guidance.status == 'on_track' else 'flag' if guidance.status in ['cut_more', 'cut_too_much'] else 'muted' }}">{{ guidance.message }}</p>
+  {% if guidance.drop_pct is not none %}
+  <p class="muted">Build block: {{ guidance.base_km }} {{ unit_label }} · Taper so far: {{ guidance.taper_km }} {{ unit_label }} · Drop: {{ guidance.drop_pct }}%</p>
+  {% endif %}
+{% elif race_date %}
+  <p class="muted">No taper guidance yet.</p>
+{% else %}
+  <p class="muted">Set your next race date to see taper guidance.</p>
+{% endif %}

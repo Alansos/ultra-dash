@@ -1,0 +1,18 @@
+<h2>Race preparation</h2>
+{% if race_prep.has_race %}
+  {% if race_prep.days_to_race is not none and race_prep.days_to_race >= 0 %}
+  <p class="big-num">{{ race_prep.days_to_race }} days to race day</p>
+  {% else %}
+  <p class="muted">Race day has passed — set your next race date.</p>
+  {% endif %}
+  <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} {{ unit_label }} run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
+  {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} {{ unit_label }} on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
+  <p><strong>Fueling</strong> — {% if race_prep.fueling.state == 'logged' %}{{ race_prep.fueling.hit_hours }} of {{ race_prep.fueling.total_hours }} long-run hours hit the carb target ({{ race_prep.fueling.adherence_pct }}%){% if race_prep.fueling.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.fueling.state == 'no_logs' %}no fuel logged on your long runs{% else %}no long runs yet — fueling is scored on runs over 50 km or 6 hours{% endif %}</p>
+  <p><strong>Elevation</strong> — {{ race_prep.elevation.vert_4w_m }} m climbed in the last 4 weeks{% if race_prep.elevation.change_pct is not none %} ({{ race_prep.elevation.change_pct }}% vs the 4 weeks before){% endif %}</p>
+  <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} {{ pace_label }}{% endif %}</p>
+  <p><strong>Sleep</strong> — {% if race_prep.sleep.avg_7d_display %}7-day average {{ race_prep.sleep.avg_7d_display }} over {{ race_prep.sleep.nights_7d }} night{{ 's' if race_prep.sleep.nights_7d != 1 else '' }}{% else %}no sleep data yet{% endif %} · context only, it never changes your load numbers.</p>
+  <p><strong>Priority</strong></p>
+  {% for r in race_prep.recommendations %}<p class="{{ 'good' if race_prep.all_clear else 'flag' }}">{{ r }}</p>{% endfor %}
+{% else %}
+  <p class="muted">Set your race date below.</p>
+{% endif %}

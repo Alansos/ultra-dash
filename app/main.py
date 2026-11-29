@@ -5,7 +5,9 @@ import shutil
 
 import os
 import secrets
-from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, UploadFile
+import time
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -64,6 +66,152 @@ def current_user(request: Request):
     """Return the logged-in user, or None."""
     user_id = request.session.get("user_id")
     return get_user_by_id(user_id) if user_id else None
+
+
+def _is_ajax(request: Request) -> bool:
+    """True when a form was submitted in the background (fetch): the
+    page expects JSON back instead of a redirect."""
+    return request.headers.get("x-requested-with") == "XMLHttpRequest"
+
+
+def _login_response(request: Request):
+    """Not logged in: a normal form post redirects to /login, while a
+    background save gets a 401 JSON so the page can send the user
+    there instead of showing a confusing error."""
+    if _is_ajax(request):
+        return JSONResponse({"ok": False, "message": "Please log in again."},
+                            status_code=401)
+    return RedirectResponse("/login", status_code=303)
+
+
+def _json_ok(message: str, **data):
+    """A successful background save: {"ok": true, "message": ...} plus
+    whatever the page needs to update in place."""
+    payload = {"ok": True, "message": message}
+    payload.update(data)
+    return JSONResponse(payload)
+
+
+def _json_error(message: str, status: int = 400):
+    """A failed background save: {"ok": false, "message": ...}."""
+    return JSONResponse({"ok": False, "message": message}, status_code=status)
+
+
+def _render_fragment(name: str, **ctx) -> str:
+    """Render a template include to a string, for a background-save
+    response that swaps one block of the page in place."""
+    return templates.get_template(name).render(**ctx)
+
+
+def _race_prep_context(user, acts, units, sleep=None, fitness=None):
+    """The race-prep card context, shared by the dashboard and by the
+    background saves that change it (race date, threshold pace)."""
+    if sleep is None:
+        sleep = sleep_summary(get_sleep_for_user(user["id"]))
+    if fitness is None:
+        fitness = get_fitness_assessment(user["id"])
+    return race_prep_context(
+        user.get("race_date"), acts,
+        {a["id"]: get_fuel_logs(a["id"]) for a in long_runs(acts)},
+        get_fuel_targets(user["id"]),
+        sleep,
+        fitness=fitness,
+        threshold_pace_s_per_km=user.get("threshold_pace_s_per_km"),
+        units=units,
+    )
+
+
+def _race_prep_fragment(user, units) -> str:
+    """The race preparation card, re-rendered after a save that changes it."""
+    acts = get_activities_for_user(user["id"])
+    return _render_fragment(
+        "_race_prep.html",
+        race_prep=_race_prep_context(user, acts, units),
+        unit_label=distance_label(units),
+        pace_label=pace_label(units),
+    )
+
+
+def _taper_fragment(user, units) -> str:
+    """The taper guidance block, re-rendered after a race-date save."""
+    acts = get_activities_for_user(user["id"])
+    race_date = user.get("race_date")
+    guidance = taper_guidance(acts, race_date, units=units) if race_date else None
+    taper_pct = None
+    if guidance and 0 <= guidance["days_to_race"] <= 21:
+        taper_pct = round((21 - guidance["days_to_race"]) / 21 * 100)
+    return _render_fragment(
+        "_taper_guidance.html",
+        guidance=guidance, taper_pct=taper_pct, race_date=race_date,
+        unit_label=distance_label(units),
+    )
+
+
+def _threshold_fragment(user, units):
+    """The threshold-pace status lines under the threshold form.
+    Returns (display string or None, rendered fragment)."""
+    threshold_pace = user.get("threshold_pace_s_per_km")
+    display = (format_pace(pace_s_per_unit(threshold_pace, units), 1)
+               if threshold_pace else None)
+    return display, _render_fragment(
+        "_threshold_status.html",
+        threshold_pace_display=display,
+        pace_label=pace_label(units),
+    )
+
+
+def _fuel_rows(activity, user):
+    """The fuel-log rows for an activity page: one row per hour, each
+    scored against the user's targets. Shared by the activity page
+    and by the background fuel save."""
+    logs = get_fuel_logs(activity["id"])
+    targets = get_fuel_targets(user["id"])
+    by_hour = {row["hour"]: row for row in logs}
+    rows = []
+    for h in range(1, fuel_hours(activity["duration_s"]) + 1):
+        row = by_hour.get(h) or {}
+        score = score_fuel_hour(row if row else None, targets)
+        rows.append({
+            "hour": h,
+            "carbs_g": row.get("carbs_g"),
+            "sodium_mg": row.get("sodium_mg"),
+            "fluid_ml": row.get("fluid_ml"),
+            "notes": row.get("notes") or "",
+            "has_log": bool(row),
+            "carbs_pct": score["carbs_pct"],
+            "sodium_pct": score["sodium_pct"],
+            "fluid_pct": score["fluid_pct"],
+        })
+    return {
+        "fuel_rows": rows,
+        "fuel_targets": targets,
+        "fuel_missed": missed_fuel_hours(logs, activity["duration_s"]),
+        "fuel_all_hit": bool(rows) and all(
+            r["carbs_pct"] is not None and r["carbs_pct"] >= 100 for r in rows),
+    }
+
+
+def _fuel_log_fragment(activity, user) -> str:
+    """The fuel-log card body, re-rendered after a fuel save."""
+    ctx = _fuel_rows(activity, user)
+    ctx["activity"] = activity
+    return _render_fragment("_fuel_log.html", **ctx)
+
+
+def _share_fragment(share_url) -> str:
+    """The share card, re-rendered after sharing is turned on or off."""
+    return _render_fragment("_share_card.html", share_url=share_url)
+
+
+def _photo_fragment(user, cache_buster=None) -> str:
+    """The profile-photo card, re-rendered after an upload or removal.
+    The cache-buster keeps the browser from showing the old photo (or
+    the old 404) after an upload."""
+    return _render_fragment(
+        "_photo_card.html",
+        has_photo=has_profile_photo(user["id"]),
+        photo_v=cache_buster,
+    )
 
 
 def _activity_display(a, units=UNITS_KM):
@@ -181,15 +329,12 @@ def _race_prediction_context(fitness, units=UNITS_KM):
         "pred_marathon_display": format_duration(
             fitness.get("pred_marathon_s")),
     }
-
-
-
 @app.get("/")
 def dashboard(request: Request):
     user = current_user(request)
     if user is None:
-    # Logged-out visitors get the public landing page, not a
-    # redirect to login: this is the front door for new runners.
+        # Logged-out visitors get the public landing page, not a
+        # redirect to login: this is the front door for new runners.
         return templates.TemplateResponse(request, "landing.html", {})
     units = units_for(user)
     acts = get_activities_for_user(user["id"])
@@ -245,15 +390,7 @@ def dashboard(request: Request):
     "fade_trend": fade_trend(acts, units=units),
     "fuel_targets": get_fuel_targets(user["id"]),
     "sleep": sleep,
-    "race_prep": race_prep_context(
-    race_date, acts,
-    {a["id"]: get_fuel_logs(a["id"]) for a in long_runs(acts)},
-    get_fuel_targets(user["id"]),
-    sleep,
-    fitness=get_fitness_assessment(user["id"]),
-    threshold_pace_s_per_km=threshold_pace,
-    units=units,
-),
+    "race_prep": _race_prep_context(user, acts, units, sleep=sleep, fitness=fitness),
     "descent": descent_load_summary(acts),
     "race_predictions": _race_prediction_context(
         get_fitness_assessment(user["id"]), units=units),
@@ -262,16 +399,16 @@ def dashboard(request: Request):
     get_fuel_targets(user["id"])),
     "username": user.get("username"),
     "onboarding": {
-    # The get-started checklist shows only while the user has no
-    # activities and has not dismissed it. A step reads done when
-    # its underlying thing exists: a COROS connection, a sync,
-    # a threshold pace, a race date.
-    "show": not acts and not user.get("onboarding_dismissed"),
-    "coros_done": coros_conn is not None,
-    "synced": coros_conn is not None and coros_conn.get("last_synced_at") is not None,
-    "threshold_done": threshold_pace is not None,
-    "race_date_done": race_date is not None,
-},
+        # The get-started checklist shows only while the user has no
+        # activities and has not dismissed it. A step reads done when
+        # its underlying thing exists: a COROS connection, a sync,
+        # a threshold pace, a race date.
+        "show": not acts and not user.get("onboarding_dismissed"),
+        "coros_done": coros_conn is not None,
+        "synced": coros_conn is not None and coros_conn.get("last_synced_at") is not None,
+        "threshold_done": threshold_pace is not None,
+        "race_date_done": race_date is not None,
+    },
 
 })
 
@@ -284,16 +421,23 @@ def dismiss_onboarding_route(request: Request):
     dismiss_onboarding(user["id"])
     return RedirectResponse("/", status_code=303)
 
-
 @app.post("/race-date")
 def save_race_date(request: Request, race_date: str = Form("")):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
-        set_race_date(user["id"], race_date)
+        updated = set_race_date(user["id"], race_date)
     except ValueError:
-        pass  # bad date from the form; leave the saved date unchanged
+        if _is_ajax(request):
+            return _json_error("That date isn't valid.")
+        return RedirectResponse("/", status_code=303)
+    if _is_ajax(request):
+        units = units_for(updated)
+        return _json_ok("Race date saved.",
+                        race_date=updated.get("race_date"),
+                        guidance_html=_taper_fragment(updated, units),
+                        race_prep_html=_race_prep_fragment(updated, units))
     return RedirectResponse("/", status_code=303)
 
 
@@ -301,11 +445,20 @@ def save_race_date(request: Request, race_date: str = Form("")):
 def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
-        set_threshold_pace(user["id"], threshold_pace, units_for(user))
-    except ValueError:
-        pass  # bad pace from the form; leave the saved pace unchanged
+        updated = set_threshold_pace(user["id"], threshold_pace, units_for(user))
+    except ValueError as exc:
+        if _is_ajax(request):
+            return _json_error(str(exc))
+        return RedirectResponse("/", status_code=303)
+    if _is_ajax(request):
+        units = units_for(updated)
+        display, threshold_html = _threshold_fragment(updated, units)
+        return _json_ok("Threshold pace saved.",
+                        threshold_pace_display=display,
+                        threshold_html=threshold_html,
+                        race_prep_html=_race_prep_fragment(updated, units))
     return RedirectResponse("/", status_code=303)
 
 @app.get("/race-plan")
@@ -367,6 +520,7 @@ def race_plan_page(request: Request, q: str = ""):
         "runsignup_error": runsignup_error,
         "plan_message": request.session.pop("plan_message", None),
     })
+
 @app.post("/race-plan")
 def save_race_plan_route(request: Request, race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form(""), loops: str = Form(""), goal_time: str = Form("")):
     """Save the race plan inputs (one row per user, latest wins).
@@ -404,7 +558,7 @@ def save_race_plan_route(request: Request, race_name: str = Form(""), distance_k
 
 
 @app.post("/race-plan/pick")
-def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form(""), race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form("")):
+def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form(""), race_name: str = Form(""), distance_km: str = Form("")):
     """Fill the plan form from a picked race. Seeded picks are looked up
     server-side by key; RunSignup picks post back the name + distance from
     the search result (RunSignup has no vert, so that stays blank for
@@ -567,7 +721,6 @@ def trigger_auto_sync_endpoint(request: Request, background_tasks: BackgroundTas
     background_tasks.add_task(_run_auto_sync_in_background)
     return JSONResponse({"status": "started"}, status_code=202)
 
-
 @app.post("/upload")
 def upload(request: Request, file: UploadFile):
     user = current_user(request)
@@ -615,35 +768,17 @@ def activity_detail(request: Request, activity_id: int):
         raise HTTPException(status_code=404, detail="Activity not found")
     units = units_for(user)
     _activity_display(a, units=units)
-    logs = get_fuel_logs(activity_id)
-    targets = get_fuel_targets(user["id"])
-    by_hour = {row["hour"]: row for row in logs}
-    fuel_rows = []
-    for h in range(1, fuel_hours(a["duration_s"]) + 1):
-        row = by_hour.get(h) or {}
-        score = score_fuel_hour(row if row else None, targets)
-        fuel_rows.append({
-            "hour": h,
-            "carbs_g": row.get("carbs_g"),
-            "sodium_mg": row.get("sodium_mg"),
-            "fluid_ml": row.get("fluid_ml"),
-            "notes": row.get("notes") or "",
-            "has_log": bool(row),
-            "carbs_pct": score["carbs_pct"],
-            "sodium_pct": score["sodium_pct"],
-            "fluid_pct": score["fluid_pct"],
-        })
+    fuel = _fuel_rows(a, user)
     return templates.TemplateResponse(request, "activity.html", {
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
         "activity": a,
-        "fuel_rows": fuel_rows,
-        "fuel_targets": targets,
-        "fuel_missed": missed_fuel_hours(logs, a["duration_s"]),
-        "fuel_all_hit": bool(fuel_rows) and all(
-            r["carbs_pct"] is not None and r["carbs_pct"] >= 100 for r in fuel_rows),
+        "fuel_rows": fuel["fuel_rows"],
+        "fuel_targets": fuel["fuel_targets"],
+        "fuel_missed": fuel["fuel_missed"],
+        "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
     })
 
@@ -664,7 +799,7 @@ def save_fuel_targets(request: Request, carbs_g: str = Form(""), sodium_mg: str 
     stored in ml). Empty clears that target back to the default."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     fluid_oz_num = _parse_float(fluid_oz)
     set_fuel_targets(
         user["id"],
@@ -672,14 +807,19 @@ def save_fuel_targets(request: Request, carbs_g: str = Form(""), sodium_mg: str 
         _parse_float(sodium_mg),
         round(fluid_oz_num * OZ_TO_ML, 1) if fluid_oz_num is not None else None,
     )
+    if _is_ajax(request):
+        return _json_ok("Fuel targets saved.",
+                        targets=get_fuel_targets(user["id"]))
     return RedirectResponse("/", status_code=303)
+
+
 @app.post("/activities/{activity_id}/fuel")
 async def save_fuel_log(request: Request, activity_id: int):
     """Save the per-hour fuel log from the activity page. Blank hours
     delete their row; everything else upserts."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     a = get_activity_by_id(activity_id)
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
@@ -693,6 +833,9 @@ async def save_fuel_log(request: Request, activity_id: int):
             delete_fuel_log(activity_id, h)
         else:
             upsert_fuel_log(activity_id, h, carbs, sodium, fluid, notes)
+    if _is_ajax(request):
+        return _json_ok("Fuel log saved.",
+                        fuel_html=_fuel_log_fragment(a, user))
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
@@ -703,15 +846,24 @@ def save_activity_notes(request: Request, activity_id: int, feel: str = Form("")
     load, fitness, or fatigue math - dose stays exact arithmetic."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     a = get_activity_by_id(activity_id)
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
     try:
-        set_activity_notes(activity_id, feel, notes)
-        request.session["notes_message"] = "Notes saved."
+        updated = set_activity_notes(activity_id, feel, notes)
+        message = "Notes saved."
     except ValueError as exc:
-        request.session["notes_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["notes_message"] = message
+        return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message,
+                        feel=updated.get("feel") if updated else None,
+                        notes=updated.get("notes") if updated else None)
+    request.session["notes_message"] = message
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
@@ -841,12 +993,20 @@ def follow_profile(request: Request, username: str):
     a no-op. Redirects back to the profile."""
     viewer = current_user(request)
     if viewer is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     user = get_user_by_username(username)
     if user is None:
         raise HTTPException(status_code=404, detail="Profile not found")
     if user["id"] != viewer["id"]:
         follow_user(viewer["id"], user["id"])
+    following = is_following(viewer["id"], user["id"])
+    if _is_ajax(request):
+        return _json_ok(
+            f"Following {display_name_for(user)}." if following
+            else "You already follow this profile.",
+            following=following,
+            followers=follower_count(user["id"]),
+            following_count=following_count(user["id"]))
     return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
 
 
@@ -855,12 +1015,18 @@ def unfollow_profile(request: Request, username: str):
     """Unfollow a public profile. Login required. Redirects back."""
     viewer = current_user(request)
     if viewer is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     user = get_user_by_username(username)
     if user is None:
         raise HTTPException(status_code=404, detail="Profile not found")
     if user["id"] != viewer["id"]:
         unfollow_user(viewer["id"], user["id"])
+    following = is_following(viewer["id"], user["id"])
+    if _is_ajax(request):
+        return _json_ok("Unfollowed.",
+                        following=following,
+                        followers=follower_count(user["id"]),
+                        following_count=following_count(user["id"]))
     return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
 
 
@@ -868,8 +1034,13 @@ def unfollow_profile(request: Request, username: str):
 def enable_sharing(request: Request):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
-    get_or_create_share_token(user["id"])
+        return _login_response(request)
+    token = get_or_create_share_token(user["id"])
+    if _is_ajax(request):
+        share_url = f"{request.base_url}share/{token}" if token else None
+        return _json_ok("Sharing on.",
+                        share_url=share_url,
+                        share_html=_share_fragment(share_url))
     return RedirectResponse("/", status_code=303)
 
 
@@ -877,8 +1048,12 @@ def enable_sharing(request: Request):
 def turn_off_sharing(request: Request):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     disable_sharing(user["id"])
+    if _is_ajax(request):
+        return _json_ok("Sharing off.",
+                        share_url=None,
+                        share_html=_share_fragment(None))
     return RedirectResponse("/", status_code=303)
 
 
@@ -908,17 +1083,23 @@ def settings_page(request: Request):
         "settings_message": request.session.pop("settings_message", None),
     })
 
-
 @app.post("/settings/display-name")
 def save_display_name(request: Request, display_name: str = Form("")):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
-        set_display_name(user["id"], display_name)
-        request.session["settings_message"] = "Display name saved."
+        updated = set_display_name(user["id"], display_name)
+        message = "Display name saved."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message, display_name=display_name_for(updated))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -926,12 +1107,22 @@ def save_display_name(request: Request, display_name: str = Form("")):
 def save_username(request: Request, username: str = Form("")):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
-        set_username(user["id"], username)
-        request.session["settings_message"] = "Username saved."
+        updated = set_username(user["id"], username)
+        message = "Username saved."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        new_username = updated.get("username") or ""
+        return _json_ok(message,
+                        username=new_username,
+                        profile_url=f"/u/{new_username}" if new_username else None)
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -941,12 +1132,19 @@ def save_ultrasignup_url(request: Request, ultrasignup_url: str = Form("")):
     route only ever touches the logged-in user's own row."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
         set_ultrasignup_url(user["id"], ultrasignup_url)
-        request.session["settings_message"] = "UltraSignup link saved."
+        message = "UltraSignup link saved."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message)
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 @app.post("/settings/ultrasignup-age-group")
@@ -955,12 +1153,19 @@ def save_ultrasignup_age_group(request: Request, ultrasignup_age_group: str = Fo
     route only ever touches the logged-in user's own row."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
         set_ultrasignup_age_group(user["id"], ultrasignup_age_group)
-        request.session["settings_message"] = "UltraSignup age group saved."
+        message = "UltraSignup age group saved."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message)
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -971,29 +1176,47 @@ def save_units(request: Request, units: str = Form("")):
     distances stay in km - this only changes how they render."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
         saved = set_units(user["id"], units)
         label = "miles" if units_for(saved) == "mi" else "kilometres"
-        request.session["settings_message"] = (
-            f"Units saved - distances now show in {label}.")
+        message = f"Units saved - distances now show in {label}."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message, units=units_for(saved))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
+
+
 @app.post("/settings/photo")
-async def save_profile_photo_route(request: Request, photo: UploadFile):
+async def save_profile_photo_route(request: Request, photo: UploadFile = File(None)):
     """Upload a profile photo. Login required; the bytes are read into
     memory and stored as a BLOB on the user's own row - never a file
     on disk, because the Fly filesystem is ephemeral."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
-        data = await photo.read()
+        data = await photo.read() if photo is not None else b""
         set_profile_photo(user["id"], data)
-        request.session["settings_message"] = "Profile photo saved."
+        message = "Profile photo saved."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        buster = int(time.time())
+        return _json_ok(message,
+                        photo_url=f"/settings/photo?v={buster}",
+                        photo_html=_photo_fragment(user, cache_buster=buster))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -1002,9 +1225,12 @@ def remove_profile_photo_route(request: Request):
     """Remove the user's profile photo. Login required."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     clear_profile_photo(user["id"])
-    request.session["settings_message"] = "Profile photo removed."
+    message = "Profile photo removed."
+    if _is_ajax(request):
+        return _json_ok(message, photo_html=_photo_fragment(user))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -1043,15 +1269,21 @@ def save_auto_sync(request: Request, auto_sync: str = Form("")):
     COROS account is connected."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     conn = get_coros_connection(user["id"])
     if conn is None:
-        request.session["settings_message"] = "Connect your COROS account first."
+        message = "Connect your COROS account first."
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
         return RedirectResponse("/settings", status_code=303)
     set_coros_auto_sync_enabled(user["id"], auto_sync == "on")
-    request.session["settings_message"] = (
+    message = (
         "Auto-sync on - COROS will sync about once an hour."
         if auto_sync == "on" else "Auto-sync off.")
+    if _is_ajax(request):
+        return _json_ok(message, auto_sync_enabled=(auto_sync == "on"))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -1061,10 +1293,12 @@ def save_email_opt_in(request: Request, email_opt_in: str = Form("")):
     checked, so an empty form value means off."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     set_email_opt_in(user["id"], email_opt_in == "on")
-    request.session["settings_message"] = (
-        "Weekly email on." if email_opt_in == "on" else "Weekly email off.")
+    message = "Weekly email on." if email_opt_in == "on" else "Weekly email off."
+    if _is_ajax(request):
+        return _json_ok(message, email_opt_in=(email_opt_in == "on"))
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -1074,12 +1308,19 @@ def send_weekly_email_now(request: Request):
     request, so it sends even when the scheduled weekly email is off."""
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
         subject, _body = send_weekly_email_for_user(user["id"], force=True)
-        request.session["settings_message"] = f"Weekly email sent: {subject}"
+        message = f"Weekly email sent: {subject}"
     except EmailError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message)
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -1087,12 +1328,19 @@ def send_weekly_email_now(request: Request):
 def save_new_password(request: Request, current_password: str = Form(""), new_password: str = Form(""), confirm_password: str = Form("")):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+        return _login_response(request)
     try:
         change_password(user["id"], current_password, new_password, confirm_password)
-        request.session["settings_message"] = "Password changed."
+        message = "Password changed."
     except ValueError as exc:
-        request.session["settings_message"] = str(exc)
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message)
+    request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
 
 
