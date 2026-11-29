@@ -6,11 +6,11 @@ import shutil
 import os
 import secrets
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
@@ -26,6 +26,9 @@ from app.weekly_email import EmailError, send_weekly_email_for_user
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.ultrasignup import get_ultrasignup_results
+from app.units import (UNITS_KM, convert_distance, distance_label,
+                       format_distance, pace_label, pace_s_per_unit,
+                       units_for)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 
@@ -63,14 +66,18 @@ def current_user(request: Request):
     return get_user_by_id(user_id) if user_id else None
 
 
-def _activity_display(a):
+def _activity_display(a, units=UNITS_KM):
     """Add the display strings an activity row needs (pace, NGP, rTSS,
     night-fade quarters). Rows imported before slice 12 (or short runs,
-    or runs with no timestamps) have no quarter data and show "-"."""
-    a["pace"] = format_pace(a["duration_s"], a["distance_km"])
+    or runs with no timestamps) have no quarter data and show "-".
+    Distances and paces are in the requested display units; everything
+    stored (distance_km, NGP seconds per km, rTSS) stays in km."""
+    a["pace"] = format_pace(
+        a["duration_s"], convert_distance(a["distance_km"], units))
+    a["distance_display"] = format_distance(a["distance_km"], units)
     a["hours_display"] = "—" if not a["duration_s"] else f"{round(a['duration_s'] / 3600, 1)} h"
     ngp = a.get("ngp_s_per_km")
-    a["ngp_display"] = format_pace(ngp, 1) if ngp else "—"
+    a["ngp_display"] = format_pace(pace_s_per_unit(ngp, units), 1) if ngp else format_pace(None, 1)
     a["rtss_display"] = f"{a['rtss']:.0f}" if a.get("rtss") is not None else "—"
     dl = a.get("descent_load")
     a["has_descent"] = dl is not None
@@ -78,7 +85,7 @@ def _activity_display(a):
     dv = a.get("descent_vert_m")
     a["descent_vert_display"] = f"{dv:.0f}" if dv is not None else None
     a["quarters"] = [
-        {"ngp_display": format_pace(a.get(f"ngp_q{i}_s_per_km"), 1),
+        {"ngp_display": format_pace(pace_s_per_unit(a.get(f"ngp_q{i}_s_per_km"), units), 1),
          "vert_m": a.get(f"vert_q{i}_m")}
         for i in range(1, 5)
     ]
@@ -100,8 +107,8 @@ def _activity_display(a):
                 q["slow_class"] = ""
     h1 = a.get("ngp_first_half_s_per_km")
     h2 = a.get("ngp_second_half_s_per_km")
-    a["first_half_display"] = format_pace(h1, 1)
-    a["second_half_display"] = format_pace(h2, 1)
+    a["first_half_display"] = format_pace(pace_s_per_unit(h1, units), 1)
+    a["second_half_display"] = format_pace(pace_s_per_unit(h2, units), 1)
     a["fade_pct"] = round((h2 - h1) / h1 * 100, 1) if h1 and h2 else None
     a["fade_start_hour"] = a.get("fade_start_hour")
     stored = a.get("day_chunks")
@@ -126,7 +133,8 @@ def _activity_display(a):
     a["span_days"] = len(chunks)
     first_ngp = next((c["ngp"] for c in chunks if c.get("ngp")), None)
     for c in chunks:
-        c["ngp_display"] = format_pace(c.get("ngp"), 1)
+        c["km_display"] = format_distance(c.get("km"), units)
+        c["ngp_display"] = format_pace(pace_s_per_unit(c.get("ngp"), units), 1)
         c["tss_display"] = f"{c['tss']:.0f}" if c.get("tss") is not None else format_pace(None, 1)
         if first_ngp and c.get("ngp"):
             c["fade_display"] = f"{round((c['ngp'] - first_ngp) / first_ngp * 100, 1)}%"
@@ -135,10 +143,11 @@ def _activity_display(a):
     return a
 
 
-def _race_prediction_context(fitness):
+def _race_prediction_context(fitness, units=UNITS_KM):
     """Display-ready race predictions for the dashboard card, or an
     empty context when nothing is stored yet. Context only: nothing
-    here feeds load, fitness, or fatigue math."""
+    here feeds load, fitness, or fatigue math. Paces are in the
+    requested display units."""
     empty = {"fitness": None, "pred_50k_display": None,
              "pred_50k_pace_display": None, "threshold_display": None,
              "based_on_label": None, "based_on_display": None,
@@ -158,10 +167,12 @@ def _race_prediction_context(fitness):
     return {
         "fitness": fitness,
         "pred_50k_display": format_duration(pred_50k_s),
-        "pred_50k_pace_display": (format_pace(pred_50k_s, 50)
-                                  if pred_50k_s else None),
-        "threshold_display": (format_pace(threshold, 1)
-                              if threshold else None),
+        "pred_50k_pace_display": (format_pace(
+            pred_50k_s, convert_distance(50, units))
+            if pred_50k_s else None),
+        "threshold_display": (format_pace(
+            pace_s_per_unit(threshold, units), 1)
+            if threshold else None),
         "based_on_label": labels.get(based_on),
         "based_on_display": format_duration(source_seconds),
         "pred_5k_display": format_duration(fitness.get("pred_5k_s")),
@@ -178,10 +189,11 @@ def dashboard(request: Request):
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    units = units_for(user)
     acts = get_activities_for_user(user["id"])
-    weekly = weekly_load(acts)
+    weekly = weekly_load(acts, units=units)
     race_date = user.get("race_date")
-    guidance = taper_guidance(acts, race_date) if race_date else None
+    guidance = taper_guidance(acts, race_date, units=units) if race_date else None
     share_token = user.get("share_token")
     share_url = f"{request.base_url}share/{share_token}" if share_token else None
     taper_pct = None
@@ -189,7 +201,8 @@ def dashboard(request: Request):
         taper_pct = round((21 - guidance["days_to_race"]) / 21 * 100)
     threshold_pace = user.get("threshold_pace_s_per_km")
     threshold_pace_display = (
-        format_pace(threshold_pace, 1) if threshold_pace else None
+        format_pace(pace_s_per_unit(threshold_pace, units), 1)
+        if threshold_pace else None
     )
     coros_conn = get_coros_connection(user["id"])
     sleep = sleep_summary(get_sleep_for_user(user["id"]))
@@ -200,11 +213,14 @@ def dashboard(request: Request):
     "user": user,
     "display_name": display_name_for(user),
     "login_name": login_name_for(user),
+    "units": units,
+    "unit_label": distance_label(units),
+    "pace_label": pace_label(units),
     "weekly": weekly,
-    "rolling": rolling_7day(acts),
+    "rolling": rolling_7day(acts, units=units),
     "spikes": detect_spikes(weekly),
-    "back_to_backs": detect_back_to_backs(acts),
-    "activities": [_activity_display(a) for a in acts[-10:][::-1]],
+    "back_to_backs": detect_back_to_backs(acts, units=units),
+    "activities": [_activity_display(a, units=units) for a in acts[-10:][::-1]],
     "race_date": race_date,
     "threshold_pace": threshold_pace,
     "threshold_pace_display": threshold_pace_display,
@@ -217,13 +233,13 @@ def dashboard(request: Request):
     "coros_auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
     "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
     "coros_message": request.session.pop("coros_message", None),
-    "stats": dashboard_stats(acts),
+    "stats": dashboard_stats(acts, units=units),
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
     "taper_pct": taper_pct,
-    "heatmap": weekly_heatmap(acts),
-    "weekly_detail": weekly_detail(acts),
+    "heatmap": weekly_heatmap(acts, units=units),
+    "weekly_detail": weekly_detail(acts, units=units),
     "pmc": pmc(acts),
-    "fade_trend": fade_trend(acts),
+    "fade_trend": fade_trend(acts, units=units),
     "fuel_targets": get_fuel_targets(user["id"]),
     "sleep": sleep,
     "race_prep": race_prep_context(
@@ -233,9 +249,11 @@ def dashboard(request: Request):
     sleep,
     fitness=get_fitness_assessment(user["id"]),
     threshold_pace_s_per_km=threshold_pace,
+    units=units,
 ),
     "descent": descent_load_summary(acts),
-    "race_predictions": _race_prediction_context(get_fitness_assessment(user["id"])),
+    "race_predictions": _race_prediction_context(
+        get_fitness_assessment(user["id"]), units=units),
     "race_plan": race_plan_context(
     get_race_plan(user["id"]), plan_threshold, acts,
     get_fuel_targets(user["id"])),
@@ -261,7 +279,7 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        set_threshold_pace(user["id"], threshold_pace)
+        set_threshold_pace(user["id"], threshold_pace, units_for(user))
     except ValueError:
         pass  # bad pace from the form; leave the saved pace unchanged
     return RedirectResponse("/", status_code=303)
@@ -325,7 +343,6 @@ def race_plan_page(request: Request, q: str = ""):
         "runsignup_error": runsignup_error,
         "plan_message": request.session.pop("plan_message", None),
     })
-
 
 @app.post("/race-plan")
 def save_race_plan_route(request: Request, race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form(""), loops: str = Form(""), goal_time: str = Form("")):
@@ -573,7 +590,8 @@ def activity_detail(request: Request, activity_id: int):
     a = get_activity_by_id(activity_id)
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
-    _activity_display(a)
+    units = units_for(user)
+    _activity_display(a, units=units)
     logs = get_fuel_logs(activity_id)
     targets = get_fuel_targets(user["id"])
     by_hour = {row["hour"]: row for row in logs}
@@ -594,6 +612,9 @@ def activity_detail(request: Request, activity_id: int):
         })
     return templates.TemplateResponse(request, "activity.html", {
         "user": user,
+        "units": units,
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
         "activity": a,
         "fuel_rows": fuel_rows,
         "fuel_targets": targets,
@@ -679,11 +700,15 @@ def activities(request: Request):
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    units = units_for(user)
     acts = get_activities_for_user(user["id"])[::-1]
     for a in acts:
-        _activity_display(a)
+        _activity_display(a, units=units)
     return templates.TemplateResponse(request, "activities.html", {
         "user": user,
+        "units": units,
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
         "activities": acts,
     })
 
@@ -703,7 +728,6 @@ def api_weekly(request: Request):
         "spikes": detect_spikes(weekly),
         "back_to_backs": detect_back_to_backs(acts),
     }
-
 
 @app.get("/share/{token}")
 def shared_profile(request: Request, token: str):
@@ -746,10 +770,14 @@ def search_users_page(request: Request, q: str = ""):
 def public_profile(request: Request, username: str):
     """Public profile page at /u/{username}. No login needed, no email
     shown, nothing editable - the user object is never passed to the
-    template. A profile only exists once the user sets a username."""
+    template. A profile only exists once the user sets a username.
+    Distances and paces render in the PROFILE OWNER's units: it is
+    their page, so their numbers read the way they set them, whoever
+    is looking at it."""
     user = get_user_by_username(username)
     if user is None:
         raise HTTPException(status_code=404, detail="Profile not found")
+    units = units_for(user)
     acts = get_activities_for_user(user["id"])
     viewer = current_user(request)
     is_own = viewer is not None and viewer["id"] == user["id"]
@@ -759,13 +787,21 @@ def public_profile(request: Request, username: str):
                         ultrasignup_url, age_group=ultrasignup_age_group or None)
                     if ultrasignup_url
                     else {"past": [], "upcoming": [], "error": None})
+    profile_name = display_name_for(user)
+    initials = "".join(
+        w[0] for w in profile_name.split() if w)[:2].upper() or "?"
     return templates.TemplateResponse(request, "profile.html", {
-        "profile_name": display_name_for(user),
+        "profile_name": profile_name,
         "profile_username": user.get("username"),
+        "profile_initials": initials,
+        "has_photo": has_profile_photo(user["id"]),
         "member_since": (user.get("created_at") or "")[:10],
-        "stats": dashboard_stats(acts),
+        "units": units,
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
+        "stats": dashboard_stats(acts, units=units),
         "run_count": len(acts),
-        "activities": [_activity_display(a) for a in acts[-10:][::-1]],
+        "activities": [_activity_display(a, units=units) for a in acts[-10:][::-1]],
         "followers": follower_count(user["id"]),
         "following": following_count(user["id"]),
         "is_following": bool(viewer and not is_own and is_following(viewer["id"], user["id"])),
@@ -840,6 +876,8 @@ def settings_page(request: Request):
         "stored_username": username,
         "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
         "stored_ultrasignup_age_group": user.get("ultrasignup_age_group") or "",
+        "units": units_for(user),
+        "has_photo": has_profile_photo(user["id"]),
         "profile_url": f"/u/{username}" if username else None,
         "email_opt_in": bool(user.get("email_opt_in", 1)),
         "coros_connected": coros_conn is not None,
@@ -903,6 +941,79 @@ def save_ultrasignup_age_group(request: Request, ultrasignup_age_group: str = Fo
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/units")
+def save_units(request: Request, units: str = Form("")):
+    """Save the user's display units ('km' or 'mi'). Login required;
+    the route only ever touches the logged-in user's own row. Stored
+    distances stay in km - this only changes how they render."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        saved = set_units(user["id"], units)
+        label = "miles" if units_for(saved) == "mi" else "kilometres"
+        request.session["settings_message"] = (
+            f"Units saved - distances now show in {label}.")
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/photo")
+async def save_profile_photo_route(request: Request, photo: UploadFile):
+    """Upload a profile photo. Login required; the bytes are read into
+    memory and stored as a BLOB on the user's own row - never a file
+    on disk, because the Fly filesystem is ephemeral."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        data = await photo.read()
+        set_profile_photo(user["id"], data)
+        request.session["settings_message"] = "Profile photo saved."
+    except ValueError as exc:
+        request.session["settings_message"] = str(exc)
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/photo/remove")
+def remove_profile_photo_route(request: Request):
+    """Remove the user's profile photo. Login required."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    clear_profile_photo(user["id"])
+    request.session["settings_message"] = "Profile photo removed."
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.get("/u/{username}/photo")
+def public_profile_photo(request: Request, username: str):
+    """A user's profile photo bytes, for the public profile page.
+    404 when the user or the photo does not exist."""
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    data, content_type = get_profile_photo(user["id"])
+    if data is None:
+        raise HTTPException(status_code=404, detail="No photo")
+    return Response(content=data, media_type=content_type)
+
+
+@app.get("/settings/photo")
+def own_profile_photo(request: Request):
+    """The logged-in user's own photo, for the Settings preview.
+    Works even before a username is set (the public /u/.../photo URL
+    needs one). 404 when no photo is set."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    data, content_type = get_profile_photo(user["id"])
+    if data is None:
+        raise HTTPException(status_code=404, detail="No photo")
+    return Response(content=data, media_type=content_type)
 
 
 

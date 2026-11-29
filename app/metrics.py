@@ -6,6 +6,9 @@ import math
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
+from app.units import (UNITS_KM, convert_distance, distance_label,
+                       pace_s_per_unit)
+
 
 def format_pace(duration_s, distance_km):
     """Pace as M:SS per km, or '—' when there is no pace to show
@@ -28,9 +31,11 @@ def _dated(activities):
     return [a for a in activities if a.get("start_time")]
 
 
-def dashboard_stats(activities, today=None):
+def dashboard_stats(activities, today=None, units=UNITS_KM):
     """Headline numbers for the dashboard: this week vs last week,
-    longest run, and all-time totals."""
+    longest run, and all-time totals. The *_km values are in the
+    requested display units (miles when units is 'mi'); the key names
+    stay *_km so callers and templates do not churn."""
     if today is None:
         today = date.today()
     monday = today - timedelta(days=today.weekday())
@@ -49,14 +54,16 @@ def dashboard_stats(activities, today=None):
     change_pct = round((this_week - last_week) / last_week * 100, 1) if last_week > 0 else None
     longest = max(_dated(activities), key=lambda a: a["distance_km"], default=None)
     return {
-        "this_week_km": round(this_week, 1),
-        "last_week_km": round(last_week, 1),
+        "this_week_km": round(convert_distance(this_week, units), 1),
+        "last_week_km": round(convert_distance(last_week, units), 1),
         "change_pct": change_pct,
         "longest_run": (
-            {"km": longest["distance_km"], "date": longest["start_time"][:10]}
+            {"km": round(convert_distance(longest["distance_km"], units), 1),
+             "date": longest["start_time"][:10]}
             if longest else None
         ),
-        "total_km": round(sum(a["distance_km"] for a in activities), 1),
+        "total_km": round(convert_distance(
+            sum(a["distance_km"] for a in activities), units), 1),
         "total_runs": len(activities),
     }
 
@@ -78,12 +85,13 @@ def acwr_gauge(acwr):
             "marker_pct": round(min(max(acwr, 0.0), 2.0) / 2 * 100, 1)}
 
 
-def weekly_heatmap(activities, weeks=16, today=None):
+def weekly_heatmap(activities, weeks=16, today=None, units=UNITS_KM):
     """Daily km grouped into Mon–Sun weeks for a GitHub-style heatmap.
     Returns {"weeks": [[{date, km, level, runs} x7] ...], "max_km": float}.
     Level 0 is a rest day; 1-4 are quartiles of the biggest day.
     runs lists the activities that STARTED that day (a multi-day run
-    counts on its start day only): [{id, km, hours, elev_m}]."""
+    counts on its start day only): [{id, km, hours, elev_m}]. The km
+    values are in the requested display units."""
     activities = _dated(activities)
     if today is None:
         today = date.today()
@@ -96,7 +104,7 @@ def weekly_heatmap(activities, weeks=16, today=None):
         by_date[day] += a["distance_km"]
         runs_by_date[day].append({
             "id": a.get("id"),
-            "km": round(a["distance_km"], 1),
+            "km": round(convert_distance(a["distance_km"], units), 1),
             "hours": round((a.get("duration_s") or 0) / 3600, 1),
             "elev_m": a.get("elev_gain_m"),
         })
@@ -106,21 +114,22 @@ def weekly_heatmap(activities, weeks=16, today=None):
     for _ in range(weeks):
         week = []
         for _ in range(7):
-            km = round(by_date.get(day, 0.0), 1)
+            km = round(convert_distance(by_date.get(day, 0.0), units), 1)
             if km == 0 or max_km == 0:
                 level = 0
             else:
-                ratio = km / max_km
+                ratio = by_date.get(day, 0.0) / max_km
                 level = 1 if ratio <= 0.25 else 2 if ratio <= 0.5 else 3 if ratio <= 0.75 else 4
             week.append({"date": str(day), "km": km, "level": level,
                          "runs": runs_by_date.get(day, [])})
             day += timedelta(days=1)
         out_weeks.append(week)
-    return {"weeks": out_weeks, "max_km": round(max_km, 1)}
+    return {"weeks": out_weeks, "max_km": round(convert_distance(max_km, units), 1)}
 
-def weekly_detail(activities):
+def weekly_detail(activities, units=UNITS_KM):
     """Runs grouped by ISO week, ascending — same order as weekly_load,
-    so the chart's bar index lines up with this list."""
+    so the chart's bar index lines up with this list. The km values
+    are in the requested display units."""
     activities = _dated(activities)
     by_week = defaultdict(list)
     for a in activities:
@@ -129,7 +138,8 @@ def weekly_detail(activities):
         by_week[f"{year}-W{week:02d}"].append(a)
     return [
         {"week": w,
-         "runs": [{"date": a["start_time"][:10], "km": a["distance_km"],
+         "runs": [{"date": a["start_time"][:10],
+                   "km": round(convert_distance(a["distance_km"], units), 1),
                    "hours": round(a["duration_s"] / 3600, 1),
                    "elev_m": a["elev_gain_m"]}
                   for a in sorted(acts, key=lambda x: x["start_time"])]}
@@ -200,10 +210,11 @@ def daily_km_hours(activities):
     return daily
 
 
-def weekly_load(activities):
+def weekly_load(activities, units=UNITS_KM):
     """Group activities by ISO week -> km and hours (time on feet).
     Multi-day races are split across the days they actually span, so
-    a race crossing a week boundary counts in both weeks."""
+    a race crossing a week boundary counts in both weeks. The km
+    values are in the requested display units."""
     weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})
     for day_str, vals in daily_km_hours(activities).items():
         day = date.fromisoformat(day_str)
@@ -212,11 +223,15 @@ def weekly_load(activities):
         weeks[key]["km"] += vals["km"]
         weeks[key]["hours"] += vals["hours"]
     return [
-        {"week": k, "km": round(v["km"], 1), "hours": round(v["hours"], 1)}
+        {"week": k, "km": round(convert_distance(v["km"], units), 1),
+         "hours": round(v["hours"], 1)}
         for k, v in sorted(weeks.items())
     ]
-def detect_back_to_backs(activities, threshold_km=25):
-    """Find pairs of long runs on consecutive days — the bread and butter of ultra training."""
+def detect_back_to_backs(activities, threshold_km=25, units=UNITS_KM):
+    """Find pairs of long runs on consecutive days — the bread and butter of ultra training.
+    The threshold stays in km (it is a load rule, not a display
+    number); the returned day km values are in the requested display
+    units."""
     activities = _dated(activities)
     by_date = defaultdict(list)
     for a in activities:
@@ -234,12 +249,13 @@ def detect_back_to_backs(activities, threshold_km=25):
             pairs.append({
                 "day1": str(long_days[i]),
                 "day2": str(long_days[i + 1]),
-                "day1_km": round(sum(x["distance_km"] for x in by_date[long_days[i]]), 1),
-                "day2_km": round(sum(x["distance_km"] for x in by_date[long_days[i + 1]]), 1),
+                "day1_km": round(convert_distance(sum(x["distance_km"] for x in by_date[long_days[i]]), units), 1),
+                "day2_km": round(convert_distance(sum(x["distance_km"] for x in by_date[long_days[i + 1]]), units), 1),
             })
     return pairs
-def rolling_7day(activities):
-    """For each date, sum km over the trailing 7 days — your workload trend line."""
+def rolling_7day(activities, units=UNITS_KM):
+    """For each date, sum km over the trailing 7 days — your workload trend line.
+    The km values are in the requested display units."""
     activities = _dated(activities)
     by_date = defaultdict(float)
     for a in activities:
@@ -253,7 +269,8 @@ def rolling_7day(activities):
     day = min(by_date)
     while day <= max(by_date):
         window_km = sum(by_date.get(day - timedelta(days=i), 0.0) for i in range(7))
-        result.append({"date": str(day), "km_7day": round(window_km, 1)})
+        result.append({"date": str(day),
+                       "km_7day": round(convert_distance(window_km, units), 1)})
         day += timedelta(days=1)
     return result
 
@@ -300,13 +317,15 @@ def taper_score(activities, race_date):
         "taper_km": round(taper_km, 1),
         "drop_pct": round(drop_pct, 1),
     }
-def taper_guidance(activities, race_date, today=None):
+def taper_guidance(activities, race_date, today=None, units=UNITS_KM):
     """Plain-English taper guidance for the dashboard.
 
     A normal taper lands 40-60% below the build block over the 3 weeks
     before race day. Because the race is usually still ahead, this only
     counts the taper days that have actually happened so far, and compares
     them against the same number of days in the 3 weeks before that.
+    base_km / taper_km are in the requested display units; drop_pct is
+    a ratio, so it is the same in either unit.
     """
     activities = _dated(activities)
     race_day = datetime.fromisoformat(race_date).date()
@@ -339,6 +358,9 @@ def taper_guidance(activities, race_date, today=None):
 
     taper_km = km_between(taper_start, today + timedelta(days=1))
     base_km = km_between(base_start, base_start + timedelta(days=elapsed))
+    # Display units: converting both keeps drop_pct (a ratio) the same.
+    taper_km = convert_distance(taper_km, units)
+    base_km = convert_distance(base_km, units)
 
     if base_km == 0:
         return {"status": "nodata", "days_to_race": days_to_race,
@@ -362,7 +384,6 @@ def taper_guidance(activities, race_date, today=None):
     return {"status": "cut_too_much", "days_to_race": days_to_race,
             "drop_pct": drop_pct, "base_km": round(base_km, 1), "taper_km": round(taper_km, 1),
             "message": prefix + f"Volume is {drop_pct}% below your build block — past the usual 40–60% taper range. Keep a few short, sharp runs in."}
-
 def acute_chronic_ratio(activities, today=None):
     """Acute:chronic workload ratio (ACWR): last 7 days vs the 4-week average.
 
@@ -628,9 +649,10 @@ def fade_columns(points, distance_km, duration_s):
     return cols
 
 
-def fade_trend(activities):
+def fade_trend(activities, units=UNITS_KM):
     """Race-to-race fade trend: long runs with first/second-half NGP,
-    oldest first. Each entry is {date, km, fade_pct}."""
+    oldest first. Each entry is {date, km, fade_pct}; km is in the
+    requested display units."""
     out = []
     for a in _dated(activities):
         h1 = a.get("ngp_first_half_s_per_km")
@@ -639,7 +661,7 @@ def fade_trend(activities):
             continue
         out.append({
             "date": a["start_time"][:10],
-            "km": a["distance_km"],
+            "km": round(convert_distance(a["distance_km"], units), 1),
             "fade_pct": round((h2 - h1) / h1 * 100, 1),
         })
     return sorted(out, key=lambda r: r["date"])
@@ -693,7 +715,6 @@ def descent_load(points):
         load += drop * speed
         vert += drop
     return {"load": round(load, 1), "vert_m": round(vert, 1)}
-
 
 def descent_columns(points):
     """The activity-table columns slice 23 stores, from a parsed run's
@@ -945,7 +966,6 @@ def score_band(score):
     return "good"
 
 
-
 def sleep_summary(rows):
     """Summarize sleep rows for the dashboard card.
 
@@ -1067,9 +1087,9 @@ def _ranges_text(ranges):
             parts.append(f"hours {r['start']}-{r['end']}")
     return ", ".join(parts)
 
-
 def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
-                      fitness=None, threshold_pace_s_per_km=None, today=None):
+                      fitness=None, threshold_pace_s_per_km=None, today=None,
+                      units=UNITS_KM):
     """Race preparation: measured pillars only, never an invented score.
 
     race_date is "YYYY-MM-DD" or None (no race set -> the card shows
@@ -1078,6 +1098,9 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
     fitness assessment row or None. A pillar is flagged only when a
     concrete rule fires: durability fade over 15%, fueling adherence
     under 50%. Elevation, aerobic, and sleep are context numbers only.
+    Distance values (durability run_km, longest_30d_km) and the
+    threshold pace display are in the requested display units; vert
+    stays in metres and CTL/VO2max are unit-free.
     """
     if today is None:
         today = date.today()
@@ -1111,10 +1134,12 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
         "has_long_run": recent is not None,
         "fade_pct": fade_pct,
         "run_date": recent["start_time"][:10] if recent else None,
-        "run_km": recent["distance_km"] if recent else None,
+        "run_km": (round(convert_distance(recent["distance_km"], units), 1)
+                   if recent else None),
         "fade_start_hour": fade_start_hour,
         "flagged": fade_pct is not None and fade_pct > FADE_FLAG_PCT,
-        "longest_30d_km": longest_30["distance_km"] if longest_30 else None,
+        "longest_30d_km": (round(convert_distance(longest_30["distance_km"], units), 1)
+                           if longest_30 else None),
         "longest_30d_date": longest_30["start_time"][:10] if longest_30 else None,
     }
 
@@ -1174,7 +1199,9 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
         "ctl": chart["ctl"] if chart else None,
         "ctl_7d_ago": ctl_7d_ago,
         "vo2max": fitness.get("vo2max"),
-        "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
+        "threshold_pace_display": (
+            format_pace(pace_s_per_unit(threshold, units), 1)
+            if threshold else None),
     }
 
     # Sleep: 7-day average, context only (never feeds any score).
@@ -1190,13 +1217,15 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
         if durability["fade_start_hour"]:
             recommendations.append(
                 f"Fade was {durability['fade_pct']}% on your "
-                f"{durability['run_km']} km run ({durability['run_date']}) "
+                f"{durability['run_km']} {distance_label(units)} run "
+                f"({durability['run_date']}) "
                 f"- it started around hour {durability['fade_start_hour']}. "
                 "Hold your pace later into your next long run.")
         else:
             recommendations.append(
                 f"Fade was {durability['fade_pct']}% on your "
-                f"{durability['run_km']} km run ({durability['run_date']}). "
+                f"{durability['run_km']} {distance_label(units)} run "
+                f"({durability['run_date']}). "
                 "Hold your pace later into your next long run.")
     if fueling["flagged"]:
         if fueling["missed_text"]:

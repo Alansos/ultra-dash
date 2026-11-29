@@ -1,3 +1,4 @@
+
 """SQLite storage for parsed activities. Plain sqlite3, no ORM."""
 
 import sqlite3
@@ -62,6 +63,8 @@ def init_db():
     _migrate_race_plans()
     _migrate_users_ultrasignup_url()
     _migrate_users_ultrasignup_age_group()
+    _migrate_users_profile_photo()
+    _migrate_users_units()
 
 
 def _migrate_users_display_name():
@@ -92,6 +95,35 @@ def _migrate_users_ultrasignup_age_group():
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
     if "ultrasignup_age_group" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN ultrasignup_age_group TEXT")
+        conn.commit()
+    conn.close()
+
+
+def _migrate_users_profile_photo():
+    """Add the profile photo columns to a pre-existing users table.
+    The photo lives as a BLOB in the DB (the Fly filesystem is
+    ephemeral, so the DB is the durable store): photo is the image
+    bytes, photo_content_type its MIME type. NULL photo means no
+    photo set yet."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "photo" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN photo BLOB")
+    if "photo_content_type" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN photo_content_type TEXT")
+    conn.commit()
+    conn.close()
+
+
+def _migrate_users_units():
+    """Add the display-units column to a pre-existing users table.
+    'km' (default) or 'mi'. NULL means km - the column predates this
+    slice for every existing user, and km is what they already see."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "units" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN units TEXT NOT NULL DEFAULT 'km'")
         conn.commit()
     conn.close()
 

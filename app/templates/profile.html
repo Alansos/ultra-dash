@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
+{% if has_photo %}
+<img class="profile-photo" src="/u/{{ profile_username }}/photo" alt="Profile photo of {{ profile_name }}">
+{% else %}
+<div class="profile-initials" aria-hidden="true">{{ profile_initials }}</div>
+{% endif %}
 <h1>{{ profile_name }}</h1>
 <p class="muted">@{{ profile_username }}{% if member_since %} · Member since {{ member_since }}{% endif %}</p>
 <p class="muted">{{ followers }} follower{{ 's' if followers != 1 else '' }} · {{ following }} following</p>
@@ -15,10 +20,10 @@
   </form>
 {% endif %}
 <div class="stats">
-  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div></div>
-  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} km</div></div>
-  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{{ stats.longest_run.km if stats.longest_run else '—' }} km</div></div>
-  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} km</div><div class="muted">{{ run_count }} runs</div></div>
+  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} {{ unit_label }}</div></div>
+  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} {{ unit_label }}</div></div>
+  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{{ stats.longest_run.km if stats.longest_run else '—' }} {{ unit_label }}</div></div>
+  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} {{ unit_label }}</div><div class="muted">{{ run_count }} runs</div></div>
 </div>
 {% if following_list %}
 <div class="card">
@@ -60,7 +65,7 @@
   <table>
     <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th></tr>
     {% for a in activities %}
-    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td></tr>
+    <tr><td>{{ a.start_time[:10] if a.start_time else '—' }}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td></tr>
     {% endfor %}
   </table>
   {% else %}

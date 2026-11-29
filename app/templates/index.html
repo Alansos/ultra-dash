@@ -17,10 +17,10 @@
 {% if user %}<p class="muted">Logged in as {{ login_name }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
 
 <div class="stats">
-  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} km</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
-  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} km</div></div>
-  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{% if stats.longest_run %}{{ stats.longest_run.km }} km{% else %}—{% endif %}</div><div class="muted">{% if stats.longest_run %}{{ stats.longest_run.date }}{% endif %}</div></div>
-  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} km</div><div class="muted">{{ stats.total_runs }} runs</div></div>
+  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} {{ unit_label }}</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} {{ unit_label }}</div></div>
+  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{% if stats.longest_run %}{{ stats.longest_run.km }} {{ unit_label }}{% else %}—{% endif %}</div><div class="muted">{% if stats.longest_run %}{{ stats.longest_run.date }}{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} {{ unit_label }}</div><div class="muted">{{ stats.total_runs }} runs</div></div>
 </div>
 
 <div class="card">
@@ -66,11 +66,11 @@
   {% if race_predictions.fitness %}
     {% if race_predictions.pred_50k_display %}
     <p class="big-num">{{ race_predictions.pred_50k_display }}</p>
-    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} /km</p>
+    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} {{ pace_label }}</p>
     {% else %}
     <p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
     {% endif %}
-    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} /km{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
+    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} {{ pace_label }}{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
     <p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
     {% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
   {% else %}
@@ -85,11 +85,11 @@
     {% else %}
     <p class="muted">Race day has passed — set your next race date.</p>
     {% endif %}
-    <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} km run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
-    {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} km on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
+    <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} {{ unit_label }} run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
+    {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} {{ unit_label }} on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
     <p><strong>Fueling</strong> — {% if race_prep.fueling.state == 'logged' %}{{ race_prep.fueling.hit_hours }} of {{ race_prep.fueling.total_hours }} long-run hours hit the carb target ({{ race_prep.fueling.adherence_pct }}%){% if race_prep.fueling.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.fueling.state == 'no_logs' %}no fuel logged on your long runs{% else %}no long runs yet — fueling is scored on runs over 50 km or 6 hours{% endif %}</p>
     <p><strong>Elevation</strong> — {{ race_prep.elevation.vert_4w_m }} m climbed in the last 4 weeks{% if race_prep.elevation.change_pct is not none %} ({{ race_prep.elevation.change_pct }}% vs the 4 weeks before){% endif %}</p>
-    <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} /km{% endif %}</p>
+    <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} {{ pace_label }}{% endif %}</p>
     <p><strong>Sleep</strong> — {% if race_prep.sleep.avg_7d_display %}7-day average {{ race_prep.sleep.avg_7d_display }} over {{ race_prep.sleep.nights_7d }} night{{ 's' if race_prep.sleep.nights_7d != 1 else '' }}{% else %}no sleep data yet{% endif %} · context only, it never changes your load numbers.</p>
     <p><strong>Priority</strong></p>
     {% for r in race_prep.recommendations %}<p class="{{ 'good' if race_prep.all_clear else 'flag' }}">{{ r }}</p>{% endfor %}
@@ -133,7 +133,7 @@
     {% endif %}
     <p class="{{ 'good' if guidance.status == 'on_track' else 'flag' if guidance.status in ['cut_more', 'cut_too_much'] else 'muted' }}">{{ guidance.message }}</p>
     {% if guidance.drop_pct is not none %}
-    <p class="muted">Build block: {{ guidance.base_km }} km · Taper so far: {{ guidance.taper_km }} km · Drop: {{ guidance.drop_pct }}%</p>
+    <p class="muted">Build block: {{ guidance.base_km }} {{ unit_label }} · Taper so far: {{ guidance.taper_km }} {{ unit_label }} · Drop: {{ guidance.drop_pct }}%</p>
     {% endif %}
   {% elif race_date %}
     <p class="muted">No taper guidance yet.</p>
@@ -145,12 +145,12 @@
 <div class="card">
   <h2>Threshold pace</h2>
   <form action="/threshold-pace" method="post">
-    <label for="threshold_pace">Threshold pace (min/km)</label>
+    <label for="threshold_pace">Threshold pace (min{{ pace_label }})</label>
     <input type="text" id="threshold_pace" name="threshold_pace" value="{{ threshold_pace_display or '' }}" placeholder="4:30" inputmode="numeric">
     <button type="submit">Save</button>
   </form>
   {% if threshold_pace_display %}
-    <p class="muted">Current threshold: <strong>{{ threshold_pace_display }} /km</strong> — this powers your Training Stress Score, fitness, fatigue and form (coming next).</p>
+    <p class="muted">Current threshold: <strong>{{ threshold_pace_display }} {{ pace_label }}</strong> — this powers your Training Stress Score, fitness, fatigue and form (coming next).</p>
   {% else %}
     <p class="muted">Set your threshold pace — roughly your fastest pace you can hold for about an hour, or your 10K race pace. It powers your Training Stress Score, fitness, fatigue and form (coming next). Leave blank and save to clear it.</p>
   {% endif %}
@@ -187,7 +187,7 @@
     <p class="muted">Second-half vs first-half NGP on your long runs — lower is better.</p>
     <canvas id="fadeChart"></canvas>
     {% for r in fade_trend %}
-    <p>{{ r.date }} — {{ r.km }} km · fade {{ r.fade_pct }}%</p>
+    <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · fade {{ r.fade_pct }}%</p>
     {% endfor %}
     <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
   {% else %}
@@ -238,7 +238,7 @@
     {% for week in heatmap.weeks %}
     <div class="heat-col">
       {% for d in week %}
-      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} km" data-date="{{ d.date }}" onclick="showDay('{{ d.date }}')"></div>
+      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} {{ unit_label }}" data-date="{{ d.date }}" onclick="showDay('{{ d.date }}')"></div>
       {% endfor %}
     </div>
     {% endfor %}
@@ -257,17 +257,17 @@
 </div>
 
 <div class="card">
-  <h2>7-day rolling km</h2>
+  <h2>7-day rolling {{ unit_label }}</h2>
   <canvas id="rollingChart"></canvas>
 </div>
 
 <div class="card">
   <h2>Flags</h2>
   {% if spikes %}
-    {% for s in spikes %}<p class="flag">{{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} km)</p>{% endfor %}
+    {% for s in spikes %}<p class="flag">{{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} {{ unit_label }})</p>{% endfor %}
   {% else %}<p class="good">No workload spikes detected.</p>{% endif %}
   {% if back_to_backs %}
-    {% for b in back_to_backs %}<p class="good">Back-to-back: {{ b.day1 }} ({{ b.day1_km }} km) + {{ b.day2 }} ({{ b.day2_km }} km)</p>{% endfor %}
+    {% for b in back_to_backs %}<p class="good">Back-to-back: {{ b.day1 }} ({{ b.day1_km }} {{ unit_label }}) + {{ b.day2 }} ({{ b.day2_km }} {{ unit_label }})</p>{% endfor %}
   {% else %}<p class="muted">No back-to-backs detected yet.</p>{% endif %}
 </div>
 
@@ -276,7 +276,7 @@
   <table>
     <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th><th>NGP</th><th>rTSS</th></tr>
     {% for a in activities %}
-    <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a></td><td>{{ a.distance_km }} km</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} /km</td><td>{{ a.rtss_display }}</td></tr>
+    <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a></td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td>{{ a.rtss_display }}</td></tr>
     {% endfor %}
   </table>
   <p><a href="/activities">See all activities →</a></p>
@@ -296,11 +296,12 @@ const weeklyDetail = {{ weekly_detail | tojson }};
 const heatmapData = {{ heatmap | tojson }};
 const pmcSeries = {{ pmc.series | tojson if pmc else '[]' }};
 const fadeTrend = {{ fade_trend | tojson }};
+const unitLabel = "{{ unit_label }}";
 
 function showWeek(i) {
   const w = weeklyDetail[i];
   if (!w) return;
-  const rows = w.runs.map(r => `<p>${r.date} — ${r.km} km · ${r.hours} h · ${r.elev_m} m</p>`).join('');
+  const rows = w.runs.map(r => `<p>${r.date} — ${r.km} ${unitLabel} · ${r.hours} h · ${r.elev_m} m</p>`).join('');
   document.getElementById('weekDetail').innerHTML = `<h3>${w.week}</h3>` + rows;
 }
 
@@ -317,8 +318,8 @@ function showDay(dateStr) {
     detail.innerHTML = `<h3>${dateStr}</h3><p>Rest day — no runs logged.</p>`;
     return;
   }
-  const rows = day.runs.map(r => `<p><a href="/activities/${r.id}">${r.km} km · ${r.hours} h · ${r.elev_m} m</a></p>`).join('');
-  detail.innerHTML = `<h3>${dateStr} — ${day.km} km</h3>` + rows;
+  const rows = day.runs.map(r => `<p><a href="/activities/${r.id}">${r.km} ${unitLabel} · ${r.hours} h · ${r.elev_m} m</a></p>`).join('');
+  detail.innerHTML = `<h3>${dateStr} — ${day.km} ${unitLabel}</h3>` + rows;
 }
 
 new Chart(document.getElementById('weeklyChart'), {

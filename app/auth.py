@@ -15,6 +15,7 @@ from app.ultrasignup import (
     validate_ultrasignup_age_group,
     validate_ultrasignup_url,
 )
+from app.units import UNITS_KM, MI_TO_KM, validate_units
 
 
 def hash_password(password: str) -> str:
@@ -53,7 +54,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -69,10 +70,10 @@ def get_user_by_email(email: str):
     return dict(row) if row else None
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, created_at) or None."""
+    """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, units, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE id = ?", (user_id,)
+       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -171,7 +172,7 @@ def get_user_by_username(username: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, display_name, username, race_date, ultrasignup_url, ultrasignup_age_group, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
+        "SELECT id, email, display_name, username, race_date, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
     ).fetchone()
     conn.close()
     return dict(row) if row else None
@@ -282,6 +283,106 @@ def set_ultrasignup_age_group(user_id: int, value: str):
     return get_user_by_id(user_id)
 
 
+MAX_PHOTO_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def _sniff_photo_type(data: bytes):
+    """The image type from the file's magic bytes, or None when the
+    bytes are not a JPEG, PNG, GIF, or WebP. The sniff is the
+    authority, not the client-declared content type - a text file
+    renamed .png is still rejected."""
+    if not data:
+        return None
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def set_profile_photo(user_id: int, data: bytes):
+    """Save the user's profile photo (bytes + sniffed content type).
+    Raises ValueError on empty data, a file over 2 MB, or bytes that
+    are not a JPEG, PNG, GIF, or WebP; the saved photo is left
+    unchanged. Returns the updated user, or None if the user doesn't
+    exist."""
+    if not data:
+        raise ValueError("Choose a photo file first.")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise ValueError("Photo must be 2 MB or smaller.")
+    content_type = _sniff_photo_type(data)
+    if content_type is None:
+        raise ValueError(
+            "That file is not a photo - use a JPEG, PNG, WebP, or GIF.")
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET photo = ?, photo_content_type = ? WHERE id = ?",
+        (data, content_type, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+def clear_profile_photo(user_id: int):
+    """Remove the user's profile photo (back to the no-photo state).
+    Returns the updated user, or None if the user doesn't exist."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET photo = NULL, photo_content_type = NULL "
+        "WHERE id = ?",
+        (user_id,),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+def get_profile_photo(user_id: int):
+    """The user's photo as (bytes, content_type), or (None, None)
+    when no photo is set."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT photo, photo_content_type FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    if row is None or row["photo"] is None:
+        return None, None
+    return bytes(row["photo"]), row["photo_content_type"]
+
+
+def has_profile_photo(user_id: int):
+    """Whether the user has a photo set (without reading the bytes)."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT photo IS NOT NULL AS has_photo FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    return bool(row and row["has_photo"])
+
+
+def set_units(user_id: int, value: str):
+    """Save the user's display units ('km' or 'mi'). Empty string
+    clears back to the default 'km'. Raises ValueError on anything
+    else; the saved value is left unchanged. Returns the updated
+    user, or None if the user doesn't exist."""
+    units = validate_units(value)
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET units = ? WHERE id = ?",
+        (units, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
 
 def change_password(user_id: int, current_password: str, new_password: str,
                     confirm_password: str):
@@ -336,17 +437,21 @@ def set_race_date(user_id: int, race_date: str):
     return get_user_by_id(user_id)
 
 
-def parse_threshold_pace(value: str):
+def parse_threshold_pace(value: str, units: str = UNITS_KM):
     """Parse a threshold pace into seconds per km, or None for empty input.
 
     Accepts 'M:SS' (e.g. '4:30') or plain seconds (e.g. '270'). A trailing
-    '/km' is stripped. Raises ValueError on bad input or a pace outside
-    2:00–15:00 per km.
+    '/km' or '/mi' is stripped. The input is read in the given display
+    units and converted to seconds per km, so a pace typed as min/mi
+    saves as the same effort in s/km. Raises ValueError on bad input
+    or a pace outside 2:00-15:00 per km.
     """
     value = (value or "").strip()
     if not value:
         return None
     if value.lower().endswith("/km"):
+        value = value[:-3].strip()
+    elif value.lower().endswith("/mi"):
         value = value[:-3].strip()
     if ":" in value:
         parts = value.split(":")
@@ -354,26 +459,29 @@ def parse_threshold_pace(value: str):
             raise ValueError(f"bad pace: {value!r}")
         minutes, seconds = parts
         try:
-            seconds_per_km = float(minutes) * 60 + float(seconds)
+            seconds_per_unit = float(minutes) * 60 + float(seconds)
         except ValueError:
             raise ValueError(f"bad pace: {value!r}")
         if float(seconds) >= 60:
             raise ValueError(f"bad pace: {value!r}")
     else:
         try:
-            seconds_per_km = float(value)
+            seconds_per_unit = float(value)
         except ValueError:
             raise ValueError(f"bad pace: {value!r}")
+    seconds_per_km = (seconds_per_unit if units == UNITS_KM
+                      else seconds_per_unit / MI_TO_KM)
     if not 120 <= seconds_per_km <= 900:
         raise ValueError(f"pace out of range (2:00-15:00/km): {value!r}")
     return seconds_per_km
 
 
-def set_threshold_pace(user_id: int, value: str):
-    """Save the user's threshold pace (M:SS per km). Empty string clears it.
-    Returns the updated user, or None if the user doesn't exist.
-    Raises ValueError on a bad pace; the saved value is left unchanged."""
-    seconds_per_km = parse_threshold_pace(value)
+def set_threshold_pace(user_id: int, value: str, units: str = UNITS_KM):
+    """Save the user's threshold pace (M:SS in the display units).
+    Empty string clears it. Returns the updated user, or None if the
+    user doesn't exist. Raises ValueError on a bad pace; the saved
+    value is left unchanged."""
+    seconds_per_km = parse_threshold_pace(value, units)
     conn = get_connection()
     conn.execute(
         "UPDATE users SET threshold_pace_s_per_km = ? WHERE id = ?",
