@@ -7,7 +7,8 @@
 {% endif %}
 <h1>{{ profile_name }}</h1>
 <p class="muted">@{{ profile_username }}{% if member_since %} · Member since {{ member_since }}{% endif %}</p>
-<p class="muted"><span id="follower-count">{{ followers }} follower{{ 's' if followers != 1 else '' }}</span> · <span id="following-count">{{ following }} following</span></p>
+{% if profile_bio %}<p>{{ profile_bio }}</p>{% endif %}
+<p class="muted"><a href="/u/{{ profile_username }}/followers"><span id="follower-count">{{ followers }} follower{{ 's' if followers != 1 else '' }}</span></a> · <a href="/u/{{ profile_username }}/following"><span id="following-count">{{ following }} following</span></a></p>
 {% if is_own %}
   <p><a class="btn" href="/settings">Edit profile</a></p>
 {% elif is_following %}

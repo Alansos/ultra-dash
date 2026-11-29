@@ -73,7 +73,7 @@ def get_user_by_id(user_id: int):
     """Return the user (id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, units, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-      "SELECT id, email, display_name, username, email_opt_in, email_verified, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -164,6 +164,30 @@ def set_display_name(user_id: int, value: str):
     return get_user_by_id(user_id)
 
 
+MAX_BIO_LEN = 280
+
+
+def set_bio(user_id: int, value: str):
+    """Save the user's profile bio. Empty or whitespace-only clears
+    it back to NULL (no bio on the profile). Raises ValueError when
+    the bio is too long. Returns the updated user, or None if the
+    user doesn't exist."""
+    bio = (value or "").strip()
+    if len(bio) > MAX_BIO_LEN:
+        raise ValueError(
+            f"bio must be {MAX_BIO_LEN} characters or fewer"
+        )
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET bio = ? WHERE id = ?",
+        (bio or None, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+
+
 def get_user_by_username(username: str):
     """Return the public profile user (no password hash, no share token)
     for a username, or None. Case-insensitive; usernames are stored
@@ -172,7 +196,7 @@ def get_user_by_username(username: str):
         return None
     conn = get_connection()
     row = conn.execute(
-        "SELECT id, email, display_name, username, race_date, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
+        "SELECT id, email, display_name, bio, username, race_date, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE LOWER(username) = LOWER(?)", (username.strip(),)
     ).fetchone()
     conn.close()
     return dict(row) if row else None

@@ -36,6 +36,19 @@
 <p class="muted">Only needed if someone shares your name on UltraSignup — it picks your age-group block, e.g. M21. Leave blank otherwise.</p>
 
 </div>
+
+<div class="card">
+  <h2>Bio</h2>
+  <form action="/settings/bio" method="post" data-ajax>
+    <label for="bio">Bio</label>
+    <textarea id="bio" name="bio" maxlength="280" rows="3" placeholder="A few words about you.">{{ stored_bio }}</textarea>
+    <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  <p class="muted">Shown under your name on your public profile. Up to 280 characters — leave blank to remove it.</p>
+</div>
+
+
 {% include "_photo_card.html" %}
 <div class="card">
   <h2>Units</h2>

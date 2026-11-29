@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
@@ -21,7 +21,7 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
@@ -1024,6 +1024,7 @@ def public_profile(request: Request, username: str):
     return templates.TemplateResponse(request, "profile.html", {
         "profile_name": profile_name,
         "profile_username": user.get("username"),
+        "profile_bio": user.get("bio") or "",
         "profile_initials": initials,
         "has_photo": has_profile_photo(user["id"]),
         "member_since": (user.get("created_at") or "")[:10],
@@ -1043,6 +1044,36 @@ def public_profile(request: Request, username: str):
         "ultrasignup_upcoming": ultrasignup["upcoming"],
         "ultrasignup_error": ultrasignup["error"],
     })
+
+
+def _follow_list_page(request: Request, username: str, kind: str):
+    """One shared handler for the two public follow lists: kind is
+    "followers" or "following". No login needed, same as the profile
+    itself; unknown username 404s."""
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    users = (get_followers(user["id"]) if kind == "followers"
+             else get_following(user["id"]))
+    return templates.TemplateResponse(request, "follow_list.html", {
+        "profile_name": display_name_for(user),
+        "profile_username": user.get("username"),
+        "kind": kind,
+        "users": users,
+    })
+
+
+@app.get("/u/{username}/followers")
+def followers_list(request: Request, username: str):
+    """Public list of the users who follow this profile."""
+    return _follow_list_page(request, username, "followers")
+
+
+@app.get("/u/{username}/following")
+def following_list(request: Request, username: str):
+    """Public list of the users this profile follows."""
+    return _follow_list_page(request, username, "following")
+
 
 
 @app.post("/u/{username}/follow")
@@ -1127,6 +1158,7 @@ def settings_page(request: Request):
         "user": user,
         "display_name": display_name_for(user),
         "stored_display_name": user.get("display_name") or "",
+        "stored_bio": user.get("bio") or "",
         "stored_username": username,
         "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
         "stored_ultrasignup_age_group": user.get("ultrasignup_age_group") or "",
@@ -1159,6 +1191,27 @@ def save_display_name(request: Request, display_name: str = Form("")):
         return _json_ok(message, display_name=display_name_for(updated))
     request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/bio")
+def save_bio(request: Request, bio: str = Form("")):
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    try:
+        updated = set_bio(user["id"], bio)
+        message = "Bio saved."
+    except ValueError as exc:
+        message = str(exc)
+        if _is_ajax(request):
+            return _json_error(message)
+        request.session["settings_message"] = message
+        return RedirectResponse("/settings", status_code=303)
+    if _is_ajax(request):
+        return _json_ok(message, bio=updated.get("bio") or "")
+    request.session["settings_message"] = message
+    return RedirectResponse("/settings", status_code=303)
+
 
 
 @app.post("/settings/username")

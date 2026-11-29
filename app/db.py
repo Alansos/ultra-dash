@@ -69,6 +69,7 @@ def init_db():
     _migrate_users_email_verified()
     _migrate_email_tokens()
     _migrate_users_onboarding_dismissed()
+    _migrate_users_bio()
 
 
 
@@ -81,6 +82,18 @@ def _migrate_users_display_name():
         conn.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
         conn.commit()
     conn.close()
+
+def _migrate_users_bio():
+    """Add the bio column to a pre-existing users table.
+    NULL means no bio set - nothing shows on the profile."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "bio" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN bio TEXT")
+        conn.commit()
+    conn.close()
+
+
 
 def _migrate_users_ultrasignup_url():
     """Add the ultrasignup_url column to a pre-existing users table.
@@ -581,6 +594,19 @@ def get_following(user_id):
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+def get_followers(user_id):
+    """The users who follow this user, as [{id, display_name, username}]."""
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT u.id, u.display_name, u.username FROM users u
+           JOIN follows f ON f.follower_id = u.id
+           WHERE f.followed_id = ? ORDER BY u.username""",
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 
 
 def _migrate_users_email_opt_in():
