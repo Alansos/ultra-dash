@@ -1,0 +1,253 @@
+"""Tests for slice 34: shareable race-recap image.
+
+One tap on an activity page produces a 1080x1350 PNG: the run's own
+GPS trace as a volt-lime route, the distance as the big anchor number,
+and the quiet stats (time, NGP, vert, rTSS, night fade on long runs).
+A transparent variant (style=transparent) has no background at all,
+for overlaying on photos or video.
+"""
+
+import io
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+import app.db as db
+import app.main as main_module
+from app.auth import get_user_by_email
+from app.gpx_parser import parse_gpx
+from app.main import app
+from app.metrics import (day_chunks_json, descent_columns, fade_columns,
+                         normalized_graded_pace, rtss)
+from app.share_image import FADE_BAND, ROUTE_BOX
+
+VOLT = (190, 242, 100)
+BG = (14, 14, 14)
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """Point the app at a throwaway SQLite file and start fresh, with
+    uploads going to a throwaway dir too."""
+    db.DB_PATH = tmp_path / "test.db"
+    db.init_db()
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setattr(main_module, "UPLOAD_DIR", uploads)
+    return TestClient(app)
+
+
+def _register(client, email="alan@test.com", password="password123"):
+    client.post("/register", data={"email": email, "password": password})
+    return get_user_by_email(email)
+
+
+def _gpx_text(points):
+    """A minimal GPX string. points are (lat, lon, ele, iso_time)."""
+    trkpts = "".join(
+        f'<trkpt lat="{lat}" lon="{lon}"><ele>{ele}</ele>'
+        f"<time>{t}</time></trkpt>"
+        for lat, lon, ele, t in points
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<gpx version="1.1" creator="test"><trk><trkseg>{trkpts}'
+        "</trkseg></trk></gpx>"
+    )
+
+
+def _loop_points(long_run):
+    """18 points around a square loop near 41.75, -88.25. The long
+    version spans ~7.8 h (slow second half, so fade is real); the
+    short version spans 34 minutes."""
+    base_lat, base_lon = 41.75, -88.25
+    step = 0.002
+    # Square loop: 5 points per side, closing back at the start.
+    offsets = []
+    for i in range(5):
+        offsets.append((0.0, i * step))
+    for i in range(1, 5):
+        offsets.append((i * step, 4 * step))
+    for i in range(1, 5):
+        offsets.append((4 * step, (4 - i) * step))
+    for i in range(1, 5):
+        offsets.append(((4 - i) * step, 0.0))
+    offsets.append((0.0, 0.0))
+    start = datetime(2026, 9, 27, 6, 0, 0, tzinfo=timezone.utc)
+    points = []
+    elapsed = 0
+    for i, (dlat, dlon) in enumerate(offsets):
+        if i > 0:
+            # Slow second half: 5 min gaps, then 60 min gaps.
+            elapsed += 5 if (long_run and i <= 10) or not long_run else 60
+            if not long_run:
+                elapsed = i * 2
+        points.append((
+            base_lat + dlat,
+            base_lon + dlon,
+            100 + (i % 5) * 10,
+            (start + timedelta(minutes=elapsed)).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"),
+        ))
+    return points
+
+
+def _seed_run(client, user_id, filename, long_run):
+    """Write a GPX file to uploads, parse + enrich it the way the
+    upload route does, and insert the activity. Returns the row."""
+    uploads = main_module.UPLOAD_DIR
+    path = uploads / filename
+    path.write_text(_gpx_text(_loop_points(long_run)), encoding="utf-8")
+    parsed = parse_gpx(str(path))
+    parsed["ngp_s_per_km"] = normalized_graded_pace(parsed["points"])
+    parsed["rtss"] = rtss(parsed["duration_s"], parsed["ngp_s_per_km"], None)
+    parsed.update(fade_columns(
+        parsed["points"], parsed["distance_km"], parsed["duration_s"]))
+    parsed.update(descent_columns(parsed["points"]))
+    parsed["day_chunks"] = day_chunks_json(
+        parsed["points"], parsed["start_time"], None)
+    db.insert_activity(filename, parsed, user_id)
+    rows = [a for a in db.get_activities_for_user(user_id)
+            if a["filename"] == filename]
+    return rows[0]
+
+
+def _png(response):
+    img = Image.open(io.BytesIO(response.content))
+    img.load()
+    return img
+
+
+def _count_volt_pixels(img, box):
+    """Pixels close to volt lime inside box (the drawn route)."""
+    region = img.convert("RGB").crop(box)
+    count = 0
+    for r, g, b in region.get_flattened_data():
+        if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120:
+            count += 1
+    return count
+
+
+def _count_non_bg_pixels(img, box):
+    """Pixels that are not the dark-card background inside box."""
+    region = img.convert("RGB").crop(box)
+    return sum(1 for px in region.get_flattened_data() if px != BG)
+
+
+def test_dark_card_is_png_1080x1350(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    assert r.status_code == 200
+    assert "image/png" in r.headers["content-type"]
+    assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    img = _png(r)
+    assert img.size == (1080, 1350)
+    assert img.mode == "RGB"
+    assert img.getpixel((0, 0)) == BG
+
+
+def test_dark_card_draws_route(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    img = _png(r)
+    assert _count_volt_pixels(img, ROUTE_BOX) > 1000
+
+
+def test_stats_only_card_when_file_missing(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    (main_module.UPLOAD_DIR / "short.gpx").unlink()
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    assert r.status_code == 200
+    img = _png(r)
+    assert img.size == (1080, 1350)
+    assert _count_volt_pixels(img, ROUTE_BOX) == 0
+
+
+def test_transparent_variant(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(
+        f"/activities/{run['id']}/share-image.png?style=transparent")
+    assert r.status_code == 200
+    assert "image/png" in r.headers["content-type"]
+    img = _png(r)
+    assert img.size == (1080, 1350)
+    assert img.mode == "RGBA"
+    for corner in [(0, 0), (1079, 0), (0, 1349), (1079, 1349)]:
+        assert img.getpixel(corner)[3] == 0
+    # The route is still drawn (opaque volt pixels in the route box).
+    region = img.crop(ROUTE_BOX)
+    volt = 0
+    for px in region.get_flattened_data():
+        if px[3] > 0 and 170 <= px[0] <= 210 and px[1] >= 220:
+            volt += 1
+    assert volt > 1000
+    # And the header text is drawn (opaque pixels in the header band).
+    header = img.crop((0, 0, 1080, 150))
+    assert sum(1 for px in header.get_flattened_data() if px[3] > 0) > 100
+
+
+def test_unknown_style_falls_back_to_dark(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png?style=banana")
+    assert r.status_code == 200
+    img = _png(r)
+    assert img.mode == "RGB"
+    assert img.getpixel((0, 0)) == BG
+
+
+def test_unknown_activity_404(client):
+    _register(client)
+    r = client.get("/activities/999/share-image.png")
+    assert r.status_code == 404
+
+
+def test_other_users_activity_404(client):
+    alan = _register(client)
+    bob = _register(client, email="bob@test.com")
+    run = _seed_run(client, bob["id"], "bob.gpx", long_run=False)
+    client.post("/login", data={"email": "alan@test.com",
+                                "password": "password123"})
+    assert alan["id"] != bob["id"]
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    assert r.status_code == 404
+
+
+def test_logged_out_redirects_to_login(client):
+    anon = TestClient(app)
+    r = anon.get("/activities/1/share-image.png", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+
+
+def test_fade_shown_on_long_run(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "long.gpx", long_run=True)
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    assert r.status_code == 200
+    img = _png(r)
+    assert _count_non_bg_pixels(img, FADE_BAND) > 1000
+
+
+def test_fade_absent_on_short_run(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    assert r.status_code == 200
+    img = _png(r)
+    assert _count_non_bg_pixels(img, FADE_BAND) == 0
+
+
+def test_activity_page_has_share_links(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}")
+    assert r.status_code == 200
+    assert f"/activities/{run['id']}/share-image.png" in r.text
+    assert "style=transparent" in r.text

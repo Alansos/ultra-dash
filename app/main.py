@@ -28,6 +28,7 @@ from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to
 from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
+from app.share_image import extract_route_points, render_share_image
 from app.ultrasignup import get_ultrasignup_results
 from app.units import (UNITS_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
@@ -815,6 +816,29 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
     })
+
+@app.get("/activities/{activity_id}/share-image.png")
+def activity_share_image(request: Request, activity_id: int, style: str = "dark"):
+    """A shareable PNG recap of one run: the GPS route as a volt line
+    on dark, with distance, time, NGP, vert, rTSS, and night fade for
+    long runs. style=transparent gives the same card with no
+    background, for overlaying on photos or video; any other style
+    value falls back to the dark card. Login required; 404 for
+    unknown runs or runs that belong to someone else."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    units = units_for(user)
+    _activity_display(a, units=units)
+    points = []
+    if a.get("filename"):
+        points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
+    png = render_share_image(a, units, route_points=points, style=style)
+    return Response(content=png, media_type="image/png")
+
 
 
 def _parse_float(value):
