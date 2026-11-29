@@ -41,6 +41,22 @@
 </div>
 {% endif %}
 
+{% if onboarding.show %}
+<div class="card">
+  <h2>Get started</h2>
+  <p class="muted">Four steps and your dashboard comes alive. Your first run hides this list.</p>
+  <p>{% if onboarding.coros_done %}<span class="good">Done</span> — Connect COROS{% else %}<a href="/coros/connect">Connect COROS</a> — link your watch so runs import on their own{% endif %}</p>
+  <p>{% if onboarding.synced %}<span class="good">Done</span> — Sync your runs{% else %}<a href="#coros-watch">Sync your runs</a> — pull your recent runs in from COROS{% endif %}</p>
+  <p>{% if onboarding.threshold_done %}<span class="good">Done</span> — Set your threshold pace{% else %}<a href="#threshold-pace">Set your threshold pace</a> — it powers your Training Stress Score{% endif %}</p>
+  <p>{% if onboarding.race_date_done %}<span class="good">Done</span> — Set a race date{% else %}<a href="#race-date">Set a race date</a> — unlock taper guidance and race prep{% endif %}</p>
+  <form action="/onboarding/dismiss" method="post">
+    <button type="submit" class="btn-secondary">Dismiss</button>
+  </form>
+</div>
+{% endif %}
+
+
+
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} {{ unit_label }}</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
   <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} {{ unit_label }}</div></div>
@@ -167,7 +183,7 @@
   {% endif %}
 </div>
 
-<div class="card">
+<div class="card" id="race-date">
   <h2>Taper guidance</h2>
   <form action="/race-date" method="post">
     <label for="race_date">Next race date</label>
@@ -245,7 +261,7 @@
   {% endif %}
 </div>
 
-<div class="card">
+<div class="card" id="coros-watch">
   <h2>COROS watch</h2>
   {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
   {% if coros_connected %}
@@ -275,7 +291,7 @@
   </form>
 </div>
 
-<div class="card">
+<div class="card" id="threshold-pace">
   <h2>Threshold pace</h2>
   <form action="/threshold-pace" method="post">
     <label for="threshold_pace">Threshold pace (min{{ pace_label }})</label>

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Training for ultrarunners, measured where it matters.</h1>
+<p>UltraDash is a training dashboard for ultrarunners. It turns your watch data into the numbers that decide a 100-mile race: how much you fade overnight, whether you fueled enough, how much downhill you absorbed, and what your fitness says about a flat 50K.</p>
+<p><a class="btn" href="/register">Create an account</a> <a class="btn btn-secondary" href="/login">Log in</a></p>
+
+<h2 class="section-title">What it measures</h2>
+
+<div class="card">
+  <h2>Night fade</h2>
+  <p class="muted">Quarter-by-quarter pace on your long runs, so you can see where the night takes its toll — and whether your training is fixing it.</p>
+</div>
+
+<div class="card">
+  <h2>Fuel log</h2>
+  <p class="muted">Per-hour carbs, sodium, and fluid on every long run, scored against your own targets. No more guessing whether you under-fueled the back half.</p>
+</div>
+
+<div class="card">
+  <h2>Descent load</h2>
+  <p class="muted">Downhill metres times descent speed, added up over every downhill. Pace math treats up and down the same — your quads do not.</p>
+</div>
+
+<div class="card">
+  <h2>Flat 50K predictor</h2>
+  <p class="muted">Your COROS race predictions turned into a flat-course 50K time, so you know what your fitness is actually worth before race day.</p>
+</div>
+
+<div class="card">
+  <h2>Race execution plans</h2>
+  <p class="muted">Per-segment pace targets, a fuel plan, and a checklist for race day, built from your threshold pace, your fade, and your fuel targets.</p>
+</div>
+
+<div class="card">
+  <h2>Fitness, fatigue, form</h2>
+  <p class="muted">CTL, ATL, and TSB from your training load, plus a workload gauge and overtraining alerts — the standard model, applied to ultra training.</p>
+</div>
+
+<div class="card">
+  <h2>Syncs with COROS</h2>
+  <p class="muted">Connect your COROS watch and your runs import on their own — no more exporting files by hand. You sign in on COROS's own page; UltraDash never sees your password.</p>
+</div>
+
+<p class="muted">Built by an ultrarunner, for ultrarunners. <a href="/register">Create an account</a> to get started.</p>
+{% endblock %}

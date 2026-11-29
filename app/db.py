@@ -68,6 +68,8 @@ def init_db():
     _migrate_users_units()
     _migrate_users_email_verified()
     _migrate_email_tokens()
+    _migrate_users_onboarding_dismissed()
+
 
 
 def _migrate_users_display_name():
@@ -963,3 +965,26 @@ def get_email_token_for_user(user_id, purpose):
     ).fetchone()
     conn.close()
     return row["token"] if row else None
+
+def _migrate_users_onboarding_dismissed():
+    """Add the onboarding-dismissed flag. 0 (not dismissed) by default:
+    a new user sees the get-started checklist until they dismiss it
+    or log their first run."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "onboarding_dismissed" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN onboarding_dismissed INTEGER DEFAULT 0")
+        conn.commit()
+    conn.close()
+
+
+def dismiss_onboarding(user_id):
+    """Hide the get-started checklist for good."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET onboarding_dismissed = 1 WHERE id = ?",
+        (user_id,),
+    )
+    conn.commit()
+    conn.close()

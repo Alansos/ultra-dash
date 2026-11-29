@@ -18,7 +18,7 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
@@ -188,7 +188,9 @@ def _race_prediction_context(fitness, units=UNITS_KM):
 def dashboard(request: Request):
     user = current_user(request)
     if user is None:
-        return RedirectResponse("/login", status_code=303)
+    # Logged-out visitors get the public landing page, not a
+    # redirect to login: this is the front door for new runners.
+        return templates.TemplateResponse(request, "landing.html", {})
     units = units_for(user)
     acts = get_activities_for_user(user["id"])
     weekly = weekly_load(acts, units=units)
@@ -259,8 +261,29 @@ def dashboard(request: Request):
     get_race_plan(user["id"]), plan_threshold, acts,
     get_fuel_targets(user["id"])),
     "username": user.get("username"),
+    "onboarding": {
+    # The get-started checklist shows only while the user has no
+    # activities and has not dismissed it. A step reads done when
+    # its underlying thing exists: a COROS connection, a sync,
+    # a threshold pace, a race date.
+    "show": not acts and not user.get("onboarding_dismissed"),
+    "coros_done": coros_conn is not None,
+    "synced": coros_conn is not None and coros_conn.get("last_synced_at") is not None,
+    "threshold_done": threshold_pace is not None,
+    "race_date_done": race_date is not None,
+},
 
 })
+
+@app.post("/onboarding/dismiss")
+def dismiss_onboarding_route(request: Request):
+    """Hide the get-started checklist for good."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    dismiss_onboarding(user["id"])
+    return RedirectResponse("/", status_code=303)
+
 
 @app.post("/race-date")
 def save_race_date(request: Request, race_date: str = Form("")):

@@ -23,9 +23,13 @@ def _activity(km=10.0):
 
 
 def test_dashboard_requires_login(client):
+    """Logged-out visitors get the public landing page, not the
+    dashboard and not a redirect: the dashboard itself stays
+    behind login."""
     r = client.get("/", follow_redirects=False)
-    assert r.status_code == 303
-    assert r.headers["location"] == "/login"
+    assert r.status_code == 200
+    assert "Training for ultrarunners" in r.text
+    assert "Performance management" not in r.text
 
 
 def test_users_only_see_their_own_activities(client):

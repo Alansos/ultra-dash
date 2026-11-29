@@ -73,7 +73,7 @@ def get_user_by_id(user_id: int):
     """Return the user (id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, units, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-      "SELECT id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, email_opt_in, email_verified, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
