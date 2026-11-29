@@ -42,7 +42,7 @@ from app.coros_mcp import MAX_FILES_PER_SYNC, CorosMcpClient, CorosMcpError
 from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
 from app.fit_parser import parse_fit
 from app.metrics import day_chunks_json, descent_columns, fade_columns, normalized_graded_pace, rtss
-UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
+UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 
 FIRST_SYNC_DAYS = 30
 CHUNK_DAYS = 7
@@ -375,3 +375,140 @@ def sync_summary_text(summary):
     if summary.get("fitness_errors"):
         text += " Fitness sync failed: " + summary["fitness_errors"][0]
     return text
+
+def _label_id_for_filename(filename):
+    """The COROS labelId embedded in 'coros_<labelId>.fit', or None
+    when the filename is not a COROS file (a manual GPX/FIT upload
+    keeps its original name, and COROS never had it)."""
+    name = Path(filename or "").name
+    if name.startswith("coros_") and name.endswith(".fit"):
+        label = name[len("coros_"):-len(".fit")]
+        return label or None
+    return None
+
+
+def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
+                             max_files=MAX_FILES_PER_SYNC):
+    """Re-download FIT files for DB activities whose file is missing
+    from UPLOAD_DIR. Returns {"restored", "skipped", "failed",
+    "limit_reached", "errors"}.
+
+    Why this exists: uploads/ used to live outside the Fly volume, so
+    a deploy wiped every stored file while the DB rows survived. The
+    regular sync never re-downloads a DB-known activity, so the files
+    stay missing until this runs. It only writes bytes - the DB is
+    never touched, so a restored file can never duplicate a row.
+
+    Only coros_<labelId>.fit files can be restored: the labelId is in
+    the filename, so each file is fetched with the same
+    download_fit_files(label_id) call the sync uses - no date-range
+    download, no re-listing. Manual/GPX uploads are skipped (COROS
+    never had them) and present files are skipped. A daily FIT-cap
+    error stops the run (limit_reached) instead of failing every
+    remaining file, and at most max_files are downloaded per run."""
+    connection = db.get_coros_connection(user_id)
+    if connection is None:
+        raise CorosNotConnected("Connect your COROS account first.")
+    access_token = _ensure_access_token(connection, http_client=http_client)
+    if client_factory is None:
+        def client_factory(token, _http_client=http_client):
+            return CorosMcpClient(token, http_client=_http_client)
+    client = client_factory(access_token)
+    summary = {"restored": 0, "skipped": 0, "failed": 0,
+               "limit_reached": False, "errors": []}
+    downloads = 0
+    try:
+        client.initialize()
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        for activity in db.get_activities_for_user(user_id):
+            if downloads >= max_files or summary["limit_reached"]:
+                break
+            filename = activity.get("filename") or ""
+            label_id = _label_id_for_filename(filename)
+            if label_id is None:
+                # A manual upload: COROS never had this file.
+                summary["skipped"] += 1
+                continue
+            dest = UPLOAD_DIR / Path(filename).name
+            if dest.exists():
+                summary["skipped"] += 1
+                continue
+            try:
+                files = client.download_fit_files(
+                    label_id=label_id, limit=DOWNLOAD_LIMIT)
+            except CorosMcpError as exc:
+                summary["failed"] += 1
+                summary["errors"].append(str(exc))
+                if _is_fit_limit_error(exc):
+                    summary["limit_reached"] = True
+                    break
+                continue
+            downloads += 1
+            if not files:
+                summary["failed"] += 1
+                summary["errors"].append(
+                    f"COROS returned no FIT file for activity {label_id}.")
+                continue
+            item = files[0]
+            data = item.get("data")
+            if data is None and item.get("url"):
+                try:
+                    data = client.download_file_bytes(item["url"])
+                except CorosMcpError as exc:
+                    summary["failed"] += 1
+                    summary["errors"].append(str(exc))
+                    if _is_fit_limit_error(exc):
+                        summary["limit_reached"] = True
+                        break
+                    continue
+            if data is None:
+                summary["failed"] += 1
+                summary["errors"].append(
+                    "COROS returned a file with no data and no download link.")
+                continue
+            tmp = UPLOAD_DIR / f".coros-tmp-{secrets.token_hex(8)}.fit"
+            tmp.write_bytes(data)
+            try:
+                parse_fit(str(tmp))
+            except ValueError:
+                tmp.unlink(missing_ok=True)
+                summary["failed"] += 1
+                summary["errors"].append(
+                    f"COROS returned an unreadable FIT file for activity {label_id}.")
+                continue
+            tmp.replace(dest)  # replace, not rename: see _import_fit_file.
+            summary["restored"] += 1
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+    return summary
+
+
+def backfill_all_users(client_factory=None, http_client=None):
+    """Backfill missing upload files for every COROS-connected user.
+    One user's failure never blocks the next. Returns a merged
+    summary {"restored", "skipped", "failed", "limit_reached",
+    "errors", "users": {user_id: summary}}."""
+    merged = {"restored": 0, "skipped": 0, "failed": 0,
+              "limit_reached": False, "errors": [], "users": {}}
+    for connection in db.list_coros_connections():
+        user_id = connection["user_id"]
+        try:
+            summary = backfill_missing_uploads(
+                user_id, client_factory=client_factory,
+                http_client=http_client)
+        except (CorosNotConnected, CorosSyncError, CorosMcpError) as exc:
+            merged["failed"] += 1
+            merged["errors"].append(f"user {user_id}: {exc}")
+            merged["users"][user_id] = {"status": "failed",
+                                        "error": str(exc)}
+            continue
+        merged["restored"] += summary["restored"]
+        merged["skipped"] += summary["skipped"]
+        merged["failed"] += summary["failed"]
+        merged["limit_reached"] = (merged["limit_reached"]
+                                   or summary["limit_reached"])
+        merged["errors"].extend(summary["errors"])
+        merged["users"][user_id] = summary
+    return merged

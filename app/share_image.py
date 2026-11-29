@@ -14,6 +14,12 @@ app/static/fonts/OFL.txt), loaded from app/static/fonts/ so the card
 renders identically on Windows and on Fly; when the font file is
 missing the card still renders with Pillow's built-in font instead
 of crashing.
+
+The card is drawn at 2x (2160x2700) and downscaled to 1080x1350 with
+LANCZOS: at 1x the text and route edges were rough, and the fixed 2px
+outline on the transparent card was chunky on 24px labels. The
+supersample smooths every edge, and the outline now scales with the
+font size (about 2px on labels and values, 3px on the big number).
 """
 
 import io
@@ -30,6 +36,8 @@ from app.metrics import format_duration
 from app.units import pace_label
 
 W, H = 1080, 1350
+# Supersample factor: draw at W*SS x H*SS, downscale with LANCZOS.
+SS = 2
 MARGIN = 72
 BG = (14, 14, 14)        # #0E0E0E
 VOLT = (190, 242, 100)   # #BEF264
@@ -53,7 +61,7 @@ FADE_BAND = (0, 1140, W, 1280)
 MISSING = chr(8212)
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=64)
 def _font(size, weight="Regular"):
     """Inter at size/weight, or Pillow's built-in font when the
     bundled file is missing (fresh checkout before the download)."""
@@ -109,15 +117,29 @@ def _draw_tracked(draw, x, y, text, font, fill, tracking=0, anchor="la",
         cursor += font.getlength(ch) + tracking
 
 
-def _fit_font(text, max_width, start_size, weight="Bold"):
+def _fit_font(text, max_width, start_size, weight="Bold", step=2,
+              min_size=12):
     """Largest size at or under start_size that fits max_width."""
     size = start_size
-    while size > 12:
+    while size > min_size:
         font = _font(size, weight)
         if _tracked_width(font, text) <= max_width:
             return font
-        size -= 2
-    return _font(12, weight)
+        size -= step
+    return _font(min_size, weight)
+
+
+def _outline(size_2x):
+    """Text outline width in 2x pixels, for the transparent card.
+    After the LANCZOS downscale this reads as about 2px on labels
+    and values and 3px on the big distance number. The outline is
+    what makes white text read on a light photo: on a dark photo it
+    blends in and the white fill does the work, so the extra weight
+    costs nothing there. (A 1px outline was tried first - smooth
+    after supersampling, but the letters read as thin wireframes on
+    light backgrounds.)"""
+    width = max(4, min(6, round(size_2x / 64)))
+    return {"stroke_width": width, "stroke_fill": OUTLINE + (255,)}
 
 
 def _draw_fade_mark(draw, x, y, size, color):
@@ -225,21 +247,54 @@ def _elev_text(elev_m):
     return f"{elev_m:,.0f} m"
 
 
+def _stats_items(activity, units):
+    """[(label, value), ...] for the stats row, with missing stats
+    dropped entirely: a share card never shows a dash for a stat the
+    run does not have. Missing arrives in different shapes - the
+    em-dash display string for NGP/rTSS, None for duration, a None
+    elev_gain_m - so each stat is checked in its own terms."""
+    items = []
+    duration = format_duration(activity.get("duration_s") or None)
+    if duration:
+        items.append(("TIME", duration))
+    ngp = activity.get("ngp_display")
+    if ngp and ngp != MISSING:
+        items.append(("NGP " + pace_label(units).upper(), ngp))
+    elev = activity.get("elev_gain_m")
+    if elev is not None:
+        items.append(("ELEV GAIN", _elev_text(elev)))
+    rtss = activity.get("rtss_display")
+    if rtss and rtss != MISSING:
+        items.append(("rTSS", rtss))
+    return items
+
+
 def render_share_image(activity, units, route_points=None, style="dark"):
     """PNG bytes for one activity's share card. activity is a row
     already through main._activity_display (distance_display,
     ngp_display, rtss_display, fade_pct). style 'transparent' gives
     the same card as RGBA with no background; any other value is
-    the dark card."""
+    the dark card.
+
+    Every layout value below is written at 1x and scaled by SS at
+    draw time, so the design is byte-identical in layout to the 1x
+    version - only the edges are smoother."""
     transparent = style == "transparent"
+    S = SS
+    W2, H2 = W * S, H * S
+    m = MARGIN * S
     if transparent:
-        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        img = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
     else:
-        img = Image.new("RGB", (W, H), BG)
+        img = Image.new("RGB", (W2, H2), BG)
     draw = ImageDraw.Draw(img)
 
     def _c(rgb):
         return rgb + (255,) if transparent else rgb
+
+    def _st(size_2x):
+        # Per-call outline for the transparent card; {} on dark.
+        return _outline(size_2x) if transparent else {}
 
     if transparent:
         # Every text element is white with a thin dark outline, so it
@@ -247,81 +302,85 @@ def render_share_image(activity, units, route_points=None, style="dark"):
         # vanish on a light background) and are told apart by size.
         text_fill = WHITE + (255,)
         label_fill = WHITE + (255,)
-        stroke = {"stroke_width": 2, "stroke_fill": OUTLINE + (255,)}
     else:
         text_fill = WHITE
         label_fill = MUTED
-        stroke = {}
 
     # Header: fade-mark + wordmark, date at the right.
-    _draw_fade_mark(draw, MARGIN, 64, 64, _c(VOLT))
-    _draw_tracked(draw, MARGIN + 84, 96, "ULTRA DASH", _font(40, "Bold"),
-                  text_fill, tracking=10, anchor="lm", **stroke)
+    _draw_fade_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
+    _draw_tracked(draw, m + 84 * S, 96 * S, "ULTRA DASH", _font(40 * S, "Bold"),
+                  text_fill, tracking=10 * S, anchor="lm", **_st(40 * S))
     date_text = _date_text(activity.get("start_time"))
     if date_text:
-        _draw_tracked(draw, W - MARGIN, 96, date_text, _font(28, "Medium"),
-                      label_fill, tracking=4, anchor="rm", **stroke)
+        _draw_tracked(draw, W2 - m, 96 * S, date_text, _font(28 * S, "Medium"),
+                      label_fill, tracking=4 * S, anchor="rm", **_st(28 * S))
 
     # The big anchor number: distance, with its unit alongside.
     dist = (activity.get("distance_display") or "").split()
     number = dist[0] if dist else MISSING
     unit = dist[1] if len(dist) > 1 else ""
-    num_font = _fit_font(number, 700, 190, "Bold")
+    num_font = _fit_font(number, 700 * S, 190 * S, "Bold",
+                         step=2 * S, min_size=12 * S)
     num_w = _tracked_width(num_font, number)
-    _draw_tracked(draw, MARGIN, 340, number, num_font, text_fill,
-                  anchor="ls", **stroke)
+    _draw_tracked(draw, m, 340 * S, number, num_font, text_fill,
+                  anchor="ls", **_st(num_font.size))
     if unit:
-        _draw_tracked(draw, MARGIN + num_w + 24, 340, unit, _font(64, "Bold"),
-                      text_fill, anchor="ls", **stroke)
+        _draw_tracked(draw, m + num_w + 24 * S, 340 * S, unit,
+                      _font(64 * S, "Bold"), text_fill, anchor="ls",
+                      **_st(64 * S))
 
     # The thin volt rule is the only divider on the card.
-    draw.rectangle([MARGIN, 396, W - MARGIN, 399], fill=_c(VOLT))
+    draw.rectangle([m, 396 * S, W2 - m, 399 * S], fill=_c(VOLT))
 
     # The route is the hero: the run's own GPS trace, big and bold.
-    box = (ROUTE_BOX[0] + ROUTE_PAD, ROUTE_BOX[1] + ROUTE_PAD,
-           ROUTE_BOX[2] - ROUTE_PAD, ROUTE_BOX[3] - ROUTE_PAD)
+    rbox = tuple(v * S for v in ROUTE_BOX)
+    box = (rbox[0] + ROUTE_PAD * S, rbox[1] + ROUTE_PAD * S,
+           rbox[2] - ROUTE_PAD * S, rbox[3] - ROUTE_PAD * S)
     projected = _project_route(route_points, box)
     if projected:
-        draw.line(projected, fill=_c(VOLT), width=12, joint="curve")
-        r = 13
+        draw.line(projected, fill=_c(VOLT), width=12 * S, joint="curve")
+        r = 13 * S
         sx, sy = projected[0]
         draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(VOLT))
         ex, ey = projected[-1]
         draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
     else:
-        _draw_tracked(draw, W // 2, (ROUTE_BOX[1] + ROUTE_BOX[3]) // 2,
-                      "NO GPS TRACK", _font(28, "Regular"), label_fill,
-                      tracking=6, anchor="mm", **stroke)
+        _draw_tracked(draw, W2 // 2, (rbox[1] + rbox[3]) // 2,
+                      "NO GPS TRACK", _font(28 * S, "Regular"), label_fill,
+                      tracking=6 * S, anchor="mm", **_st(28 * S))
 
-    # Quiet stats row: time, NGP, elevation, rTSS.
-    labels = ["TIME", "NGP " + pace_label(units).upper(), "ELEV GAIN", "rTSS"]
-    values = [
-        format_duration(activity.get("duration_s")) or MISSING,
-        activity.get("ngp_display") or MISSING,
-        _elev_text(activity.get("elev_gain_m")),
-        activity.get("rtss_display") or MISSING,
-    ]
-    col_w = (W - 2 * MARGIN) // 4
-    for i, (label, value) in enumerate(zip(labels, values)):
-        x = MARGIN + i * col_w
-        _draw_tracked(draw, x, 1016, label, _font(24, "Regular"), label_fill,
-                      tracking=4, anchor="la", **stroke)
-        value_font = _fit_font(value, col_w - 12, 56, "Bold")
-        _draw_tracked(draw, x, 1048, value, value_font, text_fill,
-                      anchor="la", **stroke)
+    # Quiet stats row: time, NGP, elevation, rTSS - only the stats
+    # this run actually has. The remaining columns spread across
+    # the row, so a missing rTSS leaves no gap and no dash.
+    items = _stats_items(activity, units)
+    if items:
+        col_w = (W2 - 2 * m) // len(items)
+        for i, (label, value) in enumerate(items):
+            x = m + i * col_w
+            _draw_tracked(draw, x, 1016 * S, label, _font(24 * S, "Regular"),
+                          label_fill, tracking=4 * S, anchor="la",
+                          **_st(24 * S))
+            value_font = _fit_font(value, col_w - 12 * S, 56 * S, "Bold",
+                                   step=2 * S, min_size=12 * S)
+            _draw_tracked(draw, x, 1048 * S, value, value_font, text_fill,
+                          anchor="la", **_st(value_font.size))
 
     # Night fade is the UltraDash-only stat: it gets its own line,
     # in volt, and only appears when the run qualifies as long.
     fade_pct = activity.get("fade_pct")
     if fade_pct is not None:
-        _draw_tracked(draw, MARGIN, 1152, "NIGHT FADE", _font(24, "Regular"),
-                      label_fill, tracking=4, anchor="la", **stroke)
-        _draw_tracked(draw, MARGIN, 1184, f"{fade_pct:.1f}%", _font(78, "Bold"),
-                      _c(VOLT), anchor="la", **stroke)
+        _draw_tracked(draw, m, 1152 * S, "NIGHT FADE", _font(24 * S, "Regular"),
+                      label_fill, tracking=4 * S, anchor="la",
+                      **_st(24 * S))
+        _draw_tracked(draw, m, 1184 * S, f"{fade_pct:.1f}%", _font(78 * S, "Bold"),
+                      _c(VOLT), anchor="la", **_st(78 * S))
 
-    _draw_tracked(draw, MARGIN, 1300, "ultra-dash.fly.dev",
-                  _font(24, "Regular"), label_fill, anchor="la", **stroke)
+    _draw_tracked(draw, m, 1300 * S, "ultra-dash.fly.dev",
+                  _font(24 * S, "Regular"), label_fill, anchor="la",
+                  **_st(24 * S))
 
+    # Downscale to the shipped size: this is what smooths every edge.
+    img = img.resize((W, H), Image.LANCZOS)
     out = io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()

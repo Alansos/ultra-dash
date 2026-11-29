@@ -20,7 +20,8 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
-                            sync_recent_activities, sync_summary_text)
+                            backfill_all_users, sync_recent_activities,
+                            sync_summary_text)
 from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
@@ -33,7 +34,7 @@ from app.ultrasignup import get_ultrasignup_results
 from app.units import (UNITS_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
                        units_for)
-UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
+UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Created at import so the /static mount never fails on a fresh
@@ -755,6 +756,32 @@ def trigger_auto_sync_endpoint(request: Request, background_tasks: BackgroundTas
         return JSONResponse({"status": "already-running"}, status_code=202)
     background_tasks.add_task(_run_auto_sync_in_background)
     return JSONResponse({"status": "started"}, status_code=202)
+
+@app.post("/internal/backfill-uploads")
+def backfill_uploads_endpoint(request: Request):
+    """One-time restore of missing upload files from COROS. Same
+    secret gate as /internal/auto-sync: 503 when AUTO_SYNC_SECRET is
+    unset, 401 on a bad secret. Runs synchronously, like manual Sync
+    now, and returns the merged backfill summary as JSON, so the
+    caller sees what was restored. Idempotent: only files missing
+    from the volume are downloaded, so a second run restores nothing.
+    Takes the sync lock first, so a backfill never runs alongside a
+    sync and double-spends the daily FIT cap (202 when one is
+    already running)."""
+    secret = os.environ.get("AUTO_SYNC_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    if not secret:
+        return JSONResponse({"status": "not-configured"}, status_code=503)
+    if not secrets.compare_digest(auth, f"Bearer {secret}"):
+        return JSONResponse({"status": "unauthorized"}, status_code=401)
+    if not try_begin_auto_sync():
+        return JSONResponse({"status": "already-running"}, status_code=202)
+    try:
+        return JSONResponse(backfill_all_users(), status_code=200)
+    finally:
+        finish_auto_sync()
+
+
 
 @app.post("/upload")
 def upload(request: Request, file: UploadFile):

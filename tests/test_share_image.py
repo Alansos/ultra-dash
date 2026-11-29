@@ -21,7 +21,8 @@ from app.gpx_parser import parse_gpx
 from app.main import app
 from app.metrics import (day_chunks_json, descent_columns, fade_columns,
                          normalized_graded_pace, rtss)
-from app.share_image import FADE_BAND, ROUTE_BOX
+from app.share_image import (FADE_BAND, MISSING, ROUTE_BOX,
+                             _stats_items, render_share_image)
 
 VOLT = (190, 242, 100)
 BG = (14, 14, 14)
@@ -251,3 +252,76 @@ def test_activity_page_has_share_links(client):
     assert r.status_code == 200
     assert f"/activities/{run['id']}/share-image.png" in r.text
     assert "style=transparent" in r.text
+
+def _card_activity(**overrides):
+    """An activity dict as _activity_display produces it, for direct
+    render calls (no HTTP round trip)."""
+    activity = {
+        "start_time": "2026-09-27T06:00:00",
+        "distance_display": "10.0 km",
+        "duration_s": 3600,
+        "ngp_display": "5:00",
+        "elev_gain_m": 5,
+        "rtss_display": "412",
+        "fade_pct": None,
+    }
+    activity.update(overrides)
+    return activity
+
+
+def test_stats_items_drops_missing_stats():
+    # Missing arrives as the em-dash display string for NGP/rTSS,
+    # as None for duration, and as a None elev_gain_m.
+    items = _stats_items(_card_activity(
+        duration_s=None, ngp_display=MISSING, elev_gain_m=None,
+        rtss_display=MISSING), "km")
+    assert items == []
+    items = _stats_items(_card_activity(rtss_display=MISSING), "km")
+    assert [label for label, _ in items] == ["TIME", "NGP /KM", "ELEV GAIN"]
+    items = _stats_items(_card_activity(ngp_display=MISSING), "km")
+    assert [label for label, _ in items] == ["TIME", "ELEV GAIN", "rTSS"]
+
+
+def test_stats_items_all_four_present():
+    items = _stats_items(_card_activity(), "km")
+    assert items == [("TIME", "1:00:00"), ("NGP /KM", "5:00"),
+                     ("ELEV GAIN", "5 m"), ("rTSS", "412")]
+    items = _stats_items(_card_activity(), "mi")
+    assert items[1] == ("NGP /MI", "5:00")
+
+
+def test_rendered_card_draws_no_dash_for_missing_rtss():
+    """Alan's Nov 24 run showed 'rTSS -' on the card. With rTSS
+    missing the column is gone entirely: the stats value band has
+    nothing drawn in the slot the old fourth column occupied.
+
+    The slot is (800, 1050, 1008, 1110): the old rTSS value started
+    at x=774, and the y floor of 1050 stays clear of the label row's
+    antialiased bottom edge. The positive control (rTSS present)
+    proves the slot is where the value lands.
+    """
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    png = render_share_image(
+        _card_activity(rtss_display=MISSING), "km",
+        route_points=points, style="dark")
+    img = Image.open(io.BytesIO(png))
+    img.load()
+    assert _count_non_bg_pixels(img, (800, 1050, 1008, 1110)) == 0
+    png = render_share_image(
+        _card_activity(), "km", route_points=points, style="dark")
+    img = Image.open(io.BytesIO(png))
+    img.load()
+    assert _count_non_bg_pixels(img, (800, 1050, 1008, 1110)) > 1000
+
+
+def test_supersampled_render_has_blended_edges(client):
+    """The card is drawn at 2x and downscaled with LANCZOS: route
+    edges are blends, not hard steps. At 1x the route box holds 3
+    flat colors (volt, background, finish dot); supersampled it
+    holds hundreds."""
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png")
+    img = _png(r)
+    region = img.convert("RGB").crop(ROUTE_BOX)
+    assert len(region.getcolors(maxcolors=1000000)) > 100
