@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 from datetime import datetime
 
-from app.db import get_connection
+from app.db import consume_email_token, get_connection, peek_email_token
 from app.ultrasignup import (
     validate_ultrasignup_age_group,
     validate_ultrasignup_url,
@@ -54,7 +54,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, email_verified, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -70,10 +70,10 @@ def get_user_by_email(email: str):
     return dict(row) if row else None
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, username, email_opt_in, race_date, share_token, units, created_at) or None."""
+    """Return the user (id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, units, created_at) or None."""
     conn = get_connection()
     row = conn.execute(
-       "SELECT id, email, display_name, username, email_opt_in, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -486,6 +486,33 @@ def set_threshold_pace(user_id: int, value: str, units: str = UNITS_KM):
     conn.execute(
         "UPDATE users SET threshold_pace_s_per_km = ? WHERE id = ?",
         (seconds_per_km, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_user_by_id(user_id)
+
+def reset_password_with_token(token: str, new_password: str,
+                              confirm_password: str):
+    """Reset a password with a reset link token. The token must exist
+    and be unexpired; the new password follows the same rules as
+    change_password (non-empty, confirmation must match). The token
+    is consumed only when the password is actually changed, so a
+    typo lets the user retry the same link. Raises ValueError on a
+    bad token or a bad new password; the saved password is left
+    unchanged. Returns the updated user."""
+    if peek_email_token(token, "reset") is None:
+        raise ValueError("This reset link is invalid or has expired.")
+    if not (new_password or "").strip():
+        raise ValueError("New password cannot be empty.")
+    if new_password != confirm_password:
+        raise ValueError("New passwords do not match.")
+    user_id = consume_email_token(token, "reset")
+    if user_id is None:
+        raise ValueError("This reset link is invalid or has expired.")
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (hash_password(new_password), user_id),
     )
     conn.commit()
     conn.close()

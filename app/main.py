@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
@@ -18,11 +18,11 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
-from app.weekly_email import EmailError, send_weekly_email_for_user
+from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.ultrasignup import get_ultrasignup_results
@@ -233,6 +233,7 @@ def dashboard(request: Request):
     "coros_auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
     "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
     "coros_message": request.session.pop("coros_message", None),
+    "dashboard_message": request.session.pop("dashboard_message", None),
     "stats": dashboard_stats(acts, units=units),
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
     "taper_pct": taper_pct,
@@ -343,7 +344,6 @@ def race_plan_page(request: Request, q: str = ""):
         "runsignup_error": runsignup_error,
         "plan_message": request.session.pop("plan_message", None),
     })
-
 @app.post("/race-plan")
 def save_race_plan_route(request: Request, race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form(""), loops: str = Form(""), goal_time: str = Form("")):
     """Save the race plan inputs (one row per user, latest wins).
@@ -381,7 +381,7 @@ def save_race_plan_route(request: Request, race_name: str = Form(""), distance_k
 
 
 @app.post("/race-plan/pick")
-def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form(""), race_name: str = Form(""), distance_km: str = Form("")):
+def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form(""), race_name: str = Form(""), distance_km: str = Form(""), vert_m: str = Form("")):
     """Fill the plan form from a picked race. Seeded picks are looked up
     server-side by key; RunSignup picks post back the name + distance from
     the search result (RunSignup has no vert, so that stays blank for
@@ -650,8 +650,6 @@ def save_fuel_targets(request: Request, carbs_g: str = Form(""), sodium_mg: str 
         round(fluid_oz_num * OZ_TO_ML, 1) if fluid_oz_num is not None else None,
     )
     return RedirectResponse("/", status_code=303)
-
-
 @app.post("/activities/{activity_id}/fuel")
 async def save_fuel_log(request: Request, activity_id: int):
     """Save the per-hour fuel log from the activity page. Blank hours
@@ -959,8 +957,6 @@ def save_units(request: Request, units: str = Form("")):
     except ValueError as exc:
         request.session["settings_message"] = str(exc)
     return RedirectResponse("/settings", status_code=303)
-
-
 @app.post("/settings/photo")
 async def save_profile_photo_route(request: Request, photo: UploadFile):
     """Upload a profile photo. Login required; the bytes are read into
@@ -1091,6 +1087,14 @@ def register(request: Request, email: str = Form(...), password: str = Form(...)
             {"error": "That email is already registered."}, status_code=400,
         )
     request.session["user_id"] = user["id"]
+    try:
+        send_verification_email(user["id"], str(request.base_url))
+    except EmailError:
+        # Email is a nudge, not a gate: registration still succeeds
+        # when sending is not configured (no key yet, or Resend's
+        # test sender refusing this address until a domain is
+        # verified). The dashboard notice offers a resend.
+        pass
     return RedirectResponse("/", status_code=303)
 
 
@@ -1114,4 +1118,98 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
 @app.get("/logout")
 def logout(request: Request):
     request.session.clear()
+    return RedirectResponse("/", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Password reset + email verification (slice 29)
+# ---------------------------------------------------------------------------
+
+@app.get("/forgot-password")
+def forgot_password_page(request: Request):
+    """The "I forgot my password" form."""
+    return templates.TemplateResponse(request, "forgot_password.html", {
+        "message": request.session.pop("forgot_message", None),
+    })
+
+
+@app.post("/forgot-password")
+def forgot_password(request: Request, email: str = Form("")):
+    """Email a reset link when the address has an account. The reply
+    is identical either way: the form never says whether the email
+    exists, so it cannot be used to probe for accounts."""
+    user = get_user_by_email(email)
+    if user is not None:
+        try:
+            send_password_reset_email(user["id"], str(request.base_url))
+        except EmailError:
+            # Same as above: a misconfigured sender must not change
+            # the reply, or the reply would leak the config state.
+            pass
+    request.session["forgot_message"] = (
+        "If an account exists for that email, a reset link is on its way.")
+    return RedirectResponse("/forgot-password", status_code=303)
+
+
+@app.get("/reset-password/{token}")
+def reset_password_page(request: Request, token: str):
+    """The new-password form for a reset link. An invalid or expired
+    token shows the error instead of the form."""
+    valid = peek_email_token(token, "reset") is not None
+    return templates.TemplateResponse(request, "reset_password.html", {
+        "token": token,
+        "valid": valid,
+        "error": None if valid else "This reset link is invalid or has expired.",
+    })
+
+
+@app.post("/reset-password/{token}")
+def reset_password(request: Request, token: str, new_password: str = Form(""), confirm_password: str = Form("")):
+    """Set a new password from a reset link. A bad token shows the
+    error without the form; a password mistake keeps the link usable
+    so the user can retry it."""
+    try:
+        user = reset_password_with_token(token, new_password, confirm_password)
+    except ValueError as exc:
+        valid = peek_email_token(token, "reset") is not None
+        return templates.TemplateResponse(
+            request, "reset_password.html",
+            {"token": token, "valid": valid, "error": str(exc)},
+            status_code=400 if valid else 404,
+        )
+    request.session["user_id"] = user["id"]
+    request.session["dashboard_message"] = "Password reset. You are logged in."
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/verify/{token}")
+def verify_email(request: Request, token: str):
+    """Consume an email-verification link. A valid link marks the
+    email verified and logs the user in (the link proves ownership
+    of the address). An invalid or expired link explains itself."""
+    user_id = consume_email_token(token, "verify")
+    if user_id is None:
+        return templates.TemplateResponse(request, "verify_result.html", {
+            "ok": False,
+            "message": "This verification link is invalid or has expired.",
+        })
+    set_email_verified(user_id)
+    request.session["user_id"] = user_id
+    return templates.TemplateResponse(request, "verify_result.html", {
+        "ok": True,
+        "message": "Email verified. Thanks - you are logged in.",
+    })
+
+
+@app.post("/verify/resend")
+def resend_verification_email(request: Request):
+    """Send the verification email again (logged-in users only)."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        send_verification_email(user["id"], str(request.base_url))
+        request.session["dashboard_message"] = "Verification email sent - check your inbox."
+    except EmailError as exc:
+        request.session["dashboard_message"] = str(exc)
     return RedirectResponse("/", status_code=303)

@@ -1,8 +1,9 @@
 
 """SQLite storage for parsed activities. Plain sqlite3, no ORM."""
 
+import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "ultra.db"
@@ -65,6 +66,8 @@ def init_db():
     _migrate_users_ultrasignup_age_group()
     _migrate_users_profile_photo()
     _migrate_users_units()
+    _migrate_users_email_verified()
+    _migrate_email_tokens()
 
 
 def _migrate_users_display_name():
@@ -836,3 +839,127 @@ def get_all_activities():
     rows = conn.execute("SELECT * FROM activities ORDER BY start_time").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+def _migrate_users_email_verified():
+    """Add the email_verified flag to a pre-existing users table.
+    0 (unverified) by default: verification only starts with this
+    slice, so no existing account can claim a confirmed email. The
+    flag is a nudge, never a login gate (see app.main)."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "email_verified" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+    conn.close()
+
+
+def set_email_verified(user_id):
+    """Mark the user's email verified."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET email_verified = 1 WHERE id = ?",
+        (user_id,),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _migrate_email_tokens():
+    """Create the email token table (password reset + email
+    verification). One row per (user, purpose); issuing a new token
+    replaces the old one, so only the latest link ever works.
+
+    NOTE: tokens are stored in plaintext SQLite, like the COROS
+    tokens in coros_connections. That is fine for a single-user app
+    on his own machine, but it is NOT production-hardened - a real
+    multi-user deployment should store only a hash of each token.
+    Tokens are short-lived (reset 1h, verify 24h) and single-use.
+    """
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS email_tokens (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          purpose TEXT NOT NULL,
+          token TEXT NOT NULL UNIQUE,
+          expires_at TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(user_id, purpose)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def issue_email_token(user_id, purpose, ttl_seconds):
+    """Issue a single-use token for one user + purpose ('reset' or
+    'verify'). Any earlier token for the same user + purpose is
+    replaced, so only the latest link works. Returns the token."""
+    token = secrets.token_urlsafe(32)
+    expires_at = (datetime.now(timezone.utc)
+                  + timedelta(seconds=ttl_seconds)).isoformat()
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO email_tokens (user_id, purpose, token, expires_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id, purpose) DO UPDATE SET
+             token = excluded.token,
+             expires_at = excluded.expires_at""",
+        (user_id, purpose, token, expires_at),
+    )
+    conn.commit()
+    conn.close()
+    return token
+
+
+def peek_email_token(token, purpose):
+    """The token row for a (token, purpose) pair, or None when there
+    is no such token or it has expired. Does not consume the token."""
+    if not token:
+        return None
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM email_tokens WHERE token = ? AND purpose = ?",
+        (token, purpose),
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return None
+    token_row = dict(row)
+    try:
+        expires = datetime.fromisoformat(token_row["expires_at"])
+    except ValueError:
+        return None
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > expires:
+        return None
+    return token_row
+
+
+def consume_email_token(token, purpose):
+    """Use a token: returns the user id when the token exists for
+    this purpose and has not expired, and deletes it so it can never
+    be used again. Returns None otherwise."""
+    row = peek_email_token(token, purpose)
+    if row is None:
+        return None
+    conn = get_connection()
+    conn.execute("DELETE FROM email_tokens WHERE id = ?", (row["id"],))
+    conn.commit()
+    conn.close()
+    return row["user_id"]
+
+
+def get_email_token_for_user(user_id, purpose):
+    """The live token string for one user + purpose, or None. Used by
+    tests to follow a link the app emailed; the routes never expose
+    tokens this way."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT token FROM email_tokens WHERE user_id = ? AND purpose = ?",
+        (user_id, purpose),
+    ).fetchone()
+    conn.close()
+    return row["token"] if row else None

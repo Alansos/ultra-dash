@@ -285,3 +285,61 @@ if __name__ == "__main__":
             print(f"user {user_id}: sent - {result[0]}")
         else:
             print(f"user {user_id}: failed - {result}")
+
+
+# ---------------------------------------------------------------------------
+# Password reset + email verification (slice 29)
+# ---------------------------------------------------------------------------
+
+RESET_TOKEN_TTL_SECONDS = 3600  # 1 hour
+VERIFY_TOKEN_TTL_SECONDS = 24 * 3600  # 24 hours
+
+
+def _send_token_email(user_id, purpose, ttl_seconds, subject, body_template,
+                      link_path, base_url, api_key=None, http_client=None):
+    """Issue a single-use token for (user_id, purpose) and email its
+    link. body_template has one {link} slot. Returns the link.
+    Raises EmailError when the user is unknown or no API key is
+    configured."""
+    user = get_user_by_id(user_id)
+    if user is None:
+        raise EmailError("User not found.")
+    key = api_key or os.environ.get("RESEND_API_KEY")
+    if not key:
+        raise EmailError(
+            "Email is not configured (RESEND_API_KEY is missing).")
+    token = db.issue_email_token(user_id, purpose, ttl_seconds)
+    link = f"{str(base_url).rstrip('/')}/{link_path}/{token}"
+    send_email(key, user["email"], subject,
+               body_template.format(link=link), http_client=http_client)
+    return link
+
+
+def send_password_reset_email(user_id, base_url, api_key=None,
+                              http_client=None):
+    """Email a password-reset link (single-use, 1 hour). Returns the
+    link. Raises EmailError when the user is unknown or no API key
+    is configured."""
+    return _send_token_email(
+        user_id, "reset", RESET_TOKEN_TTL_SECONDS,
+        "Reset your Ultra Dash password",
+        "Hi,\n\nSomeone asked to reset the password for this Ultra Dash "
+        "account. If that was you, set a new password here (the link "
+        "works once and expires in 1 hour):\n\n{link}\n\nIf that was "
+        "not you, ignore this email - your password stays as it is.\n",
+        "reset-password", base_url, api_key, http_client)
+
+
+def send_verification_email(user_id, base_url, api_key=None,
+                            http_client=None):
+    """Email an email-verification link (single-use, 24 hours).
+    Returns the link. Raises EmailError when the user is unknown or
+    no API key is configured."""
+    return _send_token_email(
+        user_id, "verify", VERIFY_TOKEN_TTL_SECONDS,
+        "Verify your Ultra Dash email",
+        "Hi,\n\nThanks for joining Ultra Dash. Confirm this is your "
+        "email by opening this link (it works once and expires in "
+        "24 hours):\n\n{link}\n\nIf you did not create this account, "
+        "ignore this email.\n",
+        "verify", base_url, api_key, http_client)

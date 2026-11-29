@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Email verification</h1>
+<div class="card">
+  {% if ok %}
+  <p class="good">{{ message }}</p>
+  <p><a href="/">Go to your dashboard</a></p>
+  {% else %}
+  <p class="flag">{{ message }}</p>
+  <p class="muted">Links work once and expire after 24 hours. <a href="/login">Log in</a> to request a new one from your dashboard.</p>
+  {% endif %}
+</div>
+{% endblock %}

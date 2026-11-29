@@ -30,6 +30,16 @@
 })();
 </script>
 {% if user %}<p class="muted">Logged in as {{ login_name }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
+{% if dashboard_message %}<p class="muted">{{ dashboard_message }}</p>{% endif %}
+{% if user and not user.email_verified %}
+<div class="card">
+  <h2>Verify your email</h2>
+  <p class="muted">We sent a verification link to your email. Everything still works while you are unverified - this is just a nudge so we know the address is yours.</p>
+  <form action="/verify/resend" method="post">
+    <button type="submit" class="btn-secondary">Resend verification email</button>
+  </form>
+</div>
+{% endif %}
 
 <div class="stats">
   <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} {{ unit_label }}</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
