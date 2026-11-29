@@ -6,6 +6,7 @@ backfill re-downloads FIT files for DB activities whose file is
 missing, without ever touching the DB rows.
 """
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,8 @@ from fastapi.testclient import TestClient
 import app.db as db
 import app.main as main_module
 import app.coros_sync as coros_sync_module
-from app.coros_sync import backfill_missing_uploads
+from app.coros_mcp import CorosMcpError
+from app.coros_sync import CorosSyncError, backfill_missing_uploads
 from app.main import app
 from test_coros_sync import FakeMcpClient, FIT_BYTES, _save_connection
 from test_share_image import _register, _seed_run
@@ -50,10 +52,15 @@ def test_missing_coros_file_restored_without_duplicate_row(client):
     dest = coros_sync_module.UPLOAD_DIR / "coros_123.fit"
     dest.unlink()
     assert not dest.exists()
+    fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
+                           "date": "2026-09-27"}])
     summary = backfill_missing_uploads(
-        user["id"], client_factory=lambda token: FakeMcpClient([]))
+        user["id"], client_factory=lambda token: fake)
     assert summary["restored"] == 1
     assert summary["failed"] == 0
+    # The download carried the sport type from the list call: COROS
+    # requires sportType alongside labelId.
+    assert fake.download_calls == [("123", 100)]
     assert dest.exists()
     rows = [a for a in db.get_activities_for_user(user["id"])
             if a["filename"] == "coros_123.fit"]
@@ -69,6 +76,8 @@ def test_present_file_skipped(client):
         user["id"], client_factory=lambda token: fake)
     assert summary["restored"] == 0
     assert summary["skipped"] == 1
+    # Nothing missing, so no COROS call at all - not even a list.
+    assert fake.list_calls == []
     assert fake.download_calls == []
 
 
@@ -78,7 +87,9 @@ def test_limit_error_stops_run_and_reports_limit_reached(client):
     _seed_run(client, user["id"], "coros_111.fit", long_run=False)
     _seed_run(client, user["id"], "coros_222.fit", long_run=False)
     (coros_sync_module.UPLOAD_DIR / "coros_111.fit").unlink()
-    fake = FakeMcpClient([], limit_labels={"111"})
+    fake = FakeMcpClient(
+        [{"label_id": "111", "sport_type": 100, "date": "2026-09-27"}],
+        limit_labels={"111"})
     summary = backfill_missing_uploads(
         user["id"], client_factory=lambda token: fake)
     assert summary["limit_reached"] is True
@@ -87,7 +98,7 @@ def test_limit_error_stops_run_and_reports_limit_reached(client):
     # The cap error stops the run: only the capped label was tried.
     # (The present file may or may not be visited first - both rows
     # share a start_time - so the test asserts nothing about it.)
-    assert [call[0] for call in fake.download_calls] == ["111"]
+    assert fake.download_calls == [("111", 100)]
 
 
 def test_gpx_filename_skipped(client):
@@ -100,6 +111,8 @@ def test_gpx_filename_skipped(client):
         user["id"], client_factory=lambda token: fake)
     assert summary["skipped"] == 1
     assert summary["restored"] == 0
+    # A manual upload is skipped before any COROS call is made.
+    assert fake.list_calls == []
     assert fake.download_calls == []
 
 
@@ -109,13 +122,71 @@ def test_url_download_path(client):
     _seed_run(client, user["id"], "coros_123.fit", long_run=False)
     (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
     fake = FakeMcpClient(
-        [], downloads={"123": {"data": None,
-                               "url": "https://example.invalid/f.fit"}},
+        [{"label_id": "123", "sport_type": 100, "date": "2026-09-27"}],
+        downloads={"123": {"data": None,
+                           "url": "https://example.invalid/f.fit"}},
         urls={"https://example.invalid/f.fit": FIT_BYTES})
     summary = backfill_missing_uploads(
         user["id"], client_factory=lambda token: fake)
     assert summary["restored"] == 1
     assert (coros_sync_module.UPLOAD_DIR / "coros_123.fit").exists()
+
+
+def test_unlisted_activity_fails_without_download(client):
+    """COROS no longer lists the missing activity: it counts as
+    failed, names the label, and no download is attempted - the
+    backfill never guesses a sport type."""
+    user = _register(client)
+    _save_connection(user["id"])
+    _seed_run(client, user["id"], "coros_999.fit", long_run=False)
+    (coros_sync_module.UPLOAD_DIR / "coros_999.fit").unlink()
+    fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
+                           "date": "2026-09-27"}])
+    summary = backfill_missing_uploads(
+        user["id"], client_factory=lambda token: fake)
+    assert summary["restored"] == 0
+    assert summary["failed"] == 1
+    assert "999" in summary["errors"][0]
+    assert "sport type" in summary["errors"][0]
+    assert fake.download_calls == []
+
+
+class _FailingListClient(FakeMcpClient):
+    """A fake whose list call fails, like COROS being unreachable."""
+
+    def list_activities(self, start_date=None, end_date=None, limit=20):
+        raise CorosMcpError("COROS list failed")
+
+
+def test_list_failure_aborts_run(client):
+    """A failed list call aborts the whole backfill: with no list
+    there is no way to learn a sport type, so nothing is downloaded."""
+    user = _register(client)
+    _save_connection(user["id"])
+    _seed_run(client, user["id"], "coros_123.fit", long_run=False)
+    (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
+    fake = _FailingListClient([])
+    with pytest.raises(CorosSyncError):
+        backfill_missing_uploads(
+            user["id"], client_factory=lambda token: fake)
+    assert fake.download_calls == []
+    assert not (coros_sync_module.UPLOAD_DIR / "coros_123.fit").exists()
+
+
+def test_list_window_starts_at_oldest_missing_activity(client):
+    """The list window opens at the oldest missing activity's start
+    date (the seeded runs start 2026-09-27) and runs to today."""
+    user = _register(client)
+    _save_connection(user["id"])
+    _seed_run(client, user["id"], "coros_123.fit", long_run=False)
+    (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
+    fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
+                           "date": "2026-09-27"}])
+    summary = backfill_missing_uploads(
+        user["id"], client_factory=lambda token: fake)
+    assert summary["restored"] == 1
+    assert fake.list_calls[0][0] == "20260927"
+    assert fake.list_calls[-1][1] == date.today().strftime("%Y%m%d")
 
 
 def test_backfill_endpoint_rejects_bad_secret(client, monkeypatch):

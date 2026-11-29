@@ -387,8 +387,36 @@ def _label_id_for_filename(filename):
     return None
 
 
+def _list_sport_types(client, start, end):
+    """{label_id: sport_type} for the user's COROS activities in the
+    window, listed in 7-day chunks exactly like sync_recent_activities.
+
+    The backfill needs this because COROS requires sportType with
+    labelId on downloadActivityFitFiles and the DB stores no sport
+    type. Raises CorosSyncError when a list call fails: with no list
+    there is no way to learn a sport type, so the run cannot proceed."""
+    sport_types = {}
+    for chunk_start, chunk_end in _chunks(start, end):
+        try:
+            records = client.list_activities(
+                start_date=chunk_start.strftime("%Y%m%d"),
+                end_date=chunk_end.strftime("%Y%m%d"),
+                limit=LIST_LIMIT,
+            )
+        except CorosMcpError as exc:
+            raise CorosSyncError(
+                "Could not list COROS activities to find sport types: "
+                f"{exc}") from exc
+        for record in records:
+            label_id = record.get("label_id")
+            sport_type = record.get("sport_type")
+            if label_id and sport_type is not None:
+                sport_types[label_id] = sport_type
+    return sport_types
+
+
 def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
-                             max_files=MAX_FILES_PER_SYNC):
+                             max_files=MAX_FILES_PER_SYNC, today=None):
     """Re-download FIT files for DB activities whose file is missing
     from UPLOAD_DIR. Returns {"restored", "skipped", "failed",
     "limit_reached", "errors"}.
@@ -400,12 +428,22 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
     never touched, so a restored file can never duplicate a row.
 
     Only coros_<labelId>.fit files can be restored: the labelId is in
-    the filename, so each file is fetched with the same
-    download_fit_files(label_id) call the sync uses - no date-range
-    download, no re-listing. Manual/GPX uploads are skipped (COROS
-    never had them) and present files are skipped. A daily FIT-cap
-    error stops the run (limit_reached) instead of failing every
-    remaining file, and at most max_files are downloaded per run."""
+    the filename. COROS requires sportType alongside labelId on
+    downloadActivityFitFiles, and the DB stores no sport type, so the
+    run lists the user's activities first - in 7-day chunks from the
+    oldest missing activity's start date (or the last 30 days when no
+    start date parses) to today - and downloads each missing file by
+    labelId+sportType. An activity COROS no longer lists cannot be
+    restored: it counts as failed and the run moves on without ever
+    guessing a sport type. A failed list call aborts the whole run:
+    with no list there is nothing to download by. Manual/GPX uploads
+    are skipped (COROS never had them) and present files are skipped,
+    and when nothing is missing no COROS call is made at all. A daily
+    FIT-cap error stops the run (limit_reached) instead of failing
+    every remaining file, and at most max_files are downloaded per
+    run."""
+    if today is None:
+        today = date.today()
     connection = db.get_coros_connection(user_id)
     if connection is None:
         raise CorosNotConnected("Connect your COROS account first.")
@@ -420,9 +458,10 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
     try:
         client.initialize()
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        # First pass: sort the DB rows into skipped (not a COROS
+        # file, or the file is already there) and missing.
+        missing = []
         for activity in db.get_activities_for_user(user_id):
-            if downloads >= max_files or summary["limit_reached"]:
-                break
             filename = activity.get("filename") or ""
             label_id = _label_id_for_filename(filename)
             if label_id is None:
@@ -433,9 +472,42 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
             if dest.exists():
                 summary["skipped"] += 1
                 continue
+            missing.append((label_id, filename,
+                            activity.get("start_time")))
+        if not missing:
+            # Nothing to restore: no COROS calls at all.
+            return summary
+        # The DB stores no sport type, and COROS requires sportType
+        # with labelId, so list the window covering the missing runs
+        # and learn each label's sport type first.
+        start_days = []
+        for _, _, start_time in missing:
+            if not start_time:
+                continue
+            try:
+                start_days.append(datetime.fromisoformat(start_time).date())
+            except ValueError:
+                continue
+        if start_days:
+            start = min(start_days)
+        else:
+            start = today - timedelta(days=FIRST_SYNC_DAYS)
+        sport_types = _list_sport_types(client, start, today)
+        for label_id, filename, _start_time in missing:
+            if downloads >= max_files or summary["limit_reached"]:
+                break
+            sport_type = sport_types.get(label_id)
+            if sport_type is None:
+                summary["failed"] += 1
+                summary["errors"].append(
+                    f"COROS no longer lists activity {label_id}; cannot "
+                    "determine its sport type.")
+                continue
+            dest = UPLOAD_DIR / Path(filename).name
             try:
                 files = client.download_fit_files(
-                    label_id=label_id, limit=DOWNLOAD_LIMIT)
+                    label_id=label_id, sport_type=sport_type,
+                    limit=DOWNLOAD_LIMIT)
             except CorosMcpError as exc:
                 summary["failed"] += 1
                 summary["errors"].append(str(exc))
