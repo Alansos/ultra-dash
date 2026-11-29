@@ -13,6 +13,21 @@
   else if (h >= 17 && h < 22) g = 'Good evening';
   el.textContent = g + (name ? ', ' + name : '');
 })();
+(function () {
+  // COROS sync dates are stored as UTC ISO timestamps. Show them in the
+  // viewer's local time instead of the raw UTC date, which reads as
+  // tomorrow after 6pm in Chicago. The server-rendered date stays as
+  // the no-JS fallback.
+  var els = document.querySelectorAll('.local-date');
+  els.forEach(function (el) {
+    var d = new Date(el.dataset.utc);
+    if (isNaN(d)) return;
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    el.textContent = y + '-' + m + '-' + day;
+  });
+})();
 </script>
 {% if user %}<p class="muted">Logged in as {{ login_name }} · <a href="/settings">Settings</a>{% if username %} · <a href="/u/{{ username }}">View public profile</a>{% endif %} · <a href="/logout">Log out</a></p>{% endif %}
 
@@ -23,152 +38,7 @@
   <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} {{ unit_label }}</div><div class="muted">{{ stats.total_runs }} runs</div></div>
 </div>
 
-<div class="card">
-  <h2>Upload a run</h2>
-  {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
-  <form action="/upload" method="post" enctype="multipart/form-data">
-    <label class="btn" for="file">Choose a run file</label>
-    <input type="file" id="file" name="file" accept=".gpx,.fit" required>
-    <span id="fileName" class="muted file-name">No file chosen</span>
-    <button type="submit">Upload</button>
-  </form>
-</div>
-<div class="card">
-  <h2>COROS watch</h2>
-  {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
-  {% if coros_connected %}
-    <p class="good">Connected to your COROS account.</p>
-    {% if coros_last_sync %}<p class="muted">Last sync: {{ coros_last_sync[:10] }}</p>{% endif %}
-    {% if coros_auto_sync_enabled %}<p class="muted">Auto-sync on{% if coros_last_auto_sync %} · last run {{ coros_last_auto_sync[:10] }}{% endif %}</p>{% else %}<p class="muted">Auto-sync off — turn it on in <a href="/settings">Settings</a>.</p>{% endif %}
-    <form action="/coros/sync" method="post">
-      <button type="submit">Sync now</button>
-    </form>
-    <form action="/coros/disconnect" method="post">
-      <button type="submit" class="btn-secondary">Disconnect</button>
-    </form>
-  {% else %}
-    <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Ultra Dash never sees your password.</p>
-    <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
-  {% endif %}
-</div>
-<div class="card">
-  <h2>Sleep</h2>
-  {% if sleep.last %}
-    <p>Last night ({{ sleep.last_date }}): <strong>{{ sleep.last_total_display or '—' }}</strong>{% if sleep.last_deep_display %} · Deep {{ sleep.last_deep_display }}{% endif %}{% if sleep.last_rem_display %} · REM {{ sleep.last_rem_display }}{% endif %}</p>
-    {% if sleep.last_score is not none %}<div class="score-row"><span class="score-label">Last night score</span><div class="score-bar"><div class="score-fill score-{{ sleep.last_score_band }}" style="width: {{ sleep.last_score }}%"></div></div><strong>{{ sleep.last_score }}</strong></div>{% endif %}
-    {% if sleep.avg_score_7d is not none %}<div class="score-row"><span class="score-label">7-day avg score</span><div class="score-bar"><div class="score-fill score-{{ sleep.avg_score_band }}" style="width: {{ sleep.avg_score_7d }}%"></div></div><strong>{{ sleep.avg_score_7d }}</strong></div>{% endif %}
-    <p class="muted">7-day average: {{ sleep.avg_7d_display or '—' }} over {{ sleep.nights_7d }} night{{ 's' if sleep.nights_7d != 1 else '' }}. Sleep is context — it never changes your load, fitness, or fatigue numbers.</p>
-  {% else %}
-    <p class="muted">No sleep data yet — sync your COROS and your sleep comes in with your runs.</p>
-  {% endif %}
-</div><div class="card">
-  <h2>Race predictions</h2>
-  {% if race_predictions.fitness %}
-    {% if race_predictions.pred_50k_display %}
-    <p class="big-num">{{ race_predictions.pred_50k_display }}</p>
-    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} {{ pace_label }}</p>
-    {% else %}
-    <p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
-    {% endif %}
-    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} {{ pace_label }}{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
-    <p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
-    {% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
-  {% else %}
-    <p class="muted">No race predictions yet — sync your COROS and your fitness assessment comes in with your runs.</p>
-  {% endif %}
-</div>
-<div class="card">
-  <h2>Race preparation</h2>
-  {% if race_prep.has_race %}
-    {% if race_prep.days_to_race is not none and race_prep.days_to_race >= 0 %}
-    <p class="big-num">{{ race_prep.days_to_race }} days to race day</p>
-    {% else %}
-    <p class="muted">Race day has passed — set your next race date.</p>
-    {% endif %}
-    <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} {{ unit_label }} run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
-    {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} {{ unit_label }} on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
-    <p><strong>Fueling</strong> — {% if race_prep.fueling.state == 'logged' %}{{ race_prep.fueling.hit_hours }} of {{ race_prep.fueling.total_hours }} long-run hours hit the carb target ({{ race_prep.fueling.adherence_pct }}%){% if race_prep.fueling.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.fueling.state == 'no_logs' %}no fuel logged on your long runs{% else %}no long runs yet — fueling is scored on runs over 50 km or 6 hours{% endif %}</p>
-    <p><strong>Elevation</strong> — {{ race_prep.elevation.vert_4w_m }} m climbed in the last 4 weeks{% if race_prep.elevation.change_pct is not none %} ({{ race_prep.elevation.change_pct }}% vs the 4 weeks before){% endif %}</p>
-    <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} {{ pace_label }}{% endif %}</p>
-    <p><strong>Sleep</strong> — {% if race_prep.sleep.avg_7d_display %}7-day average {{ race_prep.sleep.avg_7d_display }} over {{ race_prep.sleep.nights_7d }} night{{ 's' if race_prep.sleep.nights_7d != 1 else '' }}{% else %}no sleep data yet{% endif %} · context only, it never changes your load numbers.</p>
-    <p><strong>Priority</strong></p>
-    {% for r in race_prep.recommendations %}<p class="{{ 'good' if race_prep.all_clear else 'flag' }}">{{ r }}</p>{% endfor %}
-  {% else %}
-    <p class="muted">Set your race date below.</p>
-  {% endif %}
-</div>
-<div class="card">
-  {% if race_plan %}
-<div class="card">
-  <h2>Race plan</h2>
-  <p><strong>{{ race_plan.race_name or 'Your race' }}</strong> — {{ race_plan.distance_km }} km · goal {{ race_plan.goal_display }}</p>
-  <p class="big-num">{{ race_plan.total_display }}</p>
-  <p>Plan total at your goal pace{% if race_plan.over_goal_display %} — {{ race_plan.over_goal_display }} over your goal with your fade applied{% endif %}</p>
-  <p><a href="/race-plan">Full plan</a></p>
-</div>
-{% endif %}
-  <h2>Descent load</h2>
-  {% if descent.has_data %}
-    <p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>
-    {% if descent.baseline_weekly_load is not none %}<p class="muted">4-week baseline: {{ descent.baseline_weekly_load }} per week.</p>{% else %}<p class="muted">No downhill in the last 4 weeks to compare against yet.</p>{% endif %}
-  {% else %}
-    <p class="muted">No descent data yet — re-upload a run to measure it. Runs imported before this update show "—".</p>
-  {% endif %}
-  <p class="muted">Descent load is a dose, not a damage score: it adds up descent metres x descent speed over every downhill. NGP treats up and down symmetrically and your body doesn't. Estimate — UltraDash's own heuristic, not a validated damage score.</p>
-</div>
-<div class="card">
-  <h2>Taper guidance</h2>
-  <form action="/race-date" method="post">
-    <label for="race_date">Next race date</label>
-    <input type="date" id="race_date" name="race_date" value="{{ race_date or '' }}" required>
-    <button type="submit">Save</button>
-  </form>
-  {% if guidance %}
-    {% if guidance.days_to_race is not none and guidance.days_to_race >= 0 %}
-    <p class="big-num">{{ guidance.days_to_race }} days to race day</p>
-    {% if taper_pct is not none %}
-    <div class="progress"><div class="progress-fill" style="width: {{ taper_pct }}%"></div></div>
-    <p class="muted">Taper progress: {{ taper_pct }}% through the 3-week taper window</p>
-    {% endif %}
-    {% endif %}
-    <p class="{{ 'good' if guidance.status == 'on_track' else 'flag' if guidance.status in ['cut_more', 'cut_too_much'] else 'muted' }}">{{ guidance.message }}</p>
-    {% if guidance.drop_pct is not none %}
-    <p class="muted">Build block: {{ guidance.base_km }} {{ unit_label }} · Taper so far: {{ guidance.taper_km }} {{ unit_label }} · Drop: {{ guidance.drop_pct }}%</p>
-    {% endif %}
-  {% elif race_date %}
-    <p class="muted">No taper guidance yet.</p>
-  {% else %}
-    <p class="muted">Set your next race date to see taper guidance.</p>
-  {% endif %}
-</div>
-
-<div class="card">
-  <h2>Threshold pace</h2>
-  <form action="/threshold-pace" method="post">
-    <label for="threshold_pace">Threshold pace (min{{ pace_label }})</label>
-    <input type="text" id="threshold_pace" name="threshold_pace" value="{{ threshold_pace_display or '' }}" placeholder="4:30" inputmode="numeric">
-    <button type="submit">Save</button>
-  </form>
-  {% if threshold_pace_display %}
-    <p class="muted">Current threshold: <strong>{{ threshold_pace_display }} {{ pace_label }}</strong> — this powers your Training Stress Score, fitness, fatigue and form (coming next).</p>
-  {% else %}
-    <p class="muted">Set your threshold pace — roughly your fastest pace you can hold for about an hour, or your 10K race pace. It powers your Training Stress Score, fitness, fatigue and form (coming next). Leave blank and save to clear it.</p>
-  {% endif %}
-</div>
-
-<div class="card">
-  <h2>Fuel targets</h2>
-  <form action="/fuel-targets" method="post">
-    <label for="carbs_g">Carbs per hour (g)</label>
-    <input type="number" id="carbs_g" name="carbs_g" value="{{ fuel_targets.carbs_g | round(0) | int }}" min="0" step="1">
-    <label for="sodium_mg">Sodium per hour (mg)</label>
-    <input type="number" id="sodium_mg" name="sodium_mg" value="{{ fuel_targets.sodium_mg | round(0) | int }}" min="0" step="1">
-    <label for="fluid_oz">Fluid per hour (oz)</label>
-    <input type="number" id="fluid_oz" name="fluid_oz" value="{{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}" min="0" step="1">
-    <button type="submit">Save</button>
-  </form>
-  <p class="muted">Your coach's per-hour targets — the fuel log on each run scores against these. Leave a field blank and save to reset it to the default.</p>
-</div>
+<h2 class="section-title">Training</h2>
 
 <div class="card">
   <h2>Performance management</h2>
@@ -192,42 +62,6 @@
     <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
   {% else %}
     <p class="muted">Upload a run over 50 km or 6 hours and your fade trend will show here.</p>
-  {% endif %}
-</div>
-
-<div class="card">
-  <h2>Share my profile</h2>
-  {% if share_url %}
-    <p class="muted">Anyone with this link can see your training — read-only, your email stays hidden.</p>
-    <input type="text" value="{{ share_url }}" readonly id="shareLink" class="share-link">
-    <p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('shareLink').value)">Copy link</button></p>
-    <form action="/share/disable" method="post">
-      <button type="submit">Turn off sharing</button>
-    </form>
-  {% else %}
-    <p class="muted">Share a read-only link to your training. Your email stays hidden, and you can turn it off anytime.</p>
-    <form action="/share/enable" method="post">
-      <button type="submit">Enable sharing</button>
-    </form>
-  {% endif %}
-</div>
-
-
-<div class="card">
-  <h2>Overtraining alerts</h2>
-  {% if alerts %}
-    {% for a in alerts %}<p class="flag">{{ a.message }}</p>{% endfor %}
-  {% else %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
-</div>
-
-<div class="card">
-  <h2>Workload gauge</h2>
-  {% if acwr_gauge %}
-    <p>Last 7 days vs 4-week average: <strong>{{ acwr_gauge.value }}x</strong> — {{ acwr_gauge.label }}</p>
-    <div class="gauge"><div class="gauge-zone zone-low"></div><div class="gauge-zone zone-good"></div><div class="gauge-zone zone-warn"></div><div class="gauge-zone zone-high"></div><div class="gauge-marker" style="left: {{ acwr_gauge.marker_pct }}%"></div></div>
-    <p class="muted">0.8–1.3 is the sweet spot · over 1.5 is the danger zone</p>
-  {% else %}
-    <p class="muted">Not enough training logged yet to measure workload.</p>
   {% endif %}
 </div>
 
@@ -262,6 +96,24 @@
 </div>
 
 <div class="card">
+  <h2>Workload gauge</h2>
+  {% if acwr_gauge %}
+    <p>Last 7 days vs 4-week average: <strong>{{ acwr_gauge.value }}x</strong> — {{ acwr_gauge.label }}</p>
+    <div class="gauge"><div class="gauge-zone zone-low"></div><div class="gauge-zone zone-good"></div><div class="gauge-zone zone-warn"></div><div class="gauge-zone zone-high"></div><div class="gauge-marker" style="left: {{ acwr_gauge.marker_pct }}%"></div></div>
+    <p class="muted">0.8–1.3 is the sweet spot · over 1.5 is the danger zone</p>
+  {% else %}
+    <p class="muted">Not enough training logged yet to measure workload.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Overtraining alerts</h2>
+  {% if alerts %}
+    {% for a in alerts %}<p class="flag">{{ a.message }}</p>{% endfor %}
+  {% else %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
+</div>
+
+<div class="card">
   <h2>Flags</h2>
   {% if spikes %}
     {% for s in spikes %}<p class="flag">{{ s.week }}: +{{ s.jump_pct }}% jump ({{ s.prev_km }} → {{ s.km }} {{ unit_label }})</p>{% endfor %}
@@ -280,6 +132,182 @@
     {% endfor %}
   </table>
   <p><a href="/activities">See all activities →</a></p>
+</div>
+
+<h2 class="section-title">Race</h2>
+
+<div class="card">
+  <h2>Race preparation</h2>
+  {% if race_prep.has_race %}
+    {% if race_prep.days_to_race is not none and race_prep.days_to_race >= 0 %}
+    <p class="big-num">{{ race_prep.days_to_race }} days to race day</p>
+    {% else %}
+    <p class="muted">Race day has passed — set your next race date.</p>
+    {% endif %}
+    <p><strong>Durability</strong> — {% if race_prep.durability.fade_pct is not none %}fade {{ race_prep.durability.fade_pct }}% on your {{ race_prep.durability.run_km }} {{ unit_label }} run ({{ race_prep.durability.run_date }}){% if race_prep.durability.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.durability.has_long_run %}fade not measured on your last long run — re-upload it to get quarter splits{% else %}no long run yet — fade is measured on runs over 50 km or 6 hours{% endif %}</p>
+    {% if race_prep.durability.longest_30d_km %}<p class="muted">Longest run in the last 30 days: {{ race_prep.durability.longest_30d_km }} {{ unit_label }} on {{ race_prep.durability.longest_30d_date }}.</p>{% endif %}
+    <p><strong>Fueling</strong> — {% if race_prep.fueling.state == 'logged' %}{{ race_prep.fueling.hit_hours }} of {{ race_prep.fueling.total_hours }} long-run hours hit the carb target ({{ race_prep.fueling.adherence_pct }}%){% if race_prep.fueling.flagged %} <span class="flag">Needs attention</span>{% endif %}{% elif race_prep.fueling.state == 'no_logs' %}no fuel logged on your long runs{% else %}no long runs yet — fueling is scored on runs over 50 km or 6 hours{% endif %}</p>
+    <p><strong>Elevation</strong> — {{ race_prep.elevation.vert_4w_m }} m climbed in the last 4 weeks{% if race_prep.elevation.change_pct is not none %} ({{ race_prep.elevation.change_pct }}% vs the 4 weeks before){% endif %}</p>
+    <p><strong>Aerobic</strong> — {% if race_prep.aerobic.ctl is not none %}CTL {{ race_prep.aerobic.ctl }}{% if race_prep.aerobic.ctl_7d_ago is not none %} (was {{ race_prep.aerobic.ctl_7d_ago }} a week ago){% endif %}{% else %}no fitness data yet{% endif %}{% if race_prep.aerobic.vo2max is not none %} · VO2max {{ race_prep.aerobic.vo2max }}{% endif %}{% if race_prep.aerobic.threshold_pace_display %} · Threshold {{ race_prep.aerobic.threshold_pace_display }} {{ pace_label }}{% endif %}</p>
+    <p><strong>Sleep</strong> — {% if race_prep.sleep.avg_7d_display %}7-day average {{ race_prep.sleep.avg_7d_display }} over {{ race_prep.sleep.nights_7d }} night{{ 's' if race_prep.sleep.nights_7d != 1 else '' }}{% else %}no sleep data yet{% endif %} · context only, it never changes your load numbers.</p>
+    <p><strong>Priority</strong></p>
+    {% for r in race_prep.recommendations %}<p class="{{ 'good' if race_prep.all_clear else 'flag' }}">{{ r }}</p>{% endfor %}
+  {% else %}
+    <p class="muted">Set your race date below.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Taper guidance</h2>
+  <form action="/race-date" method="post">
+    <label for="race_date">Next race date</label>
+    <input type="date" id="race_date" name="race_date" value="{{ race_date or '' }}" required>
+    <button type="submit">Save</button>
+  </form>
+  {% if guidance %}
+    {% if guidance.days_to_race is not none and guidance.days_to_race >= 0 %}
+    <p class="big-num">{{ guidance.days_to_race }} days to race day</p>
+    {% if taper_pct is not none %}
+    <div class="progress"><div class="progress-fill" style="width: {{ taper_pct }}%"></div></div>
+    <p class="muted">Taper progress: {{ taper_pct }}% through the 3-week taper window</p>
+    {% endif %}
+    {% endif %}
+    <p class="{{ 'good' if guidance.status == 'on_track' else 'flag' if guidance.status in ['cut_more', 'cut_too_much'] else 'muted' }}">{{ guidance.message }}</p>
+    {% if guidance.drop_pct is not none %}
+    <p class="muted">Build block: {{ guidance.base_km }} {{ unit_label }} · Taper so far: {{ guidance.taper_km }} {{ unit_label }} · Drop: {{ guidance.drop_pct }}%</p>
+    {% endif %}
+  {% elif race_date %}
+    <p class="muted">No taper guidance yet.</p>
+  {% else %}
+    <p class="muted">Set your next race date to see taper guidance.</p>
+  {% endif %}
+</div>
+
+{% if race_plan %}
+<div class="card">
+  <h2>Race plan</h2>
+  <p><strong>{{ race_plan.race_name or 'Your race' }}</strong> — {{ race_plan.distance_km }} km · goal {{ race_plan.goal_display }}</p>
+  <p class="big-num">{{ race_plan.total_display }}</p>
+  <p>Plan total at your goal pace{% if race_plan.over_goal_display %} — {{ race_plan.over_goal_display }} over your goal with your fade applied{% endif %}</p>
+  <p><a href="/race-plan">Full plan</a></p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Race predictions</h2>
+  {% if race_predictions.fitness %}
+    {% if race_predictions.pred_50k_display %}
+    <p class="big-num">{{ race_predictions.pred_50k_display }}</p>
+    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} {{ pace_label }}</p>
+    {% else %}
+    <p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
+    {% endif %}
+    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} {{ pace_label }}{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
+    <p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
+    {% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
+  {% else %}
+    <p class="muted">No race predictions yet — sync your COROS and your fitness assessment comes in with your runs.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Descent load</h2>
+  {% if descent.has_data %}
+    <p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>
+    {% if descent.baseline_weekly_load is not none %}<p class="muted">4-week baseline: {{ descent.baseline_weekly_load }} per week.</p>{% else %}<p class="muted">No downhill in the last 4 weeks to compare against yet.</p>{% endif %}
+  {% else %}
+    <p class="muted">No descent data yet — re-upload a run to measure it. Runs imported before this update show "—".</p>
+  {% endif %}
+  <p class="muted">Descent load is a dose, not a damage score: it adds up descent metres x descent speed over every downhill. NGP treats up and down symmetrically and your body doesn't. Estimate — UltraDash's own heuristic, not a validated damage score.</p>
+</div>
+
+<h2 class="section-title">Recovery &amp; setup</h2>
+
+<div class="card">
+  <h2>Sleep</h2>
+  {% if sleep.last %}
+    <p>Last night ({{ sleep.last_date }}): <strong>{{ sleep.last_total_display or '—' }}</strong>{% if sleep.last_deep_display %} · Deep {{ sleep.last_deep_display }}{% endif %}{% if sleep.last_rem_display %} · REM {{ sleep.last_rem_display }}{% endif %}</p>
+    {% if sleep.last_score is not none %}<div class="score-row"><span class="score-label">Last night score</span><div class="score-bar"><div class="score-fill score-{{ sleep.last_score_band }}" style="width: {{ sleep.last_score }}%"></div></div><strong>{{ sleep.last_score }}</strong></div>{% endif %}
+    {% if sleep.avg_score_7d is not none %}<div class="score-row"><span class="score-label">7-day avg score</span><div class="score-bar"><div class="score-fill score-{{ sleep.avg_score_band }}" style="width: {{ sleep.avg_score_7d }}%"></div></div><strong>{{ sleep.avg_score_7d }}</strong></div>{% endif %}
+    <p class="muted">7-day average: {{ sleep.avg_7d_display or '—' }} over {{ sleep.nights_7d }} night{{ 's' if sleep.nights_7d != 1 else '' }}. Sleep is context — it never changes your load, fitness, or fatigue numbers.</p>
+  {% else %}
+    <p class="muted">No sleep data yet — sync your COROS and your sleep comes in with your runs.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>COROS watch</h2>
+  {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
+  {% if coros_connected %}
+    <p class="good">Connected to your COROS account.</p>
+    {% if coros_last_sync %}<p class="muted">Last sync: <span class="local-date" data-utc="{{ coros_last_sync }}">{{ coros_last_sync[:10] }}</span></p>{% endif %}
+    {% if coros_auto_sync_enabled %}<p class="muted">Auto-sync on{% if coros_last_auto_sync %} · last run <span class="local-date" data-utc="{{ coros_last_auto_sync }}">{{ coros_last_auto_sync[:10] }}</span>{% endif %}</p>{% else %}<p class="muted">Auto-sync off — turn it on in <a href="/settings">Settings</a>.</p>{% endif %}
+    <form action="/coros/sync" method="post">
+      <button type="submit">Sync now</button>
+    </form>
+    <form action="/coros/disconnect" method="post">
+      <button type="submit" class="btn-secondary">Disconnect</button>
+    </form>
+  {% else %}
+    <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Ultra Dash never sees your password.</p>
+    <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Upload a run</h2>
+  {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
+  <form action="/upload" method="post" enctype="multipart/form-data">
+    <label class="btn" for="file">Choose a run file</label>
+    <input type="file" id="file" name="file" accept=".gpx,.fit" required>
+    <span id="fileName" class="muted file-name">No file chosen</span>
+    <button type="submit">Upload</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Threshold pace</h2>
+  <form action="/threshold-pace" method="post">
+    <label for="threshold_pace">Threshold pace (min{{ pace_label }})</label>
+    <input type="text" id="threshold_pace" name="threshold_pace" value="{{ threshold_pace_display or '' }}" placeholder="4:30" inputmode="numeric">
+    <button type="submit">Save</button>
+  </form>
+  {% if threshold_pace_display %}
+    <p class="muted">Current threshold: <strong>{{ threshold_pace_display }} {{ pace_label }}</strong> — this powers your Training Stress Score, fitness, fatigue and form.</p>
+  {% else %}
+    <p class="muted">Set your threshold pace — roughly your fastest pace you can hold for about an hour, or your 10K race pace. It powers your Training Stress Score, fitness, fatigue and form. Leave blank and save to clear it.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Fuel targets</h2>
+  <form action="/fuel-targets" method="post">
+    <label for="carbs_g">Carbs per hour (g)</label>
+    <input type="number" id="carbs_g" name="carbs_g" value="{{ fuel_targets.carbs_g | round(0) | int }}" min="0" step="1">
+    <label for="sodium_mg">Sodium per hour (mg)</label>
+    <input type="number" id="sodium_mg" name="sodium_mg" value="{{ fuel_targets.sodium_mg | round(0) | int }}" min="0" step="1">
+    <label for="fluid_oz">Fluid per hour (oz)</label>
+    <input type="number" id="fluid_oz" name="fluid_oz" value="{{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}" min="0" step="1">
+    <button type="submit">Save</button>
+  </form>
+  <p class="muted">Your coach's per-hour targets — the fuel log on each run scores against these. Leave a field blank and save to reset it to the default.</p>
+</div>
+
+<div class="card">
+  <h2>Share my profile</h2>
+  {% if share_url %}
+    <p class="muted">Anyone with this link can see your training — read-only, your email stays hidden.</p>
+    <input type="text" value="{{ share_url }}" readonly id="shareLink" class="share-link">
+    <p><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('shareLink').value)">Copy link</button></p>
+    <form action="/share/disable" method="post">
+      <button type="submit">Turn off sharing</button>
+    </form>
+  {% else %}
+    <p class="muted">Share a read-only link to your training. Your email stays hidden, and you can turn it off anytime.</p>
+    <form action="/share/enable" method="post">
+      <button type="submit">Enable sharing</button>
+    </form>
+  {% endif %}
 </div>
 
 <script>
