@@ -988,3 +988,35 @@ def dismiss_onboarding(user_id):
     )
     conn.commit()
     conn.close()
+
+
+
+def delete_user(user_id: int):
+    """Delete a user and ALL of their data: runs and their fuel logs,
+    COROS connection, sleep, fitness assessment, race plan, email
+    tokens, and follows in both directions. The profile photo lives
+    on the users row, so it goes with the row. No foreign keys are
+    declared, so every table is deleted explicitly, in one
+    transaction. Returns True when a user row was deleted."""
+    conn = get_connection()
+    conn.execute(
+        "DELETE FROM fuel_logs WHERE activity_id IN "
+        "(SELECT id FROM activities WHERE user_id = ?)",
+        (user_id,),
+    )
+    conn.execute("DELETE FROM activities WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM coros_connections WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM sleep WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM fitness_assessment WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM follows WHERE follower_id = ? OR followed_id = ?",
+        (user_id, user_id),
+    )
+    conn.execute("DELETE FROM race_plans WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
+    cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1

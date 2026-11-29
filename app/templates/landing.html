@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% if landing_message %}<p class="muted">{{ landing_message }}</p>{% endif %}
 <h1>Training for ultrarunners, measured where it matters.</h1>
 <p>UltraDash is a training dashboard for ultrarunners. It turns your watch data into the numbers that decide a 100-mile race: how much you fade overnight, whether you fueled enough, how much downhill you absorbed, and what your fitness says about a flat 50K.</p>
 <p><a class="btn" href="/register">Create an account</a> <a class="btn btn-secondary" href="/login">Log in</a></p>

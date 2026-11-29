@@ -383,6 +383,16 @@ def set_units(user_id: int, value: str):
     return get_user_by_id(user_id)
 
 
+def check_password(user_id: int, password: str) -> bool:
+    """Whether the password matches the user's stored hash. False
+    when the user does not exist or the password is wrong."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT password_hash FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    return bool(row) and verify_password(password or "", row["password_hash"])
+
 
 def change_password(user_id: int, current_password: str, new_password: str,
                     confirm_password: str):

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Delete your account</h1>
+<p><a href="/settings">← Back to Settings</a></p>
+<div class="card danger-zone">
+  <h2>This cannot be undone</h2>
+  <p>Deleting your account permanently removes:</p>
+  <ul>
+    <li>Your runs, fuel logs, and notes</li>
+    <li>Your sleep history and fitness assessment</li>
+    <li>Your race plans and fuel targets</li>
+    <li>Your COROS connection</li>
+    <li>Your profile, photo, follows, and public profile</li>
+  </ul>
+  <p class="muted">Your runs will no longer appear on anyone's following list, and your public profile will disappear.</p>
+  {% if error %}<p class="flag">{{ error }}</p>{% endif %}
+  <form action="/settings/delete-account" method="post">
+    <label for="password">Type your current password to confirm</label>
+    <input type="password" id="password" name="password" required>
+    <button type="submit" class="btn-danger">Yes, delete my account permanently</button>
+  </form>
+  <p><a href="/settings">Cancel — keep my account</a></p>
+</div>
+{% endblock %}

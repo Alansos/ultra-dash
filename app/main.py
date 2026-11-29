@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
@@ -20,7 +20,7 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              register_client, revoke_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             sync_recent_activities, sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
@@ -335,7 +335,9 @@ def dashboard(request: Request):
     if user is None:
         # Logged-out visitors get the public landing page, not a
         # redirect to login: this is the front door for new runners.
-        return templates.TemplateResponse(request, "landing.html", {})
+        return templates.TemplateResponse(request, "landing.html", {
+            "landing_message": request.session.pop("landing_message", None),
+})
     units = units_for(user)
     acts = get_activities_for_user(user["id"])
     weekly = weekly_load(acts, units=units)
@@ -1342,6 +1344,48 @@ def save_new_password(request: Request, current_password: str = Form(""), new_pa
         return _json_ok(message)
     request.session["settings_message"] = message
     return RedirectResponse("/settings", status_code=303)
+
+
+
+# ---------------------------------------------------------------------------
+# Account deletion (slice 32)
+# ---------------------------------------------------------------------------
+
+@app.get("/settings/delete-account")
+def delete_account_page(request: Request):
+    """The delete-account confirmation page. Login required; the page
+    lists everything that goes away, and nothing is deleted from
+    here - the POST with the current password does that."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(request, "delete_account.html", {
+        "error": None,
+    })
+
+
+@app.post("/settings/delete-account")
+def delete_account(request: Request, password: str = Form("")):
+    """Delete the logged-in user's account and all of their data. A
+    full-page form post (not a background save): the current password
+    must match, and a wrong password deletes nothing. On success the
+    session is cleared, the uploaded run files go with the account,
+    and the landing page confirms the deletion."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if not check_password(user["id"], password):
+        return templates.TemplateResponse(request, "delete_account.html", {
+            "error": "Current password is incorrect.",
+        }, status_code=400)
+    filenames = [a["filename"] for a in get_activities_for_user(user["id"])]
+    delete_user(user["id"])
+    for name in filenames:
+        (UPLOAD_DIR / Path(name).name).unlink(missing_ok=True)
+    request.session.clear()
+    request.session["landing_message"] = (
+        "Your account and all of your data have been deleted.")
+    return RedirectResponse("/", status_code=303)
 
 
 @app.get("/register")
