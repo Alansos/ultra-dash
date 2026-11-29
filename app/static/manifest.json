@@ -1,0 +1,22 @@
+{
+  "background_color": "#0E0E0E",
+  "description": "A training dashboard for ultrarunners.",
+  "display": "standalone",
+  "icons": [
+    {
+      "sizes": "192x192",
+      "src": "/static/icons/icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any maskable",
+      "sizes": "512x512",
+      "src": "/static/icons/icon-512.png",
+      "type": "image/png"
+    }
+  ],
+  "name": "UltraDash",
+  "short_name": "UltraDash",
+  "start_url": "/",
+  "theme_color": "#0E0E0E"
+}

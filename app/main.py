@@ -8,7 +8,8 @@ import secrets
 import time
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -33,6 +34,11 @@ from app.units import (UNITS_KM, convert_distance, distance_label,
                        units_for)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Created at import so the /static mount never fails on a fresh
+# checkout where the icons have not been generated yet.
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+
 
 
 @asynccontextmanager
@@ -61,6 +67,7 @@ def _secret_key():
 
 app = FastAPI(title="Ultra Dash", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=_secret_key())
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 def current_user(request: Request):
     """Return the logged-in user, or None."""
@@ -329,15 +336,40 @@ def _race_prediction_context(fitness, units=UNITS_KM):
         "pred_marathon_display": format_duration(
             fitness.get("pred_marathon_s")),
     }
+
+@app.get("/manifest.json")
+def manifest():
+    """The PWA manifest: one file in app/static, served at the root."""
+    return FileResponse(
+        STATIC_DIR / "manifest.json",
+        media_type="application/manifest+json",
+    )
+
+
+@app.get("/sw.js")
+def service_worker():
+    """The service worker, served at the root so its scope is "/".
+    No-cache so updates reach installed browsers."""
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+
 @app.get("/")
 def dashboard(request: Request):
     user = current_user(request)
     if user is None:
-        # Logged-out visitors get the public landing page, not a
-        # redirect to login: this is the front door for new runners.
+    # Logged-out visitors get the public landing page, not a
+    # redirect to login: this is the front door for new runners.
+    # The X-UltraDash-Page header is the service worker's guard:
+    # it only caches a "/" response carrying this header, so a
+    # logged-in dashboard can never land in the cache.
         return templates.TemplateResponse(request, "landing.html", {
-            "landing_message": request.session.pop("landing_message", None),
-})
+        "landing_message": request.session.pop("landing_message", None),
+}, headers={"X-UltraDash-Page": "landing"})
     units = units_for(user)
     acts = get_activities_for_user(user["id"])
     weekly = weekly_load(acts, units=units)

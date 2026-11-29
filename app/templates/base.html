@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <title>Ultra Dash</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0E0E0E">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
   :root { color-scheme: dark; }
@@ -238,5 +243,20 @@
   };
 })();
 </script>
+<script>
+// Installability: register the service worker. It only caches the
+// public landing page and static files, never authenticated pages.
+// If registration fails (or the browser has no service workers),
+// the app works exactly the same without it.
+(function () {
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", function () {
+    try {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    } catch (err) {}
+  });
+})();
+</script>
+
 </body>
 </html>
