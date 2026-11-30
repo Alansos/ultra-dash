@@ -6,3 +6,4 @@ sample_gpx/
 .terraform/
 *.tfstate
 *.tfstate.backup
+.env

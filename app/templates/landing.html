@@ -1,12 +1,47 @@
 {% extends "base.html" %}
+{% block body_class %} class="landing"{% endblock %}
 {% block content %}
+{# Hero video: "Trail Running in Fontainebleau Forest at Dawn" by
+   Florian Delée, Pexels (free license, no attribution required).
+   Source: https://www.pexels.com/video/trail-running-in-fontainebleau-forest-at-dawn-31990880/
+   Served locally at /static/video/hero.mp4 (720p, 9 s loop, 4.7 MB);
+   the poster frame is cut from the same clip. No slideshow anywhere
+   on this page: one video, one statement, one line. #}
+<section class="hero">
+  <video autoplay muted loop playsinline poster="/static/video/hero-poster.jpg">
+    <source src="/static/video/hero.mp4" type="video/mp4">
+  </video>
+  <div class="hero-overlay">
+    <h1>Training for ultrarunners, measured where it matters.</h1>
+    <p class="lede">Your watch data, turned into the numbers that decide a 100-mile race.</p>
+    <p class="btn-row"><a class="btn" href="/register">Create an account</a> <a class="btn btn-secondary" href="/login">Log in</a></p>
+  </div>
+</section>
+
+<div class="landing-body">
 {% if landing_message %}<p class="muted">{{ landing_message }}</p>{% endif %}
-<h1>Training for ultrarunners, measured where it matters.</h1>
-<p>UltraDash is a training dashboard for ultrarunners. It turns your watch data into the numbers that decide a 100-mile race: how much you fade overnight, whether you fueled enough, how much downhill you absorbed, and what your fitness says about a flat 50K.</p>
-<p><a class="btn" href="/register">Create an account</a> <a class="btn btn-secondary" href="/login">Log in</a></p>
+
+<div class="spec-strip">
+  <div class="stat">
+    <div class="stat-num">50K</div>
+    <div class="stat-label">Flat-course predictor</div>
+    <p class="muted">Your COROS race predictions, turned into a flat 50K time.</p>
+  </div>
+  <div class="stat">
+    <div class="stat-num">100 MI</div>
+    <div class="stat-label">Night fade, by quarter</div>
+    <p class="muted">Quarter-by-quarter pace on long runs, so you can see where the night takes its toll.</p>
+  </div>
+  <div class="stat">
+    <div class="stat-num">200 MI</div>
+    <div class="stat-label">Multi-day view</div>
+    <p class="muted">Hour-by-hour load across multi-day races, not just one-day efforts.</p>
+  </div>
+</div>
 
 <h2 class="section-title">What it measures</h2>
 
+<div class="landing-grid">
 <div class="card">
   <h2>Night fade</h2>
   <p class="muted">Quarter-by-quarter pace on your long runs, so you can see where the night takes its toll — and whether your training is fixing it.</p>
@@ -41,6 +76,8 @@
   <h2>Syncs with COROS</h2>
   <p class="muted">Connect your COROS watch and your runs import on their own — no more exporting files by hand. You sign in on COROS's own page; UltraDash never sees your password.</p>
 </div>
+</div>
 
 <p class="muted">Built by an ultrarunner, for ultrarunners. <a href="/register">Create an account</a> to get started.</p>
+</div>
 {% endblock %}

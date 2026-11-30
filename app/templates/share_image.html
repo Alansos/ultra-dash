@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Share image</h1>
+{# The PNG is rendered as an <img> here on purpose: on a phone,
+   long-pressing a rendered image is what iOS offers "Save to
+   Photos" on, where a bare link to the PNG only offers copy or
+   save-as-file. The Download PNG link serves the same file with
+   Content-Disposition: attachment, so it lands with a real name. #}
+<p class="muted">On iPhone: long-press the image, then tap Save to Photos.</p>
+<p><img src="/activities/{{ activity.id }}/share-image.png{% if style == 'transparent' %}?style=transparent{% endif %}" alt="Share image for your run" style="max-width:100%; height:auto; border:1px solid #2A2A2A; border-radius:8px;"></p>
+<p><a href="/activities/{{ activity.id }}/share-image.png{% if style == 'transparent' %}?style=transparent&amp;download=1{% else %}?download=1{% endif %}">Download PNG</a> · {% if style == 'transparent' %}<a href="/activities/{{ activity.id }}/share-image">Dark version</a>{% else %}<a href="/activities/{{ activity.id }}/share-image?style=transparent">Transparent version</a>{% endif %} · <a href="/activities/{{ activity.id }}">Back to activity</a></p>
+{% endblock %}

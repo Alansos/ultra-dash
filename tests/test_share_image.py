@@ -9,6 +9,7 @@ for overlaying on photos or video.
 
 import io
 from datetime import datetime, timedelta, timezone
+from pdb import run
 
 import pytest
 from fastapi.testclient import TestClient
@@ -250,8 +251,11 @@ def test_activity_page_has_share_links(client):
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
     r = client.get(f"/activities/{run['id']}")
     assert r.status_code == 200
-    assert f"/activities/{run['id']}/share-image.png" in r.text
+    # The activity page links to the viewer pages (a rendered <img>,
+    # long-pressable to Save to Photos on a phone), not the raw PNGs.
+    assert f"/activities/{run['id']}/share-image" in r.text
     assert "style=transparent" in r.text
+    assert f"/activities/{run['id']}/share-image.png" not in r.text
 
 def _card_activity(**overrides):
     """An activity dict as _activity_display produces it, for direct
@@ -325,3 +329,66 @@ def test_supersampled_render_has_blended_edges(client):
     img = _png(r)
     region = img.convert("RGB").crop(ROUTE_BOX)
     assert len(region.getcolors(maxcolors=1000000)) > 100
+
+
+def _transparent_png():
+    """A transparent render's pixels, for the no-stroke checks."""
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    png = render_share_image(
+        _card_activity(), "km", route_points=points, style="transparent")
+    img = Image.open(io.BytesIO(png))
+    img.load()
+    return img
+
+
+def test_transparent_card_has_no_stroke():
+    """Slice 37: the outline is gone. The stroke was the only source
+    of fully-opaque near-black pixels on the transparent card: the
+    panel fill is translucent, the text is white, the route is volt.
+    If a stroke ever comes back, (10, 10, 10, 255) pixels reappear
+    around the glyphs and this fails."""
+    img = _transparent_png()
+    dark_opaque = sum(
+        1 for px in img.get_flattened_data() if px == (10, 10, 10, 255))
+    assert dark_opaque == 0
+
+
+def test_transparent_card_has_panels():
+    """Contrast comes from the translucent panels now: a spot inside
+    each panel, clear of any glyph, is dark and part-transparent."""
+    img = _transparent_png()
+    for spot in [(60, 50), (60, 1000)]:
+        r, g, b, a = img.getpixel(spot)
+        assert r < 30 and g < 30 and b < 30
+        assert 100 < a < 200
+
+
+def test_transparent_card_has_no_footer_or_rule():
+    """Simpler card: no divider rule, no footer URL. The band where
+    the rule sat holds no volt pixels, and the foot of the card -
+    below even the fade panel - is fully transparent."""
+    img = _transparent_png()
+    rule_band = img.crop((0, 388, 1080, 408)).convert("RGB")
+    volt = sum(1 for r, g, b in rule_band.get_flattened_data()
+               if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120)
+    assert volt == 0
+    foot = img.crop((0, 1310, 1080, 1350))
+    assert sum(1 for px in foot.get_flattened_data() if px[3] > 0) == 0
+
+
+def test_transparent_card_fade_panel():
+    """A long run's fade line gets the taller bottom panel: the
+    fade value stays on the panel, and the foot below the panel
+    stays fully transparent."""
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    png = render_share_image(
+        _card_activity(fade_pct=18.0), "km", route_points=points,
+        style="transparent")
+    img = Image.open(io.BytesIO(png))
+    img.load()
+    fade_band = img.crop(FADE_BAND).convert("RGB")
+    volt = sum(1 for r, g, b in fade_band.get_flattened_data()
+               if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120)
+    assert volt > 100
+    foot = img.crop((0, 1310, 1080, 1350))
+    assert sum(1 for px in foot.get_flattened_data() if px[3] > 0) == 0

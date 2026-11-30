@@ -845,13 +845,16 @@ def activity_detail(request: Request, activity_id: int):
     })
 
 @app.get("/activities/{activity_id}/share-image.png")
-def activity_share_image(request: Request, activity_id: int, style: str = "dark"):
+def activity_share_image(request: Request, activity_id: int, style: str = "dark",
+                         download: bool = False):
     """A shareable PNG recap of one run: the GPS route as a volt line
     on dark, with distance, time, NGP, vert, rTSS, and night fade for
     long runs. style=transparent gives the same card with no
     background, for overlaying on photos or video; any other style
     value falls back to the dark card. Login required; 404 for
-    unknown runs or runs that belong to someone else."""
+    unknown runs or runs that belong to someone else. ?download=1
+    serves it as a named file instead of an inline image, so a
+    phone browser saves it with a real filename."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -864,8 +867,34 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
     if a.get("filename"):
         points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
     png = render_share_image(a, units, route_points=points, style=style)
-    return Response(content=png, media_type="image/png")
+    headers = {}
+    if download:
+        suffix = "-transparent" if style == "transparent" else ""
+        headers["Content-Disposition"] = (
+            f'attachment; filename="ultradash-run-{activity_id}{suffix}.png"')
+    return Response(content=png, media_type="image/png", headers=headers)
 
+
+
+@app.get("/activities/{activity_id}/share-image")
+def activity_share_image_page(request: Request, activity_id: int,
+                              style: str = "dark"):
+    """A page that renders the share PNG as an <img>. On a phone,
+    long-pressing a rendered image is what iOS offers "Save to
+    Photos" on; a bare link to the PNG only offers copy or
+    save-as-file, so the activity page links here instead of
+    straight to the PNG. Same login/404 rules as the PNG route."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    return templates.TemplateResponse(request, "share_image.html", {
+        "user": user,
+        "activity": a,
+        "style": "transparent" if style == "transparent" else "dark",
+    })
 
 
 def _parse_float(value):

@@ -4,8 +4,14 @@ The route is the hero: the run's own GPS trace drawn as a volt-lime
 line on dark, with the distance as the big anchor number and the
 UltraDash-only stats (rTSS, night fade) underneath. Two styles: the
 dark card (default) and a transparent card (style=transparent) with
-no background, for overlaying on photos or video - every text element
-there is white with a thin dark outline so it reads on any photo.
+no background, for overlaying on photos or video. The transparent
+card is the product's calling card - it has to read as Coros/Strava
+standard on any photo - so it is kept simpler than the dark card:
+fewer elements (no divider rule, no footer URL), the route as the
+hero, and no outline on the letters at all. Contrast over a light
+photo comes from a solid translucent dark panel behind each text
+block instead: white text on the panel, route untouched between
+them. No gradients, no strokes.
 
 No map tiles, no stock photos, no copied assets: the route line is
 drawn from the user's own GPS points, and the fade-mark is UltraDash's
@@ -16,10 +22,8 @@ missing the card still renders with Pillow's built-in font instead
 of crashing.
 
 The card is drawn at 2x (2160x2700) and downscaled to 1080x1350 with
-LANCZOS: at 1x the text and route edges were rough, and the fixed 2px
-outline on the transparent card was chunky on 24px labels. The
-supersample smooths every edge, and the outline now scales with the
-font size (about 2px on labels and values, 3px on the big number).
+LANCZOS: at 1x the text and route edges were rough. The supersample
+smooths every edge.
 """
 
 import io
@@ -44,7 +48,22 @@ VOLT = (190, 242, 100)   # #BEF264
 RED = (255, 135, 135)    # #FF8787, the existing flag red
 WHITE = (242, 242, 242)  # #F2F2F2
 MUTED = (154, 154, 154)  # #9A9A9A
-OUTLINE = (10, 10, 10)
+# Translucent dark panel behind the transparent card's text blocks:
+# solid black at ~59% opacity, never a gradient, never a stroke.
+# White text on this panel reads on any photo; the route between
+# the panels stays fully visible.
+PANEL_FILL = (10, 10, 10, 150)
+PANEL_PAD = 24
+PANEL_RADIUS = 16
+# The two text-block panels on the transparent card (1x coords):
+# header + big distance on top, stats (+ night fade, when the run
+# has one) at the bottom. The route box (440-980) sits between
+# them, panel-free. The bottom panel ends right below its content:
+# a short run's stats end near y=1110, so a panel sized for the
+# fade line would leave a big empty slab under them.
+TOP_PANEL = (MARGIN - PANEL_PAD, 40, W - MARGIN + PANEL_PAD, 372)
+BOTTOM_PANEL = (MARGIN - PANEL_PAD, 992, W - MARGIN + PANEL_PAD, 1140)
+BOTTOM_PANEL_FADE = (MARGIN - PANEL_PAD, 992, W - MARGIN + PANEL_PAD, 1296)
 
 FONT_PATH = Path(__file__).resolve().parent / "static" / "fonts" / "Inter.ttf"
 
@@ -83,11 +102,11 @@ def _tracked_width(font, text, tracking=0):
     return font.getlength(text) + tracking * (len(text) - 1)
 
 
-def _draw_tracked(draw, x, y, text, font, fill, tracking=0, anchor="la",
-                  stroke_width=0, stroke_fill=None):
+def _draw_tracked(draw, x, y, text, font, fill, tracking=0, anchor="la"):
     """Draw text with letter spacing. Anchors: la (top-left),
     lm (middle-left), rm (middle-right), mm (middle-middle),
-    ls (baseline-left)."""
+    ls (baseline-left). No outline ever: on the transparent card
+    contrast comes from the panel behind the text, not a stroke."""
     if not text:
         return
     ascent, descent = font.getmetrics()
@@ -107,13 +126,9 @@ def _draw_tracked(draw, x, y, text, font, fill, tracking=0, anchor="la",
         start_x = x - width // 2
     else:
         start_x = x
-    kw = {}
-    if stroke_width:
-        kw["stroke_width"] = stroke_width
-        kw["stroke_fill"] = stroke_fill
     cursor = start_x
     for ch in text:
-        draw.text((cursor, top), ch, font=font, fill=fill, anchor="la", **kw)
+        draw.text((cursor, top), ch, font=font, fill=fill, anchor="la")
         cursor += font.getlength(ch) + tracking
 
 
@@ -127,19 +142,6 @@ def _fit_font(text, max_width, start_size, weight="Bold", step=2,
             return font
         size -= step
     return _font(min_size, weight)
-
-
-def _outline(size_2x):
-    """Text outline width in 2x pixels, for the transparent card.
-    After the LANCZOS downscale this reads as about 2px on labels
-    and values and 3px on the big distance number. The outline is
-    what makes white text read on a light photo: on a dark photo it
-    blends in and the white fill does the work, so the extra weight
-    costs nothing there. (A 1px outline was tried first - smooth
-    after supersampling, but the letters read as thin wireframes on
-    light backgrounds.)"""
-    width = max(4, min(6, round(size_2x / 64)))
-    return {"stroke_width": width, "stroke_fill": OUTLINE + (255,)}
 
 
 def _draw_fade_mark(draw, x, y, size, color):
@@ -268,7 +270,6 @@ def _stats_items(activity, units):
         items.append(("rTSS", rtss))
     return items
 
-
 def render_share_image(activity, units, route_points=None, style="dark"):
     """PNG bytes for one activity's share card. activity is a row
     already through main._activity_display (distance_display,
@@ -292,16 +293,23 @@ def render_share_image(activity, units, route_points=None, style="dark"):
     def _c(rgb):
         return rgb + (255,) if transparent else rgb
 
-    def _st(size_2x):
-        # Per-call outline for the transparent card; {} on dark.
-        return _outline(size_2x) if transparent else {}
-
     if transparent:
-        # Every text element is white with a thin dark outline, so it
-        # reads on any photo; labels stay white (muted grey would
-        # vanish on a light background) and are told apart by size.
+        # No outline on any letter: the panels below carry the
+        # contrast. Labels stay white (muted grey would vanish on a
+        # light background) and are told apart by size.
         text_fill = WHITE + (255,)
         label_fill = WHITE + (255,)
+        # One translucent panel behind each text block, drawn first
+        # so every glyph sits on it. The route between the panels
+        # stays fully visible: that is the hero. The bottom panel
+        # only stretches for the fade line when the run has one.
+        fade_pct = activity.get("fade_pct")
+        bottom_panel = (BOTTOM_PANEL_FADE if fade_pct is not None
+                        else BOTTOM_PANEL)
+        for box in (TOP_PANEL, bottom_panel):
+            x0, y0, x1, y1 = (v * S for v in box)
+            draw.rounded_rectangle([x0, y0, x1, y1],
+                                   radius=PANEL_RADIUS * S, fill=PANEL_FILL)
     else:
         text_fill = WHITE
         label_fill = MUTED
@@ -309,11 +317,11 @@ def render_share_image(activity, units, route_points=None, style="dark"):
     # Header: fade-mark + wordmark, date at the right.
     _draw_fade_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "ULTRA DASH", _font(40 * S, "Bold"),
-                  text_fill, tracking=10 * S, anchor="lm", **_st(40 * S))
+                  text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))
     if date_text:
         _draw_tracked(draw, W2 - m, 96 * S, date_text, _font(28 * S, "Medium"),
-                      label_fill, tracking=4 * S, anchor="rm", **_st(28 * S))
+                      label_fill, tracking=4 * S, anchor="rm")
 
     # The big anchor number: distance, with its unit alongside.
     dist = (activity.get("distance_display") or "").split()
@@ -323,14 +331,15 @@ def render_share_image(activity, units, route_points=None, style="dark"):
                          step=2 * S, min_size=12 * S)
     num_w = _tracked_width(num_font, number)
     _draw_tracked(draw, m, 340 * S, number, num_font, text_fill,
-                  anchor="ls", **_st(num_font.size))
+                  anchor="ls")
     if unit:
         _draw_tracked(draw, m + num_w + 24 * S, 340 * S, unit,
-                      _font(64 * S, "Bold"), text_fill, anchor="ls",
-                      **_st(64 * S))
+                      _font(64 * S, "Bold"), text_fill, anchor="ls")
 
-    # The thin volt rule is the only divider on the card.
-    draw.rectangle([m, 396 * S, W2 - m, 399 * S], fill=_c(VOLT))
+    # The thin volt rule is the only divider on the card - dark only.
+    # The transparent card is simpler: no rule, the panels do the work.
+    if not transparent:
+        draw.rectangle([m, 396 * S, W2 - m, 399 * S], fill=_c(VOLT))
 
     # The route is the hero: the run's own GPS trace, big and bold.
     rbox = tuple(v * S for v in ROUTE_BOX)
@@ -345,9 +354,20 @@ def render_share_image(activity, units, route_points=None, style="dark"):
         ex, ey = projected[-1]
         draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
     else:
-        _draw_tracked(draw, W2 // 2, (rbox[1] + rbox[3]) // 2,
-                      "NO GPS TRACK", _font(28 * S, "Regular"), label_fill,
-                      tracking=6 * S, anchor="mm", **_st(28 * S))
+        # No GPS file: the same message, on a small panel of its own
+        # when transparent (white text straight on a photo is the
+        # one place a panel is needed mid-card).
+        no_gps_font = _font(28 * S, "Regular")
+        no_gps_w = _tracked_width(no_gps_font, "NO GPS TRACK", 6 * S)
+        mid_y = (rbox[1] + rbox[3]) // 2
+        if transparent:
+            draw.rounded_rectangle(
+                [W2 // 2 - no_gps_w // 2 - 24 * S, mid_y - 40 * S,
+                 W2 // 2 + no_gps_w // 2 + 24 * S, mid_y + 40 * S],
+                radius=PANEL_RADIUS * S, fill=PANEL_FILL)
+        _draw_tracked(draw, W2 // 2, mid_y,
+                      "NO GPS TRACK", no_gps_font, label_fill,
+                      tracking=6 * S, anchor="mm")
 
     # Quiet stats row: time, NGP, elevation, rTSS - only the stats
     # this run actually has. The remaining columns spread across
@@ -358,26 +378,26 @@ def render_share_image(activity, units, route_points=None, style="dark"):
         for i, (label, value) in enumerate(items):
             x = m + i * col_w
             _draw_tracked(draw, x, 1016 * S, label, _font(24 * S, "Regular"),
-                          label_fill, tracking=4 * S, anchor="la",
-                          **_st(24 * S))
+                          label_fill, tracking=4 * S, anchor="la")
             value_font = _fit_font(value, col_w - 12 * S, 56 * S, "Bold",
                                    step=2 * S, min_size=12 * S)
             _draw_tracked(draw, x, 1048 * S, value, value_font, text_fill,
-                          anchor="la", **_st(value_font.size))
+                          anchor="la")
 
     # Night fade is the UltraDash-only stat: it gets its own line,
     # in volt, and only appears when the run qualifies as long.
     fade_pct = activity.get("fade_pct")
     if fade_pct is not None:
         _draw_tracked(draw, m, 1152 * S, "NIGHT FADE", _font(24 * S, "Regular"),
-                      label_fill, tracking=4 * S, anchor="la",
-                      **_st(24 * S))
+                      label_fill, tracking=4 * S, anchor="la")
         _draw_tracked(draw, m, 1184 * S, f"{fade_pct:.1f}%", _font(78 * S, "Bold"),
-                      _c(VOLT), anchor="la", **_st(78 * S))
+                      _c(VOLT), anchor="la")
 
-    _draw_tracked(draw, m, 1300 * S, "ultra-dash.fly.dev",
-                  _font(24 * S, "Regular"), label_fill, anchor="la",
-                  **_st(24 * S))
+    # Dark only: the site URL at the foot. The transparent card is
+    # branded by its header wordmark already; the URL is clutter.
+    if not transparent:
+        _draw_tracked(draw, m, 1300 * S, "ultra-dash.fly.dev",
+                      _font(24 * S, "Regular"), label_fill, anchor="la")
 
     # Downscale to the shipped size: this is what smooths every edge.
     img = img.resize((W, H), Image.LANCZOS)
