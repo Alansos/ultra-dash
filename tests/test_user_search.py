@@ -46,7 +46,10 @@ def test_search_finds_by_username_substring(client):
     r = client.get("/users", params={"q": "ala"})
     assert r.status_code == 200
     assert "/u/alan" in r.text
-    assert "/u/bobby" not in r.text
+# Bobby is the logged-in viewer here, so the tab bar links to
+# his profile - scope the absence check to the results list.
+    content = r.text.split('<nav class="tab-bar"')[0]
+    assert "/u/bobby" not in content
 
 
 def test_search_finds_by_display_name(client):
@@ -86,10 +89,14 @@ def test_search_empty_query_returns_no_results(client):
     set_username(alan["id"], "alan")
     r = client.get("/users")
     assert r.status_code == 200
-    assert "/u/alan" not in r.text
+    # Alan is the logged-in viewer, so the tab bar links to his
+# profile - scope the absence check to the page content.
+    content = r.text.split('<nav class="tab-bar"')[0]
+    assert "/u/alan" not in content
     assert "Search for other runners" in r.text
     r = client.get("/users", params={"q": "   "})
-    assert "/u/alan" not in r.text
+    content = r.text.split('<nav class="tab-bar"')[0]
+    assert "/u/alan" not in content
 
 
 def test_search_no_match_message(client):

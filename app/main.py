@@ -1018,8 +1018,9 @@ def api_weekly(request: Request):
 
 @app.get("/share/{token}")
 def shared_profile(request: Request, token: str):
-    """Public read-only training profile. No login needed, no email shown,
-    nothing editable — the user object is never passed to the template."""
+    """Public read-only training profile. No login needed, no email shown, nothing editable - the profile owner is never passed as
+    `user`: that name always means the logged-in viewer, so the tab
+    bar can link to their own profile. A profile only exists once the user sets a username."""
     user = get_user_by_share_token(token)
     if user is None:
         raise HTTPException(status_code=404, detail="Profile not found")
@@ -1047,6 +1048,8 @@ def search_users_page(request: Request, q: str = ""):
     the search box, not every user. No login needed."""
     results = search_users(q) if q.strip() else []
     return templates.TemplateResponse(request, "users.html", {
+        "query": q.strip(),
+        "user": current_user(request),
         "query": q.strip(),
         "results": results,
     })
@@ -1078,6 +1081,8 @@ def public_profile(request: Request, username: str):
     initials = "".join(
         w[0] for w in profile_name.split() if w)[:2].upper() or "?"
     return templates.TemplateResponse(request, "profile.html", {
+        "user": viewer,
+"pro    file_name": profile_name,
         "profile_name": profile_name,
         "profile_username": user.get("username"),
         "profile_bio": user.get("bio") or "",
@@ -1112,6 +1117,8 @@ def _follow_list_page(request: Request, username: str, kind: str):
     users = (get_followers(user["id"]) if kind == "followers"
              else get_following(user["id"]))
     return templates.TemplateResponse(request, "follow_list.html", {
+        "user": current_user(request),
+"pro    file_name": display_name_for(user),
         "profile_name": display_name_for(user),
         "profile_username": user.get("username"),
         "kind": kind,
@@ -1525,6 +1532,7 @@ def delete_account_page(request: Request):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     return templates.TemplateResponse(request, "delete_account.html", {
+        "user": user,
         "error": None,
     })
 
@@ -1541,7 +1549,9 @@ def delete_account(request: Request, password: str = Form("")):
         return RedirectResponse("/login", status_code=303)
     if not check_password(user["id"], password):
         return templates.TemplateResponse(request, "delete_account.html", {
+            "user": user,
             "error": "Current password is incorrect.",
+         
         }, status_code=400)
     filenames = [a["filename"] for a in get_activities_for_user(user["id"])]
     delete_user(user["id"])
