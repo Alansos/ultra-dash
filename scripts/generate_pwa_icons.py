@@ -11,10 +11,12 @@ mask and embedded below as hex - no font file is needed on the
 machine that runs this script. (Mask made offline from
 app/static/fonts/NotoSansJP-Bold-Moon.ttf: rendered at font size
 800 with stroke_width 40 to match the mark's weight, ink cropped
-and resized to 224x224 with 16px margins.) The 192 and 180 icons draw the mark
-full-bleed, the same as the logo; the 512 icon is maskable, so its
-mark is inset to the central 80% safe zone (the OS mask crops the
-outer 10%). Volt moon mark on a midnight background.
+and resized to 224x224 with 16px margins.) All three icons inset
+the mark to the central ~76% (inset 0.12) so the glyph has breathing
+room and iOS's rounded corners never clip it; the 512 icon is
+maskable, so the same inset also keeps it inside the maskable safe
+zone (the OS mask crops the outer 10%). Volt moon mark on a
+midnight background.
 """
 
 import binascii
@@ -50,9 +52,9 @@ assert len(MASK) == MASK_N * MASK_N, (
     "moon mask is truncated - re-copy the MOON_MASK_HEX line in full")
 
 ICONS = [
-    ("icon-192.png", 192, 0.0),
-    ("icon-512.png", 512, 0.1),
-    ("icon-180.png", 180, 0.0),
+    ("icon-192.png", 192, 0.12),
+    ("icon-512.png", 512, 0.12),
+    ("icon-180.png", 180, 0.12),
 ]
 
 # Browser-tab favicon: same volt mark, full-bleed at 32x32.

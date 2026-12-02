@@ -205,6 +205,54 @@ def test_icon_mask_is_high_resolution():
     assert len(mod.MASK) == 256 * 256
 
 
+def _load_icon_generator():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "gen_icons", Path(__file__).resolve().parent.parent
+        / "scripts" / "generate_pwa_icons.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_home_screen_icons_have_padding():
+    """The moon is inset, not full-bleed, so iOS's rounded corners
+    never clip it.
+
+    At inset 0.0 the glyph filled the icon edge-to-edge and the
+    top-right (where the vertical stroke and hook reach the corner)
+    looked cut off by the rounded corner. Inset >= 0.10 keeps the
+    glyph in the central ~80% with breathing room on all sides.
+    The 32px favicon stays full-bleed (0.0) so it stays bold and
+    readable in a browser tab.
+    """
+    mod = _load_icon_generator()
+    insets = dict((name, inset) for name, _size, inset in mod.ICONS)
+    for name in ("icon-192.png", "icon-512.png", "icon-180.png"):
+        assert insets[name] >= 0.10, (
+            f"{name} inset is {insets[name]}, expected >= 0.10")
+    assert mod.FAVICON[2] == 0.0, "favicon should stay full-bleed"
+
+
+@pytest.mark.parametrize("name,size", ICONS)
+def test_icon_glyph_clears_the_edges(name, size):
+    """The rendered glyph occupies the central ~two-thirds, with a
+    clear midnight margin on every side (no ink near the edge)."""
+    path = STATIC_DIR / "icons" / name
+    width, height, rows = _png_pixels(path)
+    assert (width, height) == (size, size)
+    margin = max(1, int(size * 0.10))
+    for y in (0, margin - 1, height - margin, height - 1):
+        for x in range(width):
+            assert tuple(rows[y][x * 3:x * 3 + 3]) == MIDNIGHT, (
+                f"{name} has glyph ink {margin}px from the top/bottom edge")
+    for x in (0, margin - 1, width - margin, width - 1):
+        for y in range(height):
+            assert tuple(rows[y][x * 3:x * 3 + 3]) == MIDNIGHT, (
+                f"{name} has glyph ink {margin}px from the left/right edge")
+
+
 def test_favicon_file_is_valid_volt_png():
     """The browser-tab favicon exists, is a 32x32 PNG, volt mark."""
     path = STATIC_DIR / "favicon.png"
