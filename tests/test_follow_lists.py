@@ -10,8 +10,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.db as db
-from app.auth import get_user_by_email, set_username
+from app.auth import get_user_by_email, set_profile_photo, set_username
 from app.main import app
+
+# Minimal valid 1x1 PNG (same bytes as test_profile_photo_units.py).
+PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+)
 
 
 @pytest.fixture
@@ -122,3 +129,51 @@ def test_followers_ordered_by_username(client):
     r = client.get("/u/bob/followers")
     assert r.status_code == 200
     assert r.text.index("@adam") < r.text.index("@zoe")
+
+
+def test_get_following_returns_has_photo(client):
+    alan = _user_with_name(client, "alan@test.com", "alan")
+    bob = _user_with_name(client, "bob@test.com", "bob")
+    carol = _user_with_name(client, "carol@test.com", "carol")
+    set_profile_photo(bob["id"], PNG_BYTES)
+    db.follow_user(alan["id"], bob["id"])
+    db.follow_user(alan["id"], carol["id"])
+    following = {u["username"]: u for u in db.get_following(alan["id"])}
+    assert following["bob"]["has_photo"] is True
+    assert following["carol"]["has_photo"] is False
+    followers = {u["username"]: u for u in db.get_followers(bob["id"])}
+    assert followers["alan"]["has_photo"] is False
+
+
+def test_following_page_shows_photo_and_placeholder(client):
+    alan = _user_with_name(client, "alan@test.com", "alan")
+    bob = _user_with_name(client, "bob@test.com", "bob")
+    carol = _user_with_name(client, "carol@test.com", "carol")
+    set_profile_photo(bob["id"], PNG_BYTES)
+    db.follow_user(alan["id"], bob["id"])
+    db.follow_user(alan["id"], carol["id"])
+    r = client.get("/u/alan/following")
+    assert r.status_code == 200
+    assert 'src="/u/bob/photo"' in r.text
+    assert "@bob" in r.text
+    assert "@carol" in r.text
+    assert "avatar-initials-sm" in r.text
+    assert 'href="/u/bob"' in r.text
+    assert 'href="/u/carol"' in r.text
+
+
+def _login(client, email="alan@test.com", password="password123"):
+    client.post("/login", data={"email": email, "password": password})
+
+
+def test_profile_following_preview_shows_photo(client):
+    alan = _user_with_name(client, "alan@test.com", "alan")
+    bob = _user_with_name(client, "bob@test.com", "bob")
+    set_profile_photo(bob["id"], PNG_BYTES)
+    db.follow_user(alan["id"], bob["id"])
+    # The Following preview only renders for the profile owner.
+    _login(client, email="alan@test.com")
+    r = client.get("/u/alan")
+    assert r.status_code == 200
+    assert 'src="/u/bob/photo"' in r.text
+    assert "@bob" in r.text

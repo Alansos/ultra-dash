@@ -120,7 +120,7 @@ def weekly_summary(user_id, today=None):
 
     sleep = sleep_summary(db.get_sleep_for_user(user_id))
 
-    week_label = f"{monday.isocalendar()[0]}-W{monday.isocalendar()[1]:02d}"
+    week_label = f"{monday.month}/{monday.day}"
     return {
         "week_label": week_label,
         "km": km,

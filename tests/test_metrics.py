@@ -34,8 +34,8 @@ def test_back_to_back_ignores_short_runs():
 
 def test_spike_flagged():
     weekly = [
-        {"week": "2026-W24", "km": 50.0, "hours": 7.0},
-        {"week": "2026-W25", "km": 80.0, "hours": 11.0},
+        {"week": "6/8", "km": 50.0, "hours": 7.0},
+        {"week": "6/15", "km": 80.0, "hours": 11.0},
     ]
     spikes = detect_spikes(weekly)
     assert len(spikes) == 1
@@ -236,8 +236,22 @@ def test_weekly_detail_groups_ascending():
         {"start_time": "2026-11-18T08:00:00+00:00", "distance_km": 30.0, "duration_s": 10800, "elev_gain_m": 200.0},
     ]
     detail = weekly_detail(acts)
-    assert [w["week"] for w in detail] == ["2026-W46", "2026-W47"]
+    assert [w["week"] for w in detail] == ["11/9", "11/16"]
     assert len(detail[0]["runs"]) == 1
     assert len(detail[1]["runs"]) == 2
     assert detail[1]["runs"][0]["date"] == "2026-11-16"
     assert detail[0]["runs"][0]["km"] == 40.0
+
+
+def test_weekly_detail_label_is_monday_md():
+    """Week labels are the Monday as M/D, not the ISO string:
+    a Wed 2026-10-28 run sits in ISO week 44, whose Monday is 10/26."""
+    from app.metrics import weekly_detail
+    acts = [
+        {"start_time": "2026-10-28T08:00:00+00:00", "distance_km": 20.0, "duration_s": 7200, "elev_gain_m": 100.0},
+    ]
+    detail = weekly_detail(acts)
+    assert [w["week"] for w in detail] == ["10/26"]
+    assert "2026-W44" not in [w["week"] for w in detail]
+    weeks = weekly_load(acts)
+    assert [w["week"] for w in weeks] == ["10/26"]

@@ -116,8 +116,8 @@ def test_weekly_load_splits_across_week_boundary():
     a = {"start_time": "2026-09-27T20:00:00", "distance_km": 100.0,
          "duration_s": 30 * 3600.0, "rtss": 900.0}
     weeks = weekly_load([a])
-    assert weeks == [{"week": "2026-W39", "km": 13.3, "hours": 4.0},
-                     {"week": "2026-W40", "km": 86.7, "hours": 26.0}]
+    assert weeks == [{"week": "9/21", "km": 13.3, "hours": 4.0},
+                     {"week": "9/28", "km": 86.7, "hours": 26.0}]
 
 
 def test_pmc_spreads_race_so_one_day_does_not_crater():
@@ -258,5 +258,5 @@ def test_dashboard_renders_with_multi_day_race(client):
     )
     r = client.get("/activities")
     assert r.status_code == 200
-    assert "2026-W39" in r.text
-    assert "2026-W40" in r.text
+    assert "9/21" in r.text
+    assert "9/28" in r.text

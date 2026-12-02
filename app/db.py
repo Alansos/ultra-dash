@@ -584,28 +584,30 @@ def following_count(user_id):
 
 
 def get_following(user_id):
-    """The users this user follows, as [{id, display_name, username}]."""
+    """The users this user follows, as [{id, display_name, username,
+    has_photo}] - has_photo is True when the user has a profile photo."""
     conn = get_connection()
     rows = conn.execute(
-        """SELECT u.id, u.display_name, u.username FROM users u
+        """SELECT u.id, u.display_name, u.username, (u.photo IS NOT NULL) AS has_photo FROM users u
            JOIN follows f ON f.followed_id = u.id
            WHERE f.follower_id = ? ORDER BY u.username""",
         (user_id,),
     ).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "has_photo": bool(r["has_photo"])} for r in rows]
 
 def get_followers(user_id):
-    """The users who follow this user, as [{id, display_name, username}]."""
+    """The users who follow this user, as [{id, display_name, username,
+    has_photo}] - has_photo is True when the user has a profile photo."""
     conn = get_connection()
     rows = conn.execute(
-        """SELECT u.id, u.display_name, u.username FROM users u
+        """SELECT u.id, u.display_name, u.username, (u.photo IS NOT NULL) AS has_photo FROM users u
            JOIN follows f ON f.follower_id = u.id
            WHERE f.followed_id = ? ORDER BY u.username""",
         (user_id,),
     ).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "has_photo": bool(r["has_photo"])} for r in rows]
 
 
 

@@ -126,10 +126,20 @@ def weekly_heatmap(activities, weeks=16, today=None, units=UNITS_KM):
         out_weeks.append(week)
     return {"weeks": out_weeks, "max_km": round(convert_distance(max_km, units), 1)}
 
+def _iso_week_label(key):
+    """ISO week key "2026-W44" -> the Monday of that week as M/D,
+    "10/26". The label is what the UI shows; grouping still uses the
+    ISO key so weeks stay distinct across year boundaries."""
+    year_s, week_s = key.split("-W")
+    monday = date.fromisocalendar(int(year_s), int(week_s), 1)
+    return f"{monday.month}/{monday.day}"
+
+
 def weekly_detail(activities, units=UNITS_KM):
     """Runs grouped by ISO week, ascending — same order as weekly_load,
     so the chart's bar index lines up with this list. The km values
-    are in the requested display units."""
+    are in the requested display units. The "week" value is the
+    Monday of that ISO week as M/D, e.g. "10/26"."""
     activities = _dated(activities)
     by_week = defaultdict(list)
     for a in activities:
@@ -137,7 +147,7 @@ def weekly_detail(activities, units=UNITS_KM):
         year, week, _ = dt.isocalendar()
         by_week[f"{year}-W{week:02d}"].append(a)
     return [
-        {"week": w,
+        {"week": _iso_week_label(w),
          "runs": [{"date": a["start_time"][:10],
                    "km": round(convert_distance(a["distance_km"], units), 1),
                    "hours": round(a["duration_s"] / 3600, 1),
@@ -214,7 +224,8 @@ def weekly_load(activities, units=UNITS_KM):
     """Group activities by ISO week -> km and hours (time on feet).
     Multi-day races are split across the days they actually span, so
     a race crossing a week boundary counts in both weeks. The km
-    values are in the requested display units."""
+    values are in the requested display units. The "week" value is
+    the Monday of that ISO week as M/D, e.g. "10/26"."""
     weeks = defaultdict(lambda: {"km": 0.0, "hours": 0.0})
     for day_str, vals in daily_km_hours(activities).items():
         day = date.fromisoformat(day_str)
@@ -223,7 +234,7 @@ def weekly_load(activities, units=UNITS_KM):
         weeks[key]["km"] += vals["km"]
         weeks[key]["hours"] += vals["hours"]
     return [
-        {"week": k, "km": round(convert_distance(v["km"], units), 1),
+        {"week": _iso_week_label(k), "km": round(convert_distance(v["km"], units), 1),
          "hours": round(v["hours"], 1)}
         for k, v in sorted(weeks.items())
     ]

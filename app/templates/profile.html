@@ -32,7 +32,7 @@
 <div class="card">
   <h2>Following</h2>
   {% for f in following_list %}
-  <p><a href="/u/{{ f.username }}">{{ f.display_name or f.username }}</a> · @{{ f.username }}</p>
+  <p><a href="/u/{{ f.username }}" class="follow-row">{% if f.has_photo %}<img class="avatar-sm" src="/u/{{ f.username }}/photo" alt="Profile photo of {{ f.display_name or f.username }}">{% else %}<span class="avatar-initials-sm" aria-hidden="true">{{ (f.display_name or f.username)|first|upper }}</span>{% endif %}<span>{{ f.display_name or f.username }}</span> <span class="muted">· @{{ f.username }}</span></a></p>
   {% endfor %}
 </div>
 {% endif %}

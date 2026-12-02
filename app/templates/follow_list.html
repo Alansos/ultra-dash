@@ -4,7 +4,7 @@
 <p><a href="/u/{{ profile_username }}">← Back to {{ profile_name }}'s profile</a></p>
 {% if users %}
 {% for u in users %}
-<p><a href="/u/{{ u.username }}">{{ u.display_name or u.username }}</a> · @{{ u.username }}</p>
+<p><a href="/u/{{ u.username }}" class="follow-row">{% if u.has_photo %}<img class="avatar-sm" src="/u/{{ u.username }}/photo" alt="Profile photo of {{ u.display_name or u.username }}">{% else %}<span class="avatar-initials-sm" aria-hidden="true">{{ (u.display_name or u.username)|first|upper }}</span>{% endif %}<span>{{ u.display_name or u.username }}</span> <span class="muted">· @{{ u.username }}</span></a></p>
 {% endfor %}
 {% else %}
 <p class="muted">{{ "No followers yet." if kind == "followers" else "Not following anyone yet." }}</p>

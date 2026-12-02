@@ -126,7 +126,7 @@ def test_weekly_summary_sleep_average(client):
 # ---------------------------------------------------------------------------
 
 def _full_summary():
-    return {"week_label": "2026-W48", "km": 42.3, "hours": 6.5, "runs": 6,
+    return {"week_label": "11/23", "km": 42.3, "hours": 6.5, "runs": 6,
             "vert_m": 5840, "ctl": 61.0, "atl": 72.0, "tsb": -11.0,
             "ctl_prev": 58.0, "ctl_delta": 3.0, "fade_first": 18.0,
             "fade_last": 14.0, "fade_delta": -4.0, "fuel_hit": 5,
@@ -151,7 +151,7 @@ def test_render_subject_and_body_specific(client):
 
 def test_render_missing_data_says_so(client):
     user = _register(client)
-    empty = {"week_label": "2026-W48", "km": 0.0, "hours": 0.0, "runs": 0,
+    empty = {"week_label": "11/23", "km": 0.0, "hours": 0.0, "runs": 0,
              "vert_m": 0, "ctl": None, "atl": None, "tsb": None,
              "ctl_prev": None, "ctl_delta": None, "fade_first": None,
              "fade_last": None, "fade_delta": None, "fuel_hit": None,
