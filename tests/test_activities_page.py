@@ -43,7 +43,8 @@ def test_activities_page_lists_all_runs_newest_first(client):
     assert r.text.index("2026-11-05") < r.text.index("2026-11-01")
     # Pace column is present (1 hour for ~11.1 km -> about 5:24 /km).
     assert "/km" in r.text
-    assert "Back to dashboard" in r.text
+    # The sidebar carries the Dashboard link now, not a back link.
+    assert ">Dashboard</a>" in r.text
 
 
 def test_activities_page_empty_state(client):

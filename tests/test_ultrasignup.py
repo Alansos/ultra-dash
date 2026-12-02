@@ -306,7 +306,7 @@ def test_fetch_success_parses_and_asserts_request(monkeypatch):
     assert calls[0]["url"] == ENDPOINT
     assert calls[0]["timeout"] == 10.0
     assert calls[0]["follow_redirects"] is True
-    assert "UltraDash" in calls[0]["headers"]["User-Agent"]
+    assert "Tsukiyo" in calls[0]["headers"]["User-Agent"]
     assert result["error"] is None
     assert len(result["past"]) == 4
     assert result["past"][0]["name"].startswith("Chicago Lakefront")

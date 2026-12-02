@@ -95,7 +95,7 @@ def test_dashboard_shows_pmc_after_upload(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "Performance management" in r.text
-    assert "Fitness (CTL)" in r.text
+    assert "CTL &middot; Fitness" in r.text
 
 
 def test_dashboard_shows_pmc_prompt_without_data(client):

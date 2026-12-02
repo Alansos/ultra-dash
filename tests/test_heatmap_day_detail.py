@@ -92,7 +92,7 @@ def test_heatmap_empty_runs_everywhere():
 def test_dashboard_heatmap_squares_are_clickable(client):
     user = _register(client)
     _seed(user["id"], [(date.today(), 20.0, 2.0)])
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     assert 'id="dayDetail"' in r.text
     assert "showDay(" in r.text
@@ -106,7 +106,7 @@ def test_dashboard_heatmap_day_data_includes_run(client):
     today = date.today()
     _seed(user["id"], [(today, 20.0, 2.0)])
     run_id = get_activities_for_user(user["id"])[0]["id"]
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     # The heatmap JSON embedded in the page carries the run, so the
     # click handler can link to the activity page.
@@ -117,7 +117,7 @@ def test_dashboard_heatmap_day_data_includes_run(client):
 
 def test_dashboard_heatmap_empty_state_has_no_day_detail(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     assert 'id="dayDetail"' not in r.text
     assert "No runs logged yet" in r.text
@@ -126,5 +126,5 @@ def test_dashboard_heatmap_empty_state_has_no_day_detail(client):
 def test_showday_rest_day_message_in_script(client):
     user = _register(client)
     _seed(user["id"], [(date.today(), 20.0, 2.0)])
-    r = client.get("/")
+    r = client.get("/activities")
     assert "Rest day" in r.text

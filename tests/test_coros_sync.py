@@ -546,6 +546,7 @@ def test_dashboard_shows_sync_button_when_connected(client):
     _save_connection(_user_id(client))
     r = client.get("/")
     assert "Sync now" in r.text
+    r = client.get("/settings")
     assert "Connected to your COROS account" in r.text
 
 SPORT_TEXT_REAL = """Sport Records - 2026-10-27 to 2026-11-26 (20 records)

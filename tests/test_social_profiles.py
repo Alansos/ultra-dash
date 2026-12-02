@@ -227,8 +227,7 @@ def test_share_link_still_works(client):
 
 def test_dashboard_shows_public_profile_link_only_with_username(client):
     user = _register(client)
-    assert "View public profile" not in client.get("/").text
+    assert "/u/alan" not in client.get("/").text
     set_username(user["id"], "alan")
     r = client.get("/")
-    assert "View public profile" in r.text
     assert "/u/alan" in r.text

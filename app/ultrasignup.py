@@ -23,7 +23,7 @@ ULTRASIGNUP_HOSTS = ("ultrasignup.com", "www.ultrasignup.com")
 MAX_URL_LEN = 500
 FETCH_TIMEOUT_S = 10.0
 CACHE_TTL_S = 3600
-USER_AGENT = "UltraDash (https://ultra-dash.fly.dev)"
+USER_AGENT = "Tsukiyo (https://ultra-dash.fly.dev)"
 HISTORY_URL = ("https://ultrasignup.com/service/events.svc/historybyname/"
                "{fname}/{lname}/")
 

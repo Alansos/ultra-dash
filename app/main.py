@@ -11,8 +11,10 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from httpx import request
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import units
 from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
 from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
 from app.coros_mcp import CorosMcpError
@@ -67,7 +69,7 @@ def _secret_key():
     return "dev-only-change-me"
 
 
-app = FastAPI(title="Ultra Dash", lifespan=lifespan)
+app = FastAPI(title="Tsukiyo", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=_secret_key())
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -366,12 +368,12 @@ def dashboard(request: Request):
     if user is None:
     # Logged-out visitors get the public landing page, not a
     # redirect to login: this is the front door for new runners.
-    # The X-UltraDash-Page header is the service worker's guard:
+    # The X-Tsukiyo-Page header is the service worker's guard:
     # it only caches a "/" response carrying this header, so a
     # logged-in dashboard can never land in the cache.
         return templates.TemplateResponse(request, "landing.html", {
         "landing_message": request.session.pop("landing_message", None),
-}, headers={"X-UltraDash-Page": "landing"})
+}, headers={"X-Tsukiyo-Page": "landing"})
     units = units_for(user)
     acts = get_activities_for_user(user["id"])
     weekly = weekly_load(acts, units=units)
@@ -467,14 +469,14 @@ def save_race_date(request: Request, race_date: str = Form("")):
     except ValueError:
         if _is_ajax(request):
             return _json_error("That date isn't valid.")
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/race-plan", status_code=303)
     if _is_ajax(request):
         units = units_for(updated)
         return _json_ok("Race date saved.",
                         race_date=updated.get("race_date"),
                         guidance_html=_taper_fragment(updated, units),
                         race_prep_html=_race_prep_fragment(updated, units))
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/race-plan", status_code=303)
 
 
 @app.post("/threshold-pace")
@@ -487,7 +489,7 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
     except ValueError as exc:
         if _is_ajax(request):
             return _json_error(str(exc))
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/settings", status_code=303)
     if _is_ajax(request):
         units = units_for(updated)
         display, threshold_html = _threshold_fragment(updated, units)
@@ -495,7 +497,7 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
                         threshold_pace_display=display,
                         threshold_html=threshold_html,
                         race_prep_html=_race_prep_fragment(updated, units))
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/settings", status_code=303)
 
 @app.get("/race-plan")
 def race_plan_page(request: Request, q: str = ""):
@@ -539,13 +541,32 @@ def race_plan_page(request: Request, q: str = ""):
             "vert_m": plan["vert_m"] if plan else None,
             "loops": plan["loops"] if plan else None,
     }
+    
+    
+    units = units_for(user)
+    race_date = user.get("race_date")
+    guidance = taper_guidance(acts, race_date, units=units) if race_date else None
+    taper_pct = None
+    if guidance and guidance["days_to_race"] is not None and 0 <= guidance["days_to_race"] <= 21:
+        taper_pct = round((21 - guidance["days_to_race"]) / 21 * 100)
+    sleep = sleep_summary(get_sleep_for_user(user["id"]))
+    race_prep = _race_prep_context(user, acts, units, sleep=sleep, fitness=fitness)
+    descent = descent_load_summary(acts)
+    race_predictions = _race_prediction_context(fitness, units=units)
     return templates.TemplateResponse(request, "race_plan.html", {
         "user": user,
         "display_name": display_name_for(user),
-        "race_date": user.get("race_date"),
+        "race_date": user.get("race_date"),"race_date": race_date,
         "plan": plan,
         "race_plan": ctx,
         "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
+        "guidance": guidance,
+        "taper_pct": taper_pct,
+        "race_prep": race_prep,
+        "descent": descent,
+        "race_predictions": race_predictions,
         "suggested_goal_s": suggested,
         "suggested_goal_display": format_duration(suggested) if suggested else None,
         "form_values": form_values,
@@ -806,7 +827,7 @@ def upload(request: Request, file: UploadFile):
             "That file couldn't be read as a run — check it's a .gpx export "
             "from Strava or Garmin, or a .fit file from your watch, and try again."
         )
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/settings", status_code=303)
     ngp = normalized_graded_pace(parsed.get("points") or [])
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, user.get("threshold_pace_s_per_km"))
@@ -843,7 +864,6 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
     })
-
 @app.get("/activities/{activity_id}/share-image.png")
 def activity_share_image(request: Request, activity_id: int, style: str = "dark",
                          download: bool = False):
@@ -871,7 +891,7 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
     if download:
         suffix = "-transparent" if style == "transparent" else ""
         headers["Content-Disposition"] = (
-            f'attachment; filename="ultradash-run-{activity_id}{suffix}.png"')
+            f'attachment; filename="tsukiyo-run-{activity_id}{suffix}.png"')
     return Response(content=png, media_type="image/png", headers=headers)
 
 
@@ -924,7 +944,7 @@ def save_fuel_targets(request: Request, carbs_g: str = Form(""), sodium_mg: str 
     if _is_ajax(request):
         return _json_ok("Fuel targets saved.",
                         targets=get_fuel_targets(user["id"]))
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/settings", status_code=303)
 
 
 @app.post("/activities/{activity_id}/fuel")
@@ -991,12 +1011,18 @@ def activities(request: Request):
     acts = get_activities_for_user(user["id"])[::-1]
     for a in acts:
         _activity_display(a, units=units)
+    weekly = weekly_load(acts, units=units)
     return templates.TemplateResponse(request, "activities.html", {
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
-        "activities": acts,
+        "activities": acts,"activities": acts,
+        "weekly": weekly,
+        "rolling": rolling_7day(acts, units=units),
+        "weekly_detail": weekly_detail(acts, units=units),
+        "heatmap": weekly_heatmap(acts, units=units),
+        "stats": dashboard_stats(acts, units=units),
     })
 
 
@@ -1217,6 +1243,14 @@ def settings_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     username = user.get("username") or ""
     coros_conn = get_coros_connection(user["id"])
+    units = units_for(user)
+    threshold_pace = user.get("threshold_pace_s_per_km")
+    threshold_pace_display = (
+        format_pace(pace_s_per_unit(threshold_pace, units), 1)
+        if threshold_pace else None
+    )
+    share_token = user.get("share_token")
+    share_url = f"{request.base_url}share/{share_token}"  if share_token else None 
     return templates.TemplateResponse(request, "settings.html", {
         "user": user,
         "display_name": display_name_for(user),
@@ -1225,11 +1259,20 @@ def settings_page(request: Request):
         "stored_username": username,
         "stored_ultrasignup_url": user.get("ultrasignup_url") or "",
         "stored_ultrasignup_age_group": user.get("ultrasignup_age_group") or "",
-        "units": units_for(user),
+        "units": units,
+        "pace_label": pace_label(units),
         "has_photo": has_profile_photo(user["id"]),
         "profile_url": f"/u/{username}" if username else None,
         "email_opt_in": bool(user.get("email_opt_in", 1)),
         "coros_connected": coros_conn is not None,
+        "coros_last_sync": coros_conn.get("last_synced_at") if coros_conn else None,
+        "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
+        "coros_auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
+        "coros_message": request.session.pop("coros_message", None),
+        "upload_error": request.session.pop("upload_error", None),
+        "threshold_pace_display": threshold_pace_display,
+        "fuel_targets": get_fuel_targets(user["id"]),
+        "share_url": share_url,
         "auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
         "auto_sync_last": coros_conn.get("last_auto_sync_at") if coros_conn else None,
         "auto_sync_error": coros_conn.get("last_auto_sync_error") if coros_conn else None,

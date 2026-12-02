@@ -76,7 +76,7 @@ def test_png_download_header_dark(client):
     r = client.get(f"/activities/{run['id']}/share-image.png?download=1")
     assert r.status_code == 200
     assert r.headers["content-disposition"] == (
-        f'attachment; filename="ultradash-run-{run["id"]}.png"')
+        f'attachment; filename="tsukiyo-run-{run["id"]}.png"')
 
 
 def test_png_download_header_transparent(client):
@@ -86,7 +86,7 @@ def test_png_download_header_transparent(client):
         f"/activities/{run['id']}/share-image.png?style=transparent&download=1")
     assert r.status_code == 200
     assert r.headers["content-disposition"] == (
-        f'attachment; filename="ultradash-run-{run["id"]}-transparent.png"')
+        f'attachment; filename="tsukiyo-run-{run["id"]}-transparent.png"')
 
 
 def test_png_no_download_header_by_default(client):

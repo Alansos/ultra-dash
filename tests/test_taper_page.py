@@ -23,7 +23,7 @@ def _register(client):
 
 def test_dashboard_shows_taper_card_and_form(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Taper guidance" in r.text
     assert 'name="race_date"' in r.text
@@ -36,8 +36,8 @@ def test_save_race_date_shows_guidance(client):
     race_day = (date.today() + timedelta(days=10)).isoformat()
     r = client.post("/race-date", data={"race_date": race_day}, follow_redirects=False)
     assert r.status_code == 303
-    assert r.headers["location"] == "/"
-    r = client.get("/")
+    assert r.headers["location"] == "/race-plan"
+    r = client.get("/race-plan")
     assert race_day in r.text
     # No runs uploaded, so there is no build-block data to judge the taper.
     assert "taper guidance" in r.text.lower()

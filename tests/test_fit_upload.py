@@ -136,7 +136,7 @@ def test_garbage_fit_shows_error_not_crash(client):
     )
     assert r.status_code == 303
     assert db.get_all_activities() == []
-    r = client.get("/")
+    r = client.get("/settings")
     assert "read as a run" in r.text
 
 

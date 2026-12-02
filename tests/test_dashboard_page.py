@@ -40,13 +40,15 @@ def _seed_steady_weeks(user_id):
 def test_dashboard_shows_stat_cards_and_gauge(client):
     user = _register(client)
     _seed_steady_weeks(user["id"])
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     assert "This week" in r.text
     assert "Last week" in r.text
     assert "Longest run" in r.text
     assert "All time" in r.text
     assert "80.0 km" in r.text  # all-time total
+    r = client.get("/")
+    assert r.status_code == 200
     assert "Sweet spot" in r.text
     assert "gauge-marker" in r.text
 
@@ -56,6 +58,9 @@ def test_dashboard_empty_state(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "Not enough training logged yet" in r.text
+    assert "No runs logged yet" in r.text
+    r = client.get("/activities")
+    assert r.status_code == 200
     assert "Longest run" in r.text
     assert "No runs logged yet" in r.text
 
@@ -63,7 +68,7 @@ def test_dashboard_empty_state(client):
 def test_dashboard_shows_heatmap_and_clickable_chart(client):
     user = _register(client)
     _seed_steady_weeks(user["id"])
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     assert "Training heatmap" in r.text
     assert "heat-4" in r.text  # every seeded day is the max day
@@ -76,7 +81,7 @@ def test_dashboard_shows_taper_countdown(client):
     _register(client)
     race_day = (date.today() + timedelta(days=10)).isoformat()
     client.post("/race-date", data={"race_date": race_day}, follow_redirects=False)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "10 days to race day" in r.text
     assert "Taper progress" in r.text

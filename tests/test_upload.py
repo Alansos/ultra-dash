@@ -54,9 +54,9 @@ def test_garbage_file_shows_error_not_crash(client):
         follow_redirects=False,
     )
     assert r.status_code == 303
-    assert r.headers["location"] == "/"
+    assert r.headers["location"] == "/settings"
     assert db.get_all_activities() == []
-    r = client.get("/")
+    r = client.get("/settings")
     assert r.status_code == 200
     # (Jinja escapes the apostrophe in "couldn't", so match the plain part.)
     assert "read as a run" in r.text
@@ -71,7 +71,7 @@ def test_gpx_with_no_track_points_rejected(client):
     )
     assert r.status_code == 303
     assert db.get_all_activities() == []
-    r = client.get("/")
+    r = client.get("/settings")
     assert "read as a run" in r.text
 
 

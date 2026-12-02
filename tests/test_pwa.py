@@ -48,12 +48,12 @@ def test_manifest_returns_valid_json(client):
     assert r.status_code == 200
     assert "application/manifest+json" in r.headers["content-type"]
     manifest = json.loads(r.text)
-    assert manifest["name"] == "UltraDash"
-    assert manifest["short_name"] == "UltraDash"
+    assert manifest["name"] == "Tsukiyo"
+    assert manifest["short_name"] == "Tsukiyo"
     assert manifest["start_url"] == "/"
     assert manifest["display"] == "standalone"
-    assert manifest["background_color"] == "#0E0E0E"
-    assert manifest["theme_color"] == "#0E0E0E"
+    assert manifest["background_color"] == "#0B0E12"
+    assert manifest["theme_color"] == "#0B0E12"
     assert "training dashboard for ultrarunners" in manifest["description"].lower()
     icons = {icon["sizes"]: icon for icon in manifest["icons"]}
     assert icons["192x192"]["src"] == "/static/icons/icon-192.png"
@@ -79,9 +79,9 @@ def test_sw_serves_javascript(client):
     assert r.status_code == 200
     assert "javascript" in r.headers["content-type"]
     assert "no-cache" in r.headers["cache-control"]
-    assert "ultradash-pwa-v1" in r.text
+    assert "tsukiyo-pwa-v1" in r.text
     # Only the landing page is ever cached, guarded by the header.
-    assert "X-UltraDash-Page" in r.text
+    assert "X-Tsukiyo-Page" in r.text
     assert "caches.match" in r.text
     # Public files are precached; nothing authenticated is listed.
     assert "/manifest.json" in r.text
@@ -92,9 +92,9 @@ def test_sw_serves_javascript(client):
 def test_landing_page_links_manifest_and_icons(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert r.headers["x-ultradash-page"] == "landing"
+    assert r.headers["x-tsukiyo-page"] == "landing"
     assert '<link rel="manifest" href="/manifest.json">' in r.text
-    assert '<meta name="theme-color" content="#0E0E0E">' in r.text
+    assert '<meta name="theme-color" content="#0B0E12">' in r.text
     assert '<link rel="apple-touch-icon" href="/static/icons/icon-180.png">' in r.text
     assert '<meta name="apple-mobile-web-app-capable" content="yes">' in r.text
     assert "serviceWorker" in r.text

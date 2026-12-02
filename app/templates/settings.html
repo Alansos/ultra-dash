@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Settings</h1>
-<p><a href="/">← Back to dashboard</a></p>
 {% if settings_message %}<p class="muted">{{ settings_message }}</p>{% endif %}
 <div class="card">
   <h2>Profile</h2>
@@ -89,6 +88,67 @@
   {% if auto_sync_error %}<p class="muted">Last auto-sync error: {{ auto_sync_error }}</p>{% endif %}
 </div>
 {% endif %}
+
+<div class="card" id="coros-watch">
+  <h2>COROS watch</h2>
+  {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
+  {% if coros_connected %}
+    <p class="good">Connected to your COROS account.</p>
+    {% if coros_last_sync %}<p class="muted">Last sync: <span class="local-date" data-utc="{{ coros_last_sync }}">{{ coros_last_sync[:10] }}</span></p>{% endif %}
+    {% if coros_auto_sync_enabled %}<p class="muted">Auto-sync on{% if coros_last_auto_sync %} · last run <span class="local-date" data-utc="{{ coros_last_auto_sync }}">{{ coros_last_auto_sync[:10] }}</span>{% endif %}</p>{% else %}<p class="muted">Auto-sync off — turn it on above.</p>{% endif %}
+    <form action="/coros/sync" method="post">
+      <button type="submit">Sync now</button>
+    </form>
+    <form action="/coros/disconnect" method="post">
+      <button type="submit" class="btn-secondary">Disconnect</button>
+    </form>
+  {% else %}
+    <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Tsukiyo never sees your password.</p>
+    <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
+  {% endif %}
+</div>
+
+<div class="card" id="upload">
+  <h2>Upload a run</h2>
+  {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
+  <form action="/upload" method="post" enctype="multipart/form-data">
+    <label class="btn" for="file">Choose a run file</label>
+    <input type="file" id="file" name="file" accept=".gpx,.fit" required>
+    <span id="fileName" class="muted file-name">No file chosen</span>
+    <button type="submit">Upload</button>
+  </form>
+</div>
+
+<div class="card" id="threshold-pace">
+  <h2>Threshold pace</h2>
+  <form action="/threshold-pace" method="post" data-ajax data-update="threshold">
+    <label for="threshold_pace">Threshold pace (min{{ pace_label }})</label>
+    <input type="text" id="threshold_pace" name="threshold_pace" value="{{ threshold_pace_display or '' }}" placeholder="4:30" inputmode="numeric">
+    <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  <div id="threshold-status">
+{% include "_threshold_status.html" %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Fuel targets</h2>
+  <form action="/fuel-targets" method="post" data-ajax>
+    <label for="carbs_g">Carbs per hour (g)</label>
+    <input type="number" id="carbs_g" name="carbs_g" value="{{ fuel_targets.carbs_g | round(0) | int }}" min="0" step="1">
+    <label for="sodium_mg">Sodium per hour (mg)</label>
+    <input type="number" id="sodium_mg" name="sodium_mg" value="{{ fuel_targets.sodium_mg | round(0) | int }}" min="0" step="1">
+    <label for="fluid_oz">Fluid per hour (oz)</label>
+    <input type="number" id="fluid_oz" name="fluid_oz" value="{{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}" min="0" step="1">
+    <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  <p class="muted">Your coach's per-hour targets — the fuel log on each run scores against these. Leave a field blank and save to reset it to the default.</p>
+</div>
+
+{% include "_share_card.html" %}
+
 <div class="card">
   <h2>Change password</h2>
   <form action="/settings/password" method="post" data-ajax data-update="password">
@@ -108,13 +168,32 @@
   <p><a class="btn btn-secondary" href="/settings/delete-account">Delete my account</a></p>
 </div>
 <script>
-// Photo file name display. Delegated (not bound to the one input) so
-// it keeps working after the photo card is swapped in place by a
-// background save.
+// COROS sync dates are stored as UTC ISO timestamps. Show them in the
+// viewer's local time instead of the raw UTC date, which reads as
+// tomorrow after 6pm in Chicago. The server-rendered date stays as
+// the no-JS fallback.
+(function () {
+  var els = document.querySelectorAll('.local-date');
+  els.forEach(function (el) {
+    var d = new Date(el.dataset.utc);
+    if (isNaN(d)) return;
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    el.textContent = y + '-' + m + '-' + day;
+  });
+})();
+// File name display for the run upload and the photo card. Delegated
+// (not bound to one input) so it keeps working after a card is
+// swapped in place by a background save.
 document.addEventListener('change', function (e) {
   if (e.target && e.target.id === 'photo') {
     var name = document.getElementById('photoName');
     if (name) name.textContent = e.target.files[0] ? e.target.files[0].name : 'No file chosen';
+  }
+  if (e.target && e.target.id === 'file') {
+    var fileName = document.getElementById('fileName');
+    if (fileName) fileName.textContent = e.target.files[0] ? e.target.files[0].name : 'No file chosen';
   }
 });
 </script>

@@ -1,8 +1,50 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>All activities</h1>
-<p><a href="/">← Back to dashboard</a></p>
+<div class="topbar">
+  <div>
+    <h1>Activities</h1>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat"><div class="stat-label">This week</div><div class="stat-num">{{ stats.this_week_km }} {{ unit_label }}</div><div class="muted">{% if stats.change_pct is not none %}{{ stats.change_pct }}% vs last week{% else %}no runs last week{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} {{ unit_label }}</div></div>
+  <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{% if stats.longest_run %}{{ stats.longest_run.km }} {{ unit_label }}{% else %}—{% endif %}</div><div class="muted">{% if stats.longest_run %}{{ stats.longest_run.date }}{% endif %}</div></div>
+  <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} {{ unit_label }}</div><div class="muted">{{ stats.total_runs }} runs</div></div>
+</div>
+
 <div class="card">
+  <h2>Training heatmap</h2>
+  {% if heatmap.max_km > 0 %}
+  <div class="heatmap">
+    {% for week in heatmap.weeks %}
+    <div class="heat-col">
+      {% for d in week %}
+      <div class="heat heat-{{ d.level }}" title="{{ d.date }}: {{ d.km }} {{ unit_label }}" data-date="{{ d.date }}" onclick="showDay('{{ d.date }}')"></div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted">Less <span class="heat heat-0"></span> <span class="heat heat-1"></span> <span class="heat heat-2"></span> <span class="heat heat-3"></span> <span class="heat heat-4"></span> More · last 16 weeks · click a square to see that day's runs</p>
+  <div id="dayDetail" class="muted"><p>Click a square to see that day's runs.</p></div>
+  {% else %}
+  <p class="muted">No runs logged yet — upload a GPX to fill in your heatmap.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Weekly volume</h2>
+  <canvas id="weeklyChart"></canvas>
+  <div id="weekDetail" class="muted"><p>Click a bar to see that week's runs.</p></div>
+</div>
+
+<div class="card">
+  <h2>7-day rolling {{ unit_label }}</h2>
+  <canvas id="rollingChart"></canvas>
+</div>
+
+<div class="card">
+  <h2>All activities</h2>
   {% if activities %}
   <table>
     <tr><th>Date</th><th>Distance</th><th>Time</th><th>Pace</th><th>NGP</th><th>rTSS</th><th>Elev gain</th></tr>
@@ -14,4 +56,53 @@
   <p class="muted">No runs uploaded yet.</p>
   {% endif %}
 </div>
+
+<script>
+const weekly = {{ weekly | tojson }};
+const rolling = {{ rolling | tojson }};
+const weeklyDetail = {{ weekly_detail | tojson }};
+const heatmapData = {{ heatmap | tojson }};
+const unitLabel = "{{ unit_label }}";
+
+function showWeek(i) {
+  const w = weeklyDetail[i];
+  if (!w) return;
+  const rows = w.runs.map(r => `<p>${r.date} — ${r.km} ${unitLabel} · ${r.hours} h · ${r.elev_m} m</p>`).join('');
+  document.getElementById('weekDetail').innerHTML = `<h3>${w.week}</h3>` + rows;
+}
+
+function showDay(dateStr) {
+  const detail = document.getElementById('dayDetail');
+  if (!detail) return;
+  let day = null;
+  for (const week of heatmapData.weeks) {
+    day = week.find(d => d.date === dateStr);
+    if (day) break;
+  }
+  if (!day) return;
+  if (!day.runs || !day.runs.length) {
+    detail.innerHTML = `<h3>${dateStr}</h3><p>Rest day — no runs logged.</p>`;
+    return;
+  }
+  const rows = day.runs.map(r => `<p><a href="/activities/${r.id}">${r.km} ${unitLabel} · ${r.hours} h · ${r.elev_m} m</a></p>`).join('');
+  detail.innerHTML = `<h3>${dateStr} — ${day.km} ${unitLabel}</h3>` + rows;
+}
+
+new Chart(document.getElementById('weeklyChart'), {
+  type: 'bar',
+  data: { labels: weekly.map(w => w.week),
+    datasets: [{ data: weekly.map(w => w.km), backgroundColor: weekly.map((w, i) => i === weekly.length - 1 ? '#BEF264' : '#A8C7FA') }] },
+  options: { onClick: (e, elements) => { if (elements.length) showWeek(elements[0].index); },
+    plugins: { legend: { display: false } },
+    scales: { x: { ticks: { color: '#8995A5' } }, y: { ticks: { color: '#8995A5' } } } }
+});
+
+new Chart(document.getElementById('rollingChart'), {
+  type: 'line',
+  data: { labels: rolling.map(r => r.date),
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#A8C7FA', tension: 0.2 }] },
+  options: { plugins: { legend: { display: false } },
+    scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: 8 } }, y: { ticks: { color: '#8995A5' } } } }
+});
+</script>
 {% endblock %}

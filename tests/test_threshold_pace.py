@@ -46,7 +46,7 @@ def test_set_threshold_pace_saves_and_clears(client):
 
 def test_dashboard_shows_threshold_prompt_when_unset(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/settings")
     assert r.status_code == 200
     assert "Threshold pace" in r.text
     assert "10K race pace" in r.text
@@ -56,7 +56,7 @@ def test_save_threshold_pace_shows_on_dashboard(client):
     _register(client)
     r = client.post("/threshold-pace", data={"threshold_pace": "4:30"}, follow_redirects=False)
     assert r.status_code == 303
-    r = client.get("/")
+    r = client.get("/settings")
     assert "4:30 /km" in r.text
     user = get_user_by_email("alan@test.com")
     assert user["threshold_pace_s_per_km"] == 270.0
@@ -75,7 +75,7 @@ def test_clear_threshold_pace_from_dashboard(client):
     _register(client)
     client.post("/threshold-pace", data={"threshold_pace": "4:30"})
     client.post("/threshold-pace", data={"threshold_pace": ""})
-    r = client.get("/")
+    r = client.get("/settings")
     assert "4:30 /km" not in r.text
     assert "10K race pace" in r.text
 

@@ -17,7 +17,7 @@ Token lifetimes (COROS MCP README FAQ): access tokens 30 days, refresh
 tokens 180 days, rotated on each refresh.
 
 No COROS credentials are ever handled here — the user signs in on COROS's
-own page and Ultra Dash only ever sees the authorization code.
+own page and Tsukiyo only ever sees the authorization code.
 """
 
 import base64
@@ -119,7 +119,7 @@ def register_client(redirect_uri, http_client=None):
     """
     payload = _post_json(REGISTER_URL, {
         "redirect_uris": [redirect_uri],
-        "client_name": "Ultra Dash",
+        "client_name": "Tsukiyo",
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",

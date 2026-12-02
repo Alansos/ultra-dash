@@ -27,7 +27,8 @@ def test_dashboard_shows_alerts_card_steady(client):
     _register(client)
     r = client.get("/")
     assert r.status_code == 200
-    assert "Overtraining alerts" in r.text
+    # The alerts card folded into the Fitness status line.
+    assert "Overtraining alerts" not in r.text
     assert "Workload looks steady" in r.text
 
 

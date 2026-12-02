@@ -1,4 +1,4 @@
-"""User accounts for Ultra Dash: password hashing + SQLite user store.
+"""User accounts for Tsukiyo: password hashing + SQLite user store.
 
 Uses only the standard library (hashlib.scrypt), so no new dependency.
 Passwords are never stored — only the salted scrypt hash.

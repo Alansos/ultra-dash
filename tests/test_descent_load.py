@@ -256,7 +256,7 @@ def test_dashboard_shows_descent_card(client):
         "start_time": f"{today - timedelta(days=14)}T06:00:00",
         "distance_km": 20.0, "duration_s": 7200.0, "elev_gain_m": 300.0,
         "descent_load": 4000.0, "descent_vert_m": 1000.0}, user["id"])
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Descent load" in r.text
     assert "3.0x your normal week" in r.text
@@ -265,7 +265,7 @@ def test_dashboard_shows_descent_card(client):
 
 def test_dashboard_no_descent_data_empty_state(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "No descent data yet" in r.text
 

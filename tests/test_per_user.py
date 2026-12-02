@@ -28,7 +28,7 @@ def test_dashboard_requires_login(client):
     behind login."""
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 200
-    assert "Training for ultrarunners" in r.text
+    assert "Know what the night does to you." in r.text
     assert "Performance management" not in r.text
 
 

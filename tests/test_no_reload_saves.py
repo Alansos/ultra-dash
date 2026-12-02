@@ -68,7 +68,7 @@ def test_normal_post_race_date_still_redirects(client):
     r = client.post("/race-date", data={"race_date": "2027-01-09"},
                     follow_redirects=False)
     assert r.status_code == 303
-    assert r.headers["location"] == "/"
+    assert r.headers["location"] == "/race-plan"
     assert get_user_by_email("alan@test.com")["race_date"] == "2027-01-09"
 
 
@@ -121,8 +121,8 @@ def test_ajax_race_date_saves_and_returns_fresh_guidance(client):
     assert "Taper progress: 52%" in data["guidance_html"]
     assert "No training logged in your build block" in data["guidance_html"]
     assert "10 days to race day" in data["race_prep_html"]
-    # And the dashboard itself shows the same guidance afterwards.
-    r = client.get("/")
+    # And the Race page itself shows the same guidance afterwards.
+    r = client.get("/race-plan")
     assert "10 days to race day" in r.text
     assert f'value="{race_day}"' in r.text
 
@@ -173,7 +173,7 @@ def test_ajax_threshold_saves_and_returns_display(client):
     assert data["message"] == "Threshold pace saved."
     assert data["threshold_pace_display"] == "4:30"
     assert "Current threshold: <strong>4:30 /km</strong>" in data["threshold_html"]
-    r = client.get("/")
+    r = client.get("/settings")
     assert "Current threshold" in r.text
     assert "4:30 /km" in r.text
 
@@ -222,7 +222,7 @@ def test_ajax_fuel_targets_save(client):
     assert data["targets"]["carbs_g"] == 90.0
     assert data["targets"]["sodium_mg"] == 500.0
     assert data["targets"]["fluid_ml"] == 650.6  # 22 oz in ml
-    r = client.get("/")
+    r = client.get("/settings")
     assert 'id="carbs_g" name="carbs_g" value="90"' in r.text
 
 
@@ -356,7 +356,7 @@ def test_ajax_share_enable_disable(client):
     assert "/share/" in data["share_url"]
     assert "Copy link" in data["share_html"]
     assert "/share/disable" in data["share_html"]
-    r = client.get("/")
+    r = client.get("/settings")
     assert data["share_url"] in r.text
     token = data["share_url"].rsplit("/share/", 1)[1]
     assert client.get(f"/share/{token}").status_code == 200
@@ -366,7 +366,7 @@ def test_ajax_share_enable_disable(client):
     assert data["message"] == "Sharing off."
     assert data["share_url"] is None
     assert "Enable sharing" in data["share_html"]
-    r = client.get("/")
+    r = client.get("/settings")
     assert "Enable sharing" in r.text
     assert client.get(f"/share/{token}").status_code == 404
 
@@ -588,7 +588,7 @@ def test_pages_render_ajax_forms(client):
     r = client.get("/")
     assert "data-ajax" in r.text
     assert "ajax-msg" in r.text
-    assert "UltraDashAjax" in r.text
+    assert "TsukiyoAjax" in r.text
     r = client.get("/settings")
     assert "data-ajax" in r.text
     r = client.get(f"/activities/{act_id}")

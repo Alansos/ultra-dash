@@ -256,7 +256,7 @@ def test_dashboard_renders_with_multi_day_race(client):
          "duration_s": 30 * 3600.0, "elev_gain_m": 1000.0, "rtss": 900.0},
         user["id"],
     )
-    r = client.get("/")
+    r = client.get("/activities")
     assert r.status_code == 200
     assert "2026-W39" in r.text
     assert "2026-W40" in r.text

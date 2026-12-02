@@ -1,7 +1,6 @@
-"""Tests for slice 20: COROS-inspired UI pass with the UltraDash fade-mark
-identity. Every page carries the wordmark + fade mark; no page text the
-other tests assert on was changed.
-"""
+"""Tests for the Tsukiyo makeover: every page carries the 月 mark +
+TSUKIYO wordmark, and volt stays the data accent. (Slice 20's
+fade-mark identity is superseded - the mark is now the kanji.)"""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,8 +28,9 @@ def test_all_pages_carry_wordmark(client):
     for path in ("/", "/activities", "/settings", "/login", "/register"):
         r = client.get(path)
         assert r.status_code == 200
-        assert "ULTRA DASH" in r.text
-        assert "fade-mark" in r.text
+        assert "TSUKIYO" in r.text
+        assert "月" in r.text
+        assert "ULTRA DASH" not in r.text
 
 
 def test_public_profile_carries_wordmark(client):
@@ -38,8 +38,8 @@ def test_public_profile_carries_wordmark(client):
     set_username(user["id"], "alan")
     r = client.get("/u/alan")
     assert r.status_code == 200
-    assert "ULTRA DASH" in r.text
-    assert "fade-mark" in r.text
+    assert "TSUKIYO" in r.text
+    assert "月" in r.text
     assert "@alan" in r.text
 
 
@@ -48,8 +48,8 @@ def test_share_page_carries_wordmark(client):
     token = get_or_create_share_token(user["id"])
     r = client.get(f"/share/{token}")
     assert r.status_code == 200
-    assert "ULTRA DASH" in r.text
-    assert "fade-mark" in r.text
+    assert "TSUKIYO" in r.text
+    assert "月" in r.text
     assert "Shared training profile" in r.text
 
 
@@ -57,27 +57,26 @@ def test_login_page_carries_wordmark_anonymous(client):
     anon = TestClient(app)
     r = anon.get("/login")
     assert r.status_code == 200
-    assert "ULTRA DASH" in r.text
-    assert "fade-mark" in r.text
+    assert "TSUKIYO" in r.text
+    assert "月" in r.text
 
 
-def test_dashboard_wordmark_with_and_without_username(client):
+def test_dashboard_profile_link_with_and_without_username(client):
     user = _register(client)
     r = client.get("/")
-    assert "ULTRA DASH" in r.text
-    assert "View public profile" not in r.text
+    assert "TSUKIYO" in r.text
+    assert "/u/alan" not in r.text
     set_username(user["id"], "alan")
     r = client.get("/")
-    assert "ULTRA DASH" in r.text
-    assert "View public profile" in r.text
+    assert "TSUKIYO" in r.text
     assert "/u/alan" in r.text
 
 
-def test_fade_mark_uses_volt_accent(client):
+def test_volt_still_the_data_accent(client):
     _register(client)
     r = client.get("/")
     assert r.status_code == 200
-    assert "fade-mark" in r.text
+    assert "月" in r.text
     assert "#BEF264" in r.text
 
 

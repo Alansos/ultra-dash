@@ -173,10 +173,10 @@ def test_settings_page_shows_card_only_when_connected(client):
 def test_dashboard_shows_auto_sync_state(client):
     user = _register(client)
     _save_connection(user["id"])
-    r = client.get("/")
+    r = client.get("/settings")
     assert "Auto-sync on" in r.text
     client.post("/settings/auto-sync", data={})
-    r = client.get("/")
+    r = client.get("/settings")
     assert "Auto-sync off" in r.text
 
 

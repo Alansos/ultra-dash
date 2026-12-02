@@ -304,7 +304,7 @@ def test_dashboard_shows_race_prep_card(client):
     upsert_sleep(user["id"], [
         {"date": (date.today() - timedelta(days=i)).isoformat(),
          "total_minutes": 450, "score": 80} for i in (2, 1, 0)])
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Race preparation" in r.text
     assert "42 days to race day" in r.text
@@ -319,7 +319,7 @@ def test_dashboard_shows_race_prep_card(client):
 
 def test_dashboard_race_prep_empty_state(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Race preparation" in r.text
     assert "Set your race date below." in r.text
@@ -329,7 +329,7 @@ def test_dashboard_race_prep_empty_state(client):
 def test_dashboard_race_prep_all_clear(client):
     user = _register(client)
     set_race_date(user["id"], (date.today() + timedelta(days=42)).isoformat())
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "On track: no weak pillars right now." in r.text
     assert "Needs attention" not in r.text

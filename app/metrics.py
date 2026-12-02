@@ -679,7 +679,7 @@ def descent_load(points):
     do not count; a flat run scores 0. The dose is exact arithmetic
     on the watch's elevation and distance; what it means for muscle
     damage is NOT measured - descent load is a dose against a rolling
-    baseline, never a damage score (Level 3 evidence: UltraDash's own
+    baseline, never a damage score (Level 3 evidence: Tsukiyo's own
     heuristic, unvalidated).
 
     Elevation is smoothed with the same ~30 s centered moving average
@@ -955,7 +955,7 @@ def format_sleep(minutes):
 
 def score_band(score):
     """Band for a 0-100 sleep score: poor below 60, fair 60-79, good 80
-    and up. UltraDash's own display bands, not COROS's official bands.
+    and up. Tsukiyo's own display bands, not COROS's official bands.
     None stays None."""
     if score is None:
         return None

@@ -82,7 +82,7 @@ def test_send_password_reset_email_posts_to_resend(client):
     assert seen["headers"]["authorization"] == "Bearer re_test_key"
     payload = json.loads(seen["json"])
     assert payload["to"] == ["alan@test.com"]
-    assert "Reset your Ultra Dash password" in payload["subject"]
+    assert "Reset your Tsukiyo password" in payload["subject"]
     assert "/reset-password/" in payload["text"]
     assert link in payload["text"]
     assert db.get_email_token_for_user(user["id"], "reset") in link
@@ -101,7 +101,7 @@ def test_send_verification_email_posts_to_resend(client):
         http_client=_mock_resend(handler))
     payload = json.loads(seen["json"])
     assert payload["to"] == ["alan@test.com"]
-    assert "Verify your Ultra Dash email" in payload["subject"]
+    assert "Verify your Tsukiyo email" in payload["subject"]
     assert "/verify/" in payload["text"]
     assert link in payload["text"]
     assert db.get_email_token_for_user(user["id"], "verify") in link

@@ -208,7 +208,7 @@ def render_weekly_email(user, summary):
         )
     else:
         lines.append("- Sleep: no sleep data this week.")
-    lines += ["", "Ultra Dash - numbers only, no advice.",
+    lines += ["", "Tsukiyo - numbers only, no advice.",
               "Turn the weekly email off in Settings any time."]
     return subject, "\n".join(lines)
 
@@ -322,8 +322,8 @@ def send_password_reset_email(user_id, base_url, api_key=None,
     is configured."""
     return _send_token_email(
         user_id, "reset", RESET_TOKEN_TTL_SECONDS,
-        "Reset your Ultra Dash password",
-        "Hi,\n\nSomeone asked to reset the password for this Ultra Dash "
+        "Reset your Tsukiyo password",
+        "Hi,\n\nSomeone asked to reset the password for this Tsukiyo "
         "account. If that was you, set a new password here (the link "
         "works once and expires in 1 hour):\n\n{link}\n\nIf that was "
         "not you, ignore this email - your password stays as it is.\n",
@@ -337,8 +337,8 @@ def send_verification_email(user_id, base_url, api_key=None,
     no API key is configured."""
     return _send_token_email(
         user_id, "verify", VERIFY_TOKEN_TTL_SECONDS,
-        "Verify your Ultra Dash email",
-        "Hi,\n\nThanks for joining Ultra Dash. Confirm this is your "
+        "Verify your Tsukiyo email",
+        "Hi,\n\nThanks for joining Tsukiyo. Confirm this is your "
         "email by opening this link (it works once and expires in "
         "24 hours):\n\n{link}\n\nIf you did not create this account, "
         "ignore this email.\n",

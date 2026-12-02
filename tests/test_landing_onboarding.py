@@ -27,21 +27,20 @@ def _register(client, email="alan@test.com", password="password123"):
 def test_logged_out_root_renders_landing_page(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert "ULTRA DASH" in r.text
-    assert "fade-mark" in r.text
+    assert "TSUKIYO" in r.text
+    assert "月" in r.text
+    assert "ULTRA DASH" not in r.text
     assert 'href="/register"' in r.text
     assert 'href="/login"' in r.text
     # The landing page sells the product; it is not the dashboard.
-    assert "Training for ultrarunners" in r.text
+    assert "Know what the night does to you." in r.text
     assert "Night fade" in r.text
-    assert "Fuel log" in r.text
-    assert "Descent load" in r.text
-    assert "Flat 50K predictor" in r.text
+    assert "Fuel against your targets" in r.text
     assert "Race execution plans" in r.text
-    assert "Fitness, fatigue, form" in r.text
-    assert "Syncs with COROS" in r.text
+    assert "Share cards that are the ad" in r.text
     assert "Performance management" not in r.text
-    assert "Get started" not in r.text
+    # The public header has its own Get started button now.
+    assert "Get started" in r.text
 
 
 def test_logged_in_root_still_renders_dashboard(client):

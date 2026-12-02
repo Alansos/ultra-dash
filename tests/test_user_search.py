@@ -46,9 +46,10 @@ def test_search_finds_by_username_substring(client):
     r = client.get("/users", params={"q": "ala"})
     assert r.status_code == 200
     assert "/u/alan" in r.text
-# Bobby is the logged-in viewer here, so the tab bar links to
-# his profile - scope the absence check to the results list.
-    content = r.text.split('<nav class="tab-bar"')[0]
+# Bobby is the logged-in viewer here, so the sidebar links to
+# his profile - scope the absence check to the main content.
+    content = r.text.split("</aside>", 1)[1].split(
+        '<nav class="tab-bar"', 1)[0]
     assert "/u/bobby" not in content
 
 
@@ -76,11 +77,15 @@ def test_search_hides_users_without_username(client):
     carl = _register(client, email="carl@test.com")
     set_display_name(carl["id"], "Alan Clone")
     # Carl has no username: his display name matches, but he must
-    # never appear in search results.
+    # never appear in search results. (Carl is the logged-in viewer,
+    # so his display name shows in the sidebar foot - scope the
+    # absence checks to the main content.)
     r = client.get("/users", params={"q": "alan"})
     assert r.status_code == 200
-    assert "Alan Clone" not in r.text
-    assert "carl@test.com" not in r.text
+    content = r.text.split("</aside>", 1)[1].split(
+        '<nav class="tab-bar"', 1)[0]
+    assert "Alan Clone" not in content
+    assert "carl@test.com" not in content
     assert "/u/alan" in r.text
 
 
@@ -89,13 +94,15 @@ def test_search_empty_query_returns_no_results(client):
     set_username(alan["id"], "alan")
     r = client.get("/users")
     assert r.status_code == 200
-    # Alan is the logged-in viewer, so the tab bar links to his
+    # Alan is the logged-in viewer, so the sidebar links to his
 # profile - scope the absence check to the page content.
-    content = r.text.split('<nav class="tab-bar"')[0]
+    content = r.text.split("</aside>", 1)[1].split(
+        '<nav class="tab-bar"', 1)[0]
     assert "/u/alan" not in content
     assert "Search for other runners" in r.text
     r = client.get("/users", params={"q": "   "})
-    content = r.text.split('<nav class="tab-bar"')[0]
+    content = r.text.split("</aside>", 1)[1].split(
+        '<nav class="tab-bar"', 1)[0]
     assert "/u/alan" not in content
 
 
@@ -144,7 +151,7 @@ def test_dashboard_logged_in_as_username(client):
     set_username(user["id"], "alan")
     r = client.get("/")
     assert r.status_code == 200
-    assert "Logged in as @alan" in r.text
+    assert "@alan" in r.text
     assert "alan@test.com" not in r.text
 
 
@@ -152,14 +159,14 @@ def test_dashboard_logged_in_falls_back_to_display_name(client):
     user = _register(client)
     set_display_name(user["id"], "Alan Lopez")
     r = client.get("/")
-    assert "Logged in as Alan Lopez" in r.text
+    assert "Alan Lopez" in r.text
     assert "alan@test.com" not in r.text
 
 
 def test_dashboard_logged_in_falls_back_to_email_name(client):
     _register(client)
     r = client.get("/")
-    assert "Logged in as alan" in r.text
+    assert 'data-name="alan"' in r.text
     assert "alan@test.com" not in r.text
 
 

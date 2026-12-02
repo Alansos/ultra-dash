@@ -1,5 +1,5 @@
 {
-  "background_color": "#0E0E0E",
+  "background_color": "#0B0E12",
   "description": "A training dashboard for ultrarunners.",
   "display": "standalone",
   "icons": [
@@ -15,8 +15,8 @@
       "type": "image/png"
     }
   ],
-  "name": "UltraDash",
-  "short_name": "UltraDash",
+  "name": "Tsukiyo",
+  "short_name": "Tsukiyo",
   "start_url": "/",
-  "theme_color": "#0E0E0E"
+  "theme_color": "#0B0E12"
 }

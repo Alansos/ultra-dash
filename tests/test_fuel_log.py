@@ -164,7 +164,7 @@ def test_fuel_log_delete(client):
 
 def test_dashboard_shows_fuel_targets_card(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/settings")
     assert r.status_code == 200
     assert "Fuel targets" in r.text
     assert 'name="carbs_g"' in r.text
@@ -180,7 +180,7 @@ def test_post_fuel_targets_saves_and_converts_oz(client):
     assert targets["carbs_g"] == 90.0
     assert targets["sodium_mg"] == 500.0
     assert targets["fluid_ml"] == pytest.approx(739.3, abs=0.1)
-    r = client.get("/")
+    r = client.get("/settings")
     assert 'value="90' in r.text
 
 

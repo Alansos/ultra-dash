@@ -215,7 +215,7 @@ def test_dashboard_race_predictions_card(client):
     user_id = _user_id(client)
     db.upsert_fitness_assessment(user_id, _PROBE_FITNESS,
                                  predict_50k(_PROBE_FITNESS))
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Race predictions" in r.text
     assert "4:23:40" in r.text  # flat 50K
@@ -232,7 +232,7 @@ def test_dashboard_race_predictions_card(client):
 
 def test_dashboard_race_predictions_empty_state(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "No race predictions yet" in r.text
 
@@ -252,4 +252,5 @@ def test_dashboard_fitness_does_not_change_load_numbers(client):
                                  predict_50k(_PROBE_FITNESS))
     after = client.get("/")
     assert "20.0 km" in after.text
+    after = client.get("/race-plan")
     assert "4:23:40" in after.text

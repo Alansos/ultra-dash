@@ -431,7 +431,7 @@ def test_threshold_pace_saved_in_miles_round_trips(client):
     # 9:39/mi is 6:00/km stored.
     assert get_user_by_id(user["id"])["threshold_pace_s_per_km"] == pytest.approx(
         360.0, abs=0.5)
-    r = client.get("/")
+    r = client.get("/settings")
     assert "9:39 /mi" in r.text
     assert "Threshold pace (min/mi)" in r.text
 
@@ -440,5 +440,5 @@ def test_threshold_pace_still_km_by_default(client):
     user = _register(client)
     set_threshold_pace(user["id"], "4:30")
     assert get_user_by_id(user["id"])["threshold_pace_s_per_km"] == 270.0
-    r = client.get("/")
+    r = client.get("/settings")
     assert "4:30 /km" in r.text

@@ -12,9 +12,11 @@
     <source src="/static/video/hero.mp4" type="video/mp4">
   </video>
   <div class="hero-overlay">
-    <h1>Training for ultrarunners, measured where it matters.</h1>
-    <p class="lede">Your watch data, turned into the numbers that decide a 100-mile race.</p>
-    <p class="btn-row"><a class="btn" href="/register">Create an account</a> <a class="btn btn-secondary" href="/login">Log in</a></p>
+    <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0 0 16px;">Tsukiyo &middot; For ultrarunners</p>
+    <h1>Know what the night does to you.</h1>
+    <p class="lede">Tsukiyo measures your fade, your fuel, and your fitness — from 50K to 200 miles. Built for the miles after midnight, by someone who runs them.</p>
+    <p class="btn-row"><a class="btn" href="/register">Get started free</a> <a class="btn btn-secondary" href="#fade">See the fade</a></p>
+    <p class="muted" style="margin-top:16px; font-size:13px;">Free to start &middot; Connect COROS in minutes &middot; No card required</p>
   </div>
 </section>
 
@@ -23,61 +25,91 @@
 
 <div class="spec-strip">
   <div class="stat">
-    <div class="stat-num">50K</div>
-    <div class="stat-label">Flat-course predictor</div>
-    <p class="muted">Your COROS race predictions, turned into a flat 50K time.</p>
+    <div class="spec-num">50K &middot; Predictor</div>
+    <p class="muted">Flat 50K time from your threshold pace.</p>
   </div>
   <div class="stat">
-    <div class="stat-num">100 MI</div>
-    <div class="stat-label">Night fade, by quarter</div>
-    <p class="muted">Quarter-by-quarter pace on long runs, so you can see where the night takes its toll.</p>
+    <div class="spec-num">100 MI &middot; Night fade</div>
+    <p class="muted">Quarter-by-quarter pace decay, grade-adjusted.</p>
   </div>
   <div class="stat">
-    <div class="stat-num">200 MI</div>
-    <div class="stat-label">Multi-day view</div>
-    <p class="muted">Hour-by-hour load across multi-day races, not just one-day efforts.</p>
+    <div class="spec-num">200 MI &middot; Multi-day</div>
+    <p class="muted">Per-day load and fade across multi-day races.</p>
   </div>
 </div>
 
-<h2 class="section-title">What it measures</h2>
+<section id="fade" style="padding:84px 0; border-top:1px solid var(--border);">
+  <div style="display:grid; grid-template-columns:1fr 1fr; gap:64px; align-items:center;">
+    <div>
+      <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0;">The fade</p>
+      <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0; margin-top:14px;">The fade is the race.</h2>
+      <p class="muted" style="font-size:16px; margin-top:12px;">Your last quarter against your first, with the hills stripped out. It&rsquo;s the number that decides a 100-miler — and the one no other app puts front and center.</p>
+      <p class="muted" style="font-size:16px;">When the number is negative, you finished stronger than you started. That&rsquo;s the goal.</p>
+    </div>
+    <div>
+      <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:76px; font-weight:600; color:var(--volt); line-height:1;">18.0%</div>
+      <p class="muted" style="font-size:14px; margin-top:8px;">Miami 100 &middot; Sep 27, 2026 &middot; last quarter vs first, grade-adjusted</p>
+      <div style="display:flex; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px 10px 18px; margin-top:26px;">
+        <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="none" stroke="#BEF264" stroke-width="1.5"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q1</div><div style="font-size:17px; font-weight:600;">5:58</div></div>
+        <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><path d="M22 3 A14 14 0 1 0 22 31 A11 11 0 1 1 22 3 Z" fill="#BEF264"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q2</div><div style="font-size:17px; font-weight:600;">6:12</div></div>
+        <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><path d="M17 3 A14 14 0 0 0 17 31 Z" fill="#BEF264"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q3</div><div style="font-size:17px; font-weight:600;">6:40</div></div>
+        <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="#BEF264"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q4</div><div style="font-size:17px; font-weight:600;">7:03</div></div>
+      </div>
+    </div>
+  </div>
+</section>
 
-<div class="landing-grid">
-<div class="card">
-  <h2>Night fade</h2>
-  <p class="muted">Quarter-by-quarter pace on your long runs, so you can see where the night takes its toll — and whether your training is fixing it.</p>
-</div>
+<section style="padding:84px 0; border-top:1px solid var(--border);">
+  <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0;">The app</p>
+  <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0; margin-top:14px;">Your fitness, your fade, your next race — one screen.</h2>
+  <p class="muted" style="font-size:16px; margin-top:12px; max-width:560px;">No digging through forty charts. The five things that matter, and nothing competing with them.</p>
+  <div class="landing-grid" style="margin-top:40px;">
+    <div class="card">
+      <h2>Night fade, by quarter</h2>
+      <p class="muted">Four moons, four paces. See exactly when the night took you — and whether it was the dark, the fuel, or the legs.</p>
+    </div>
+    <div class="card">
+      <h2>Fuel against your targets</h2>
+      <p class="muted">Hour-by-hour carbs, sodium, and fluid scored against your coach&rsquo;s targets. Missed hours sit next to the pace strip.</p>
+    </div>
+    <div class="card">
+      <h2>Race execution plans</h2>
+      <p class="muted">Per-segment targets and a fuel plan for your goal time, projected from your own fade — not a generic chart.</p>
+    </div>
+    <div class="card">
+      <h2>Share cards that are the ad</h2>
+      <p class="muted">Every run exports as a clean, postable card. Your route, your fade, your moons — with Tsukiyo on it.</p>
+    </div>
+  </div>
+</section>
 
-<div class="card">
-  <h2>Fuel log</h2>
-  <p class="muted">Per-hour carbs, sodium, and fluid on every long run, scored against your own targets. No more guessing whether you under-fueled the back half.</p>
-</div>
+<section style="padding:84px 0; border-top:1px solid var(--border);">
+  <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0;">Built by a finisher</p>
+  <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0; margin-top:14px;">Made by someone who runs the races it measures.</h2>
+  <p class="muted" style="font-size:16px; margin-top:12px; max-width:560px;">Tsukiyo is built by Alan Lopez, a 21-year-old ultrarunner. Every feature in it comes from a race he ran.</p>
+  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:40px;">
+    <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">28:35</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Badger 100</div><div class="muted" style="font-size:13px;">August 2026 &middot; 100 miles</div></div>
+    <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">30:45</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Miami 100</div><div class="muted" style="font-size:13px;">September 2026 &middot; 100 miles, no aid</div></div>
+    <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">9:54</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Lakefront 50</div><div class="muted" style="font-size:13px;">October 2026 &middot; 50 miles</div></div>
+  </div>
+</section>
 
-<div class="card">
-  <h2>Descent load</h2>
-  <p class="muted">Downhill metres times descent speed, added up over every downhill. Pace math treats up and down the same — your quads do not.</p>
-</div>
+<section style="text-align:center; padding:96px 0 100px; border-top:1px solid var(--border);">
+  <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:44px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0;">Start measuring the night.</h2>
+  <p class="muted" style="margin:12px auto 0;">Connect COROS, sync your runs, and see your fade for the first time.</p>
+  <p style="margin-top:28px;"><a class="btn" href="/register" style="padding:14px 28px; font-size:15px;">Get started free</a></p>
+</section>
 
-<div class="card">
-  <h2>Flat 50K predictor</h2>
-  <p class="muted">Your COROS race predictions turned into a flat-course 50K time, so you know what your fitness is actually worth before race day.</p>
-</div>
-
-<div class="card">
-  <h2>Race execution plans</h2>
-  <p class="muted">Per-segment pace targets, a fuel plan, and a checklist for race day, built from your threshold pace, your fade, and your fuel targets.</p>
-</div>
-
-<div class="card">
-  <h2>Fitness, fatigue, form</h2>
-  <p class="muted">CTL, ATL, and TSB from your training load, plus a workload gauge and overtraining alerts — the standard model, applied to ultra training.</p>
-</div>
-
-<div class="card">
-  <h2>Syncs with COROS</h2>
-  <p class="muted">Connect your COROS watch and your runs import on their own — no more exporting files by hand. You sign in on COROS's own page; UltraDash never sees your password.</p>
-</div>
-</div>
-
-<p class="muted">Built by an ultrarunner, for ultrarunners. <a href="/register">Create an account</a> to get started.</p>
+<footer style="border-top:1px solid var(--border); padding:40px 0 48px;">
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:32px;">
+    <div class="brand"><span class="mark">月</span><span class="word">TSUKIYO</span></div>
+    <div style="display:flex; gap:72px; font-size:13px;">
+      <div><b style="display:block; color:var(--moonlight); font-weight:600; margin-bottom:10px;">Product</b><span style="display:block; color:var(--silver); margin-bottom:7px;">Features</span><span style="display:block; color:var(--silver); margin-bottom:7px;">Pricing</span></div>
+      <div><b style="display:block; color:var(--moonlight); font-weight:600; margin-bottom:10px;">Company</b><span style="display:block; color:var(--silver); margin-bottom:7px;">About</span><span style="display:block; color:var(--silver); margin-bottom:7px;">Contact</span></div>
+      <div><b style="display:block; color:var(--moonlight); font-weight:600; margin-bottom:10px;">Legal</b><span style="display:block; color:var(--silver); margin-bottom:7px;">Privacy</span><span style="display:block; color:var(--silver); margin-bottom:7px;">Terms</span></div>
+    </div>
+  </div>
+  <div style="margin-top:36px; padding-top:20px; border-top:1px solid var(--border); font-size:12px; color:var(--silver); display:flex; justify-content:space-between;"><span>&copy; 2026 Tsukiyo</span><span>Made for the miles after midnight.</span></div>
+</footer>
 </div>
 {% endblock %}

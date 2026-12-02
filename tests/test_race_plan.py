@@ -379,9 +379,9 @@ def test_dashboard_shows_card_with_plan(client):
     set_race_date(user["id"], "2027-01-09")
     set_threshold_pace(user["id"], "4:42")
     save_race_plan(user["id"], "Frozen Gnome 50K", 50.0, 1250.0, 5, 19800)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Race plan" in r.text
     assert "Frozen Gnome 50K" in r.text
     assert "5:30:00" in r.text
-    assert "Full plan" in r.text
+    assert "Segments" in r.text
