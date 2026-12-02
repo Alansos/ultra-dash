@@ -186,6 +186,25 @@ def test_icon_mark_is_volt(name, size):
     _assert_mark_is_volt(name, width, height, rows)
 
 
+def test_icon_mask_is_high_resolution():
+    """The moon mask is 256x256, not the old coarse 64x64.
+
+    A 64x64 mask upscaled to 180/192/512px leaves faceted, jaggy edges
+    on the moon's curves (the volt-on-black contrast makes every rough
+    edge pop). The 256x256 mask keeps the same glyph, weight and
+    centering, just with smooth edges.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "gen_icons", Path(__file__).resolve().parent.parent
+        / "scripts" / "generate_pwa_icons.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.MASK_N == 256, f"mask is {mod.MASK_N}x{mod.MASK_N}, expected 256x256"
+    assert len(mod.MASK) == 256 * 256
+
+
 def test_favicon_file_is_valid_volt_png():
     """The browser-tab favicon exists, is a 32x32 PNG, volt mark."""
     path = STATIC_DIR / "favicon.png"
