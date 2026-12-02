@@ -28,7 +28,7 @@ watch's jitter. An out-and-back still doubles back on itself,
 because that is where the runner actually ran.
 
 No map tiles, no stock photos, no copied assets: the route line is
-drawn from the user's own GPS points, and the fade-mark is Tsukiyo's
+drawn from the user's own GPS points, and the moon mark is Tsukiyo's
 own logo. The bundled font is Inter (SIL Open Font License, see
 app/static/fonts/OFL.txt), loaded from app/static/fonts/ so the card
 renders identically on Windows and on Fly; when the font file is
@@ -82,9 +82,14 @@ BOTTOM_PANEL_FADE = (MARGIN - PANEL_PAD, 992, W - MARGIN + PANEL_PAD, 1296)
 
 FONT_PATH = Path(__file__).resolve().parent / "static" / "fonts" / "Inter.ttf"
 
-# The fade-mark: 4 bars on a 20x20 grid, same as base.html and the
-# PWA icons (x, y, w, h); every bar ends on the same baseline (18).
-FADE_BARS = [(1, 2, 3, 16), (6, 6, 3, 12), (11, 9, 3, 9), (16, 13, 3, 5)]
+# The moon mark: Noto Sans JP Bold, subset to just the moon glyph
+# (U+6708), the same mark as base.html and the PWA icons. Inter has
+# no CJK glyphs, so the moon needs its own font file.
+MOON_FONT_PATH = (
+    Path(__file__).resolve().parent / "static" / "fonts"
+    / "NotoSansJP-Bold-Moon.ttf"
+)
+MOON_CHAR = chr(0x6708)
 
 ROUTE_BOX = (MARGIN, 440, W - MARGIN, 980)
 ROUTE_PAD = 36
@@ -109,6 +114,17 @@ def _font(size, weight="Regular"):
             return ImageFont.load_default(size)
         except Exception:
             return ImageFont.load_default()
+
+
+@lru_cache(maxsize=64)
+def _moon_font(size):
+    """Noto Sans JP Bold (subset to the moon glyph) at size, or None
+    when the bundled file is missing - the header then draws no
+    mark rather than a missing-glyph box."""
+    try:
+        return ImageFont.truetype(str(MOON_FONT_PATH), size)
+    except Exception:
+        return None
 
 
 def _tracked_width(font, text, tracking=0):
@@ -159,13 +175,14 @@ def _fit_font(text, max_width, start_size, weight="Bold", step=2,
     return _font(min_size, weight)
 
 
-def _draw_fade_mark(draw, x, y, size, color):
-    s = size / 20.0
-    for (bx, by, bw, bh) in FADE_BARS:
-        draw.rectangle(
-            [x + bx * s, y + by * s, x + (bx + bw) * s, y + (by + bh) * s],
-            fill=color,
-        )
+def _draw_moon_mark(draw, x, y, size, color):
+    """The moon glyph, centred in the size box. Drawn at the box
+    size so it fills the same space the old bars did."""
+    font = _moon_font(size)
+    if font is None:
+        return
+    draw.text((x + size // 2, y + size // 2), MOON_CHAR, font=font,
+              fill=color, anchor="mm")
 
 
 def extract_route_points(path):
@@ -424,8 +441,8 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
         text_fill = WHITE
         label_fill = MUTED
 
-    # Header: fade-mark + wordmark, date at the right.
-    _draw_fade_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
+    # Header: moon mark + wordmark, date at the right.
+    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "TSUKIYO", _font(40 * S, "Bold"),
                   text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))
@@ -524,9 +541,9 @@ def _finish_png(img):
 
 
 def _draw_header(draw, m, S, activity, text_fill, label_fill, _c):
-    """Fade-mark + wordmark at the left, date at the right. Shared
+    """Moon mark + wordmark at the left, date at the right. Shared
     by every template so the brand reads the same on all three."""
-    _draw_fade_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
+    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "TSUKIYO", _font(40 * S, "Bold"),
                   text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))

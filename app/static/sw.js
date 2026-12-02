@@ -9,7 +9,7 @@
 // page when there is one, and every other failed navigation gets a
 // plain offline page.
 
-var CACHE_NAME = "tsukiyo-pwa-v1";
+var CACHE_NAME = "tsukiyo-pwa-v2";
 
 var PRECACHE = [
   "/manifest.json",

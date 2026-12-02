@@ -79,7 +79,7 @@ def test_sw_serves_javascript(client):
     assert r.status_code == 200
     assert "javascript" in r.headers["content-type"]
     assert "no-cache" in r.headers["cache-control"]
-    assert "tsukiyo-pwa-v1" in r.text
+    assert "tsukiyo-pwa-v2" in r.text
     # Only the landing page is ever cached, guarded by the header.
     assert "X-Tsukiyo-Page" in r.text
     assert "caches.match" in r.text
