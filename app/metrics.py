@@ -1541,6 +1541,19 @@ SEEDED_RACES = [
     {"key": "cmar-100", "name": "CMAR 100 (Cry Me a River)",
      "distance_km": 160.9, "vert_m": 5639.0, "loops": 4,
      "location": "Chillicothe, IL"},
+    # CMAR also offers a 100K, a 50-miler, and a 50K (2027). The 50
+    # is 9,300 ft (UltraRunning Magazine race calendar); the 100K and
+    # 50K have no clean published vert figure, so they stay None.
+    # The half marathon is not an ultra and is intentionally not seeded.
+    {"key": "cmar-100k", "name": "CMAR 100K (Cry Me a River)",
+     "distance_km": 100.0, "vert_m": None, "loops": None,
+     "location": "Chillicothe, IL"},
+    {"key": "cmar-50", "name": "CMAR 50",
+     "distance_km": 80.5, "vert_m": 2835.0, "loops": None,
+     "location": "Chillicothe, IL"},
+    {"key": "cmar-50k", "name": "CMAR 50K (Cry Me a River)",
+     "distance_km": 50.0, "vert_m": None, "loops": None,
+     "location": "Chillicothe, IL"},
     # Leadville Trail 100, Leadville CO: out-and-back, standard course
     # 15,744 ft gain (Trail Runner Magazine / race press release).
     {"key": "leadville-100", "name": "Leadville Trail 100",
@@ -1551,15 +1564,43 @@ SEEDED_RACES = [
     {"key": "mammoth-200", "name": "Mammoth 200",
      "distance_km": 351.0, "vert_m": 9449.0, "loops": None,
      "location": "Mammoth Lakes, CA"},
+    # Potawatomi Trail Runs, Pekin IL: 10-mile loop, 1,600 ft gain per
+    # loop, Apr 8-11 2027 (UltraRunning Magazine race calendar). One
+    # entry per distance offered; the 10-mile "check out the course"
+    # fun run is not an ultra and is intentionally not seeded.
+    {"key": "potawatomi-200", "name": "Potawatomi 200",
+     "distance_km": 321.9, "vert_m": 9754.0, "loops": 20,
+     "location": "Pekin, IL"},
+    {"key": "potawatomi-150", "name": "Potawatomi 150",
+     "distance_km": 241.4, "vert_m": 7315.0, "loops": 15,
+     "location": "Pekin, IL"},
     # Potawatomi 100, Pekin IL: 10-mile loop, 1,600 ft per loop, 10 loops
     # (UltraRunning Magazine race calendar).
     {"key": "potawatomi-100", "name": "Potawatomi 100",
      "distance_km": 160.9, "vert_m": 4877.0, "loops": 10,
      "location": "Pekin, IL"},
+    {"key": "potawatomi-50", "name": "Potawatomi 50",
+     "distance_km": 80.5, "vert_m": 2438.0, "loops": 5,
+     "location": "Pekin, IL"},
+    {"key": "potawatomi-30", "name": "Potawatomi 30",
+     "distance_km": 48.3, "vert_m": 1463.0, "loops": 3,
+     "location": "Pekin, IL"},
     # Kettle Moraine 100, La Grange WI: two out-and-back legs, 8,800 ft
     # gain (the race's own figure, via Wikipedia / Trail Runner).
     {"key": "kettle-moraine-100", "name": "Kettle Moraine 100",
      "distance_km": 160.9, "vert_m": 2682.0, "loops": None,
+     "location": "La Grange, WI"},
+    # Kettle Moraine also offers a 100K, a 50K, and a 38-miler. The
+    # 100K vert is not seeded: published figures conflict (7,210 ft
+    # old source vs 2,145 ft GPX), so it stays None.
+    {"key": "kettle-moraine-100k", "name": "Kettle Moraine 100K",
+     "distance_km": 100.0, "vert_m": None, "loops": None,
+     "location": "La Grange, WI"},
+    {"key": "kettle-moraine-50k", "name": "Kettle Moraine 50K",
+     "distance_km": 50.0, "vert_m": None, "loops": None,
+     "location": "La Grange, WI"},
+    {"key": "kettle-moraine-38", "name": "Kettle Moraine 38",
+     "distance_km": 61.2, "vert_m": None, "loops": None,
      "location": "La Grange, WI"},
 ]
 

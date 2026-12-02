@@ -78,13 +78,16 @@ def _clear_runsignup_env(monkeypatch):
 def test_search_seeded_races_by_name():
     assert [r["key"] for r in search_seeded_races("gnome")] == ["frozen-gnome-50k"]
     assert [r["key"] for r in search_seeded_races("LEADVILLE")] == ["leadville-100"]
-    assert [r["key"] for r in search_seeded_races("Pekin")] == ["potawatomi-100"]
-    assert [r["key"] for r in search_seeded_races("cmar")] == ["cmar-100"]
+    assert [r["key"] for r in search_seeded_races("Pekin")] == [
+        "potawatomi-200", "potawatomi-150", "potawatomi-100",
+        "potawatomi-50", "potawatomi-30"]
+    assert [r["key"] for r in search_seeded_races("cmar")] == [
+        "cmar-100", "cmar-100k", "cmar-50", "cmar-50k"]
 
 
 def test_search_seeded_races_empty_query_returns_all():
-    assert len(search_seeded_races("")) == 6
-    assert len(search_seeded_races("  ")) == 6
+    assert len(search_seeded_races("")) == 16
+    assert len(search_seeded_races("  ")) == 16
 
 
 def test_search_seeded_races_no_match():
@@ -97,6 +100,135 @@ def test_get_seeded_race_by_key():
     assert race["vert_m"] == 2682.0
     assert race["loops"] is None
     assert get_seeded_race("nope") is None
+
+
+def test_potawatomi_all_distances_seeded():
+    """Every Potawatomi ultra distance is its own pickable entry."""
+    assert [r["key"] for r in search_seeded_races("potawatomi")] == [
+        "potawatomi-200", "potawatomi-150", "potawatomi-100",
+        "potawatomi-50", "potawatomi-30"]
+
+
+def test_potawatomi_50_values():
+    race = get_seeded_race("potawatomi-50")
+    assert race["name"] == "Potawatomi 50"
+    assert race["distance_km"] == 80.5
+    assert race["vert_m"] == 2438.0
+    assert race["loops"] == 5
+    assert race["location"] == "Pekin, IL"
+
+
+def test_potawatomi_200_values():
+    race = get_seeded_race("potawatomi-200")
+    assert race["name"] == "Potawatomi 200"
+    assert race["distance_km"] == 321.9
+    assert race["vert_m"] == 9754.0
+    assert race["loops"] == 20
+
+
+def test_potawatomi_150_and_30_values():
+    race = get_seeded_race("potawatomi-150")
+    assert race["distance_km"] == 241.4
+    assert race["vert_m"] == 7315.0
+    assert race["loops"] == 15
+    race = get_seeded_race("potawatomi-30")
+    assert race["distance_km"] == 48.3
+    assert race["vert_m"] == 1463.0
+    assert race["loops"] == 3
+
+
+def test_potawatomi_100_unchanged():
+    race = get_seeded_race("potawatomi-100")
+    assert race["name"] == "Potawatomi 100"
+    assert race["distance_km"] == 160.9
+    assert race["vert_m"] == 4877.0
+    assert race["loops"] == 10
+
+
+def test_potawatomi_50_found_by_distance_query():
+    assert [r["key"] for r in search_seeded_races("potawatomi 50")] == [
+        "potawatomi-50"]
+
+
+def test_cmar_all_distances_seeded():
+    """Every CMAR ultra distance is its own pickable entry."""
+    assert [r["key"] for r in search_seeded_races("cmar")] == [
+        "cmar-100", "cmar-100k", "cmar-50", "cmar-50k"]
+
+
+def test_cmar_100k_values():
+    race = get_seeded_race("cmar-100k")
+    assert race["name"] == "CMAR 100K (Cry Me a River)"
+    assert race["distance_km"] == 100.0
+    assert race["vert_m"] is None
+    assert race["loops"] is None
+    assert race["location"] == "Chillicothe, IL"
+
+
+def test_cmar_50_values():
+    race = get_seeded_race("cmar-50")
+    assert race["name"] == "CMAR 50"
+    assert race["distance_km"] == 80.5
+    assert race["vert_m"] == 2835.0
+    assert race["loops"] is None
+    assert race["location"] == "Chillicothe, IL"
+
+
+def test_cmar_50k_values():
+    race = get_seeded_race("cmar-50k")
+    assert race["name"] == "CMAR 50K (Cry Me a River)"
+    assert race["distance_km"] == 50.0
+    assert race["vert_m"] is None
+    assert race["loops"] is None
+
+
+def test_cmar_100_unchanged():
+    race = get_seeded_race("cmar-100")
+    assert race["name"] == "CMAR 100 (Cry Me a River)"
+    assert race["distance_km"] == 160.9
+    assert race["vert_m"] == 5639.0
+    assert race["loops"] == 4
+
+
+def test_kettle_moraine_all_distances_seeded():
+    """Every Kettle Moraine ultra distance is its own pickable entry."""
+    assert [r["key"] for r in search_seeded_races("kettle")] == [
+        "kettle-moraine-100", "kettle-moraine-100k",
+        "kettle-moraine-50k", "kettle-moraine-38"]
+
+
+def test_kettle_moraine_100k_values():
+    race = get_seeded_race("kettle-moraine-100k")
+    assert race["name"] == "Kettle Moraine 100K"
+    assert race["distance_km"] == 100.0
+    assert race["vert_m"] is None
+    assert race["loops"] is None
+    assert race["location"] == "La Grange, WI"
+
+
+def test_kettle_moraine_50k_values():
+    race = get_seeded_race("kettle-moraine-50k")
+    assert race["name"] == "Kettle Moraine 50K"
+    assert race["distance_km"] == 50.0
+    assert race["vert_m"] is None
+    assert race["loops"] is None
+
+
+def test_kettle_moraine_38_values():
+    race = get_seeded_race("kettle-moraine-38")
+    assert race["name"] == "Kettle Moraine 38"
+    assert race["distance_km"] == 61.2
+    assert race["vert_m"] is None
+    assert race["loops"] is None
+    assert race["location"] == "La Grange, WI"
+
+
+def test_kettle_moraine_100_unchanged():
+    race = get_seeded_race("kettle-moraine-100")
+    assert race["name"] == "Kettle Moraine 100"
+    assert race["distance_km"] == 160.9
+    assert race["vert_m"] == 2682.0
+    assert race["loops"] is None
 
 
 def test_seeded_races_have_sane_values():
@@ -242,6 +374,21 @@ def test_picker_page_shows_directory_hint_without_query(client, monkeypatch):
     assert r.status_code == 200
     assert "Directory:" in r.text
     assert "Frozen Gnome" in r.text
+
+
+def test_picker_page_shows_manual_entry_hint(client, monkeypatch):
+    """The manual-entry hint is always visible - with or without a
+    search - so a race or distance missing from the directory is
+    still plainly usable through the form below."""
+    _clear_runsignup_env(monkeypatch)
+    _ready_user(client)
+    r = client.get("/race-plan")
+    assert r.status_code == 200
+    assert "Any race works" in r.text
+    assert "change the distance" in r.text
+    r = client.get("/race-plan", params={"q": "gnome"})
+    assert r.status_code == 200
+    assert "Any race works" in r.text
 
 
 def test_pick_seeded_prefills_form(client):

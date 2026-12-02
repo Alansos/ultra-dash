@@ -54,6 +54,7 @@ def init_db():
     _migrate_users_fuel_targets()
     _migrate_users_display_name()
     _migrate_activities_feel_notes()
+    _migrate_activities_ai_feedback()
     _migrate_coros_connections()
     _migrate_coros_auto_sync()
     _migrate_sleep()
@@ -143,6 +144,17 @@ def _migrate_users_units():
         conn.execute(
             "ALTER TABLE users ADD COLUMN units TEXT NOT NULL DEFAULT 'km'")
         conn.commit()
+    conn.close()
+
+
+def _migrate_activities_ai_feedback():
+    """Add the AI-feedback column to a pre-existing activities table.
+    NULL means no feedback has been generated for the run yet."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(activities)").fetchall()]
+    if "ai_feedback" not in cols:
+        conn.execute("ALTER TABLE activities ADD COLUMN ai_feedback TEXT")
+    conn.commit()
     conn.close()
 
 
@@ -790,6 +802,26 @@ def set_activity_notes(activity_id, feel, notes):
     conn.commit()
     conn.close()
     return get_activity_by_id(activity_id)
+
+
+def set_ai_feedback(activity_id, text):
+    """Store AI feedback text for an activity. Empty text clears it.
+    Returns the updated activity, or None."""
+    text = (text or "").strip()
+    conn = get_connection()
+    conn.execute(
+        "UPDATE activities SET ai_feedback = ? WHERE id = ?",
+        (text or None, activity_id),
+    )
+    conn.commit()
+    conn.close()
+    return get_activity_by_id(activity_id)
+
+
+def get_ai_feedback(activity_id):
+    """The stored AI feedback text for an activity, or None."""
+    a = get_activity_by_id(activity_id)
+    return a.get("ai_feedback") if a else None
 
 
 def get_fuel_targets(user_id):

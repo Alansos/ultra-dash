@@ -90,6 +90,22 @@
   </form>
   <p class="muted">Notes only — how a run felt never changes your load, fitness, or fatigue numbers.</p>
 </div>
+
+<div class="card">
+  <h2>AI feedback</h2>
+  {% if ai_feedback_message %}<p class="muted">{{ ai_feedback_message }}</p>{% endif %}
+  {% if activity.ai_feedback %}
+  <p>{{ activity.ai_feedback }}</p>
+  <form action="/activities/{{ activity.id }}/ai-feedback" method="post">
+    <p><button type="submit">Refresh AI feedback</button></p>
+  </form>
+  {% else %}
+  <form action="/activities/{{ activity.id }}/ai-feedback" method="post">
+    <p><button type="submit">Get AI feedback</button></p>
+  </form>
+  {% endif %}
+  <p class="muted">Short coach-style feedback from an AI model, based only on this run's summary numbers — distance, pace, NGP, rTSS, fade, and vert. No GPS or raw watch data is sent.</p>
+</div>
 <script>
 // Preset buttons add to the hour's inputs. Delegated (not bound per
 // button) so it keeps working after the fuel card is swapped in place

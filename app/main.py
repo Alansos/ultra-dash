@@ -23,7 +23,8 @@ from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
+from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
@@ -894,6 +895,7 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_missed": fuel["fuel_missed"],
         "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
+        "ai_feedback_message": request.session.pop("ai_feedback_message", None),
     })
 
 @app.get("/activities/{activity_id}/share-image.png")
@@ -1043,6 +1045,36 @@ def save_activity_notes(request: Request, activity_id: int, feel: str = Form("")
                         feel=updated.get("feel") if updated else None,
                         notes=updated.get("notes") if updated else None)
     request.session["notes_message"] = message
+    return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+
+
+
+@app.post("/activities/{activity_id}/ai-feedback")
+def request_activity_ai_feedback(request: Request, activity_id: int):
+    """Get AI coach feedback for a run. Login required. Sends only a
+    summary of the run's metrics to OpenAI - never raw GPS points -
+    stores the feedback on the activity, and redirects back to it.
+    A second request overwrites the stored feedback. A missing key or
+    an API failure redirects with a friendly message, never a 500."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    a = get_activity_by_id(activity_id)
+    if a is None or a.get("user_id") != user["id"]:
+        raise HTTPException(status_code=404, detail="Activity not found")
+    fitness = get_fitness_assessment(user["id"])
+    threshold = user.get("threshold_pace_s_per_km") or (fitness or {}).get("threshold_pace_s_per_km")
+    summary = build_run_summary(a, threshold)
+    try:
+        text = request_ai_feedback(summary)
+    except AIFeedbackNotConfigured:
+        request.session["ai_feedback_message"] = "AI feedback is not set up yet - set OPENAI_API_KEY and restart the server."
+        return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+    except AIFeedbackError:
+        request.session["ai_feedback_message"] = "Could not get AI feedback - try again in a bit."
+        return RedirectResponse(f"/activities/{activity_id}", status_code=303)
+    set_ai_feedback(activity_id, text)
+    request.session["ai_feedback_message"] = "AI feedback ready."
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
 
