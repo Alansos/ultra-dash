@@ -2,6 +2,7 @@
 
 import json
 import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,92 @@ def test_icons_are_valid_pngs(name, size):
     assert (width, height) == (size, size)
     assert depth == 8
     assert color == 2  # truecolor RGB
+
+
+VOLT = (190, 242, 100)        # #BEF264, the Tsukiyo brand mark
+MOONLIGHT = (232, 237, 245)   # #E8EDF5, the old near-white mark
+MIDNIGHT = (11, 14, 18)      # #0B0E12
+
+
+def _png_pixels(path):
+    """Decode an 8-bit RGB PNG (filter-none scanlines) into (w, h, rows)."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"{path} is not a PNG"
+    pos = 8
+    idat = b""
+    width = height = None
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, color = struct.unpack(">IIBB", chunk[:10])
+            assert depth == 8 and color == 2, f"{path} is not 8-bit RGB"
+        elif kind == b"IDAT":
+            idat += chunk
+        pos += 12 + length
+    raw = zlib.decompress(idat)
+    stride = width * 3 + 1
+    rows = []
+    for y in range(height):
+        assert raw[y * stride] == 0, f"{path} uses a PNG filter"
+        rows.append(raw[y * stride + 1:(y + 1) * stride])
+    return width, height, rows
+
+
+def _closest_pixel(width, height, rows, target):
+    """The pixel closest to target, and its squared distance."""
+    best = None
+    best_dist = None
+    for row in rows:
+        for x in range(width):
+            px = (row[x * 3], row[x * 3 + 1], row[x * 3 + 2])
+            dist = sum((c - v) ** 2 for c, v in zip(px, target))
+            if best_dist is None or dist < best_dist:
+                best, best_dist = px, dist
+    return best, best_dist
+
+
+def _assert_mark_is_volt(name, width, height, rows):
+    """The glyph's full-coverage pixels are volt (#BEF264), not the
+    old near-white moonlight. A corner is the midnight background."""
+    assert tuple(rows[0][:3]) == MIDNIGHT, f"{name} background is not midnight"
+    best, _ = _closest_pixel(width, height, rows, VOLT)
+    assert best is not None
+    assert all(abs(c - v) <= 15 for c, v in zip(best, VOLT)), (
+        f"{name} mark pixel {best} is not volt {VOLT}")
+    assert not all(abs(c - v) <= 15 for c, v in zip(best, MOONLIGHT)), (
+        f"{name} mark is still the old near-white moonlight {MOONLIGHT}")
+
+
+@pytest.mark.parametrize("name,size", ICONS)
+def test_icon_mark_is_volt(name, size):
+    """The moon mark is volt (#BEF264), not the old near-white moonlight."""
+    path = STATIC_DIR / "icons" / name
+    width, height, rows = _png_pixels(path)
+    assert (width, height) == (size, size)
+    _assert_mark_is_volt(name, width, height, rows)
+
+
+def test_favicon_file_is_valid_volt_png():
+    """The browser-tab favicon exists, is a 32x32 PNG, volt mark."""
+    path = STATIC_DIR / "favicon.png"
+    assert path.is_file(), f"missing favicon: {path}"
+    width, height, rows = _png_pixels(path)
+    assert (width, height) == (32, 32)
+    _assert_mark_is_volt("favicon.png", width, height, rows)
+
+
+def test_landing_page_links_favicon(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert '<link rel="icon" href="/static/favicon.png" type="image/png">' in r.text
+
+
+def test_favicon_served(client):
+    r = client.get("/static/favicon.png")
+    assert r.status_code == 200
+    assert "image/png" in r.headers["content-type"]
+    assert len(r.content) > 100
 
 
 @pytest.mark.parametrize("name,size", ICONS)
