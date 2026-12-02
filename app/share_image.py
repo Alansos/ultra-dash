@@ -50,6 +50,7 @@ import gpxpy
 from fitparse import FitFile
 from PIL import Image, ImageDraw, ImageFont
 
+from app.fit_parser import _semicircles_to_degrees
 from app.metrics import format_duration, is_night_fade
 from app.units import pace_label
 
@@ -192,8 +193,12 @@ def extract_route_points(path):
             fit = FitFile(io.BytesIO(data))
             points = []
             for msg in fit.get_messages("record"):
-                lat = msg.get_value("position_lat")
-                lon = msg.get_value("position_long")
+                # position_lat/long arrive as raw semicircles from
+                # fitparse - convert to degrees before appending, or
+                # the projection's cos(mean_lat) aspect factor is garbage
+                # and the drawn route stretches/flips.
+                lat = _semicircles_to_degrees(msg.get_value("position_lat"))
+                lon = _semicircles_to_degrees(msg.get_value("position_long"))
                 if lat is not None and lon is not None:
                     points.append((lat, lon))
             return points

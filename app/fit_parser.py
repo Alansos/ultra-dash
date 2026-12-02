@@ -20,6 +20,14 @@ def _haversine_km(lat1, lon1, lat2, lon2):
     return 2 * 6371.0 * math.asin(math.sqrt(a))
 
 
+def _semicircles_to_degrees(value):
+    """FIT stores position_lat/position_long as int32 semicircles
+    (degrees * 2**31 / 180), not degrees. fitparse returns them raw,
+    so convert at the point of reading - feeding semicircles into
+    haversine or a route projection gives garbage. None stays None."""
+    return None if value is None else value * 180.0 / (2 ** 31)
+
+
 def parse_fit(path):
     """Parse a .fit file. Raises ValueError on anything that isn't a
     readable FIT activity with record messages."""
@@ -42,8 +50,8 @@ def parse_fit(path):
                 ts = ts.replace(tzinfo=timezone.utc)
             records.append({
                 "time": ts,
-                "lat": msg.get_value("position_lat"),
-                "lon": msg.get_value("position_long"),
+                "lat": _semicircles_to_degrees(msg.get_value("position_lat")),
+                "lon": _semicircles_to_degrees(msg.get_value("position_long")),
                 # fitparse applies scale: distance arrives in metres.
                 "dist_m": msg.get_value("distance"),
                 "ele": msg.get_value("altitude"),
