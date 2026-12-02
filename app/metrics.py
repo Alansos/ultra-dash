@@ -649,9 +649,54 @@ def fade_columns(points, distance_km, duration_s):
     return cols
 
 
+NIGHT_START_HOUR = 22  # 10pm: the late quarters earn "night fade" only
+NIGHT_END_HOUR = 5     # 5am: when they actually fell in this window.
+
+
+def is_night_fade(start_time, duration_s):
+    """True when a run's late quarters (its second half) fell at night.
+
+    v1 rule: the second half of the run overlaps the 10pm-5am local
+    clock window. start_time is the run's recorded local start
+    ("YYYY-MM-DDTHH:MM:SS"); duration_s the run length in seconds.
+    False when there is no start time or no duration. True sunset /
+    sunrise is a later upgrade; the clock window is the v1 rule.
+    """
+    if not start_time or not duration_s:
+        return False
+    try:
+        start = datetime.fromisoformat(start_time)
+    except ValueError:
+        return False
+    # Stored times carry a "Z" from GPX but the app reads them as the
+    # run's local clock time everywhere else; drop the tzinfo so the
+    # night-window comparison stays naive like the rest of the app.
+    if start.tzinfo is not None:
+        start = start.replace(tzinfo=None)
+    half = start + timedelta(seconds=duration_s / 2)
+    end = start + timedelta(seconds=duration_s)
+    day = half.date() - timedelta(days=1)
+    while day <= end.date():
+        night_start = datetime(day.year, day.month, day.day,
+                               NIGHT_START_HOUR)
+        night_end = night_start + timedelta(
+            hours=(NIGHT_END_HOUR + 24 - NIGHT_START_HOUR) % 24)
+        if half < night_end and end > night_start:
+            return True
+        day += timedelta(days=1)
+    return False
+
+
+def fade_label(start_time, duration_s):
+    """The label for a run's fade: "Night fade" only when the late
+    quarters fell at night, "Fade" otherwise. Fade is the label
+    always; night is earned, never assumed."""
+    return "Night fade" if is_night_fade(start_time, duration_s) else "Fade"
+
+
 def fade_trend(activities, units=UNITS_KM):
     """Race-to-race fade trend: long runs with first/second-half NGP,
-    oldest first. Each entry is {date, km, fade_pct}; km is in the
+    oldest first. Each entry is {date, km, fade_pct, is_night_fade}; km is in the
     requested display units."""
     out = []
     for a in _dated(activities):
@@ -663,6 +708,8 @@ def fade_trend(activities, units=UNITS_KM):
             "date": a["start_time"][:10],
             "km": round(convert_distance(a["distance_km"], units), 1),
             "fade_pct": round((h2 - h1) / h1 * 100, 1),
+            "is_night_fade": is_night_fade(a.get("start_time"),
+                                           a.get("duration_s")),
         })
     return sorted(out, key=lambda r: r["date"])
 
@@ -1054,6 +1101,9 @@ def predict_50k(fitness):
 
 FADE_FLAG_PCT = 15.0
 FUEL_FLAG_PCT = 50.0
+HISTORY_GAP_DAYS = 45  # a hole this big in the training history makes the
+# fitness numbers unreliable: they are built from recent load, and a
+# gap means whole weeks of training are simply missing.
 
 
 def long_runs(activities):
@@ -1138,10 +1188,29 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
                    if recent else None),
         "fade_start_hour": fade_start_hour,
         "flagged": fade_pct is not None and fade_pct > FADE_FLAG_PCT,
+        # Fade is always shown with rTSS: a negative fade on a hard
+        # run reads differently from an easy jog.
+        "rtss_display": (f"{recent['rtss']:.0f}"
+                         if recent is not None
+                         and recent.get("rtss") is not None else None),
         "longest_30d_km": (round(convert_distance(longest_30["distance_km"], units), 1)
                            if longest_30 else None),
         "longest_30d_date": longest_30["start_time"][:10] if longest_30 else None,
     }
+
+    # History gap: the longest hole between consecutive dated runs.
+    # A big gap (a June long run, then nothing until November) means
+    # the fitness numbers are built on incomplete history, not on
+    # current training — so the card says so instead of letting a
+    # stale fade read as a training problem.
+    dated = sorted(_dated(activities),
+                   key=lambda a: a["start_time"])
+    history_gap_days = None
+    for prev, nxt in zip(dated, dated[1:]):
+        gap = (datetime.fromisoformat(nxt["start_time"]).date()
+               - datetime.fromisoformat(prev["start_time"]).date()).days
+        if history_gap_days is None or gap > history_gap_days:
+            history_gap_days = gap
 
     # Fueling: adherence on the most recent long run that has any fuel
     # logged (unlogged hours count as missed, same as score_fuel_hour).
@@ -1251,6 +1320,9 @@ def race_prep_context(race_date, activities, fuel_logs, fuel_targets, sleep,
         "sleep": sleep_pillar,
         "recommendations": recommendations,
         "all_clear": not durability["flagged"] and not fueling["flagged"],
+        "history_gap_days": history_gap_days,
+        "has_history_gap": (history_gap_days is not None
+                            and history_gap_days > HISTORY_GAP_DAYS),
     }
 # --- Race execution plan (slice 24) ---
 

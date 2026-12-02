@@ -69,7 +69,7 @@
     <button type="submit">Save</button>
     <span class="ajax-msg muted"></span>
   </form>
-  <p class="muted">Every week: miles, workouts, CTL/ATL/TSB, night fade, fueling, sleep — specific numbers, nothing vague. Sent by Resend (free tier) from onboarding@resend.dev until a domain is verified.</p>
+  <p class="muted">Every week: miles, workouts, CTL/ATL/TSB, fade, fueling, sleep — specific numbers, nothing vague. Sent by Resend (free tier) from onboarding@resend.dev until a domain is verified.</p>
   <form action="/email/weekly" method="post" data-ajax>
     <button type="submit" class="btn-secondary">Send my weekly email now</button>
     <span class="ajax-msg muted"></span>
@@ -79,7 +79,7 @@
 <div class="card">
   <h2>COROS auto-sync</h2>
   <form action="/settings/auto-sync" method="post" data-ajax>
-    <label><input type="checkbox" name="auto_sync" value="on" {% if auto_sync_enabled %}checked{% endif %}> Sync my COROS runs automatically, about once an hour</label>
+    <label><input type="checkbox" name="auto_sync" value="on" {% if auto_sync_enabled %}checked{% endif %}> Sync my COROS runs automatically, about every 15 minutes</label>
     <button type="submit">Save</button>
     <span class="ajax-msg muted"></span>
   </form>

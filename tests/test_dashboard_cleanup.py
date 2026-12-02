@@ -1,5 +1,5 @@
 """Tests for the Tsukiyo makeover: Home is five blocks (Next race,
-Fitness, Night fade trend, Sleep, Recent activities) and every other
+Fitness, Fade trend, Sleep, Recent activities) and every other
 card lives on the page it belongs to - volume on Activities, race
 prep/taper/predictions/descent on Race, COROS/upload/threshold/fuel/
 share on Settings. The race-plan card is a sibling of the descent
@@ -101,7 +101,7 @@ def test_home_has_five_blocks_in_order(client):
     nxt = html.index("Next race")
     sleep = html.index("Sleep")
     fit = html.index("Fitness")
-    fade = html.index("Night fade trend")
+    fade = html.index("Fade trend")
     recent = html.index("Recent activities")
     assert nxt < sleep < fit < fade < recent
     # The moved cards are gone from Home.
@@ -138,7 +138,7 @@ def test_home_still_renders_all_cards_somewhere(client):
     """The regroup moved cards; it must not have dropped any."""
     _register(client)
     pages = {
-        "/": ("Fitness", "Night fade trend", "Sleep", "Recent activities"),
+        "/": ("Fitness", "Fade trend", "Sleep", "Recent activities"),
         "/activities": ("Training heatmap", "Weekly volume"),
         "/race-plan": ("Race preparation", "Taper guidance",
                        "Race predictions", "Descent load"),

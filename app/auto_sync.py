@@ -1,19 +1,26 @@
-"""COROS auto-sync polling: hourly background sync for connected users.
+"""COROS auto-sync polling: 15-minute background sync for connected users.
 
-How it runs on Fly: a Fly scheduled Machine fires once an hour and
-does ONE thing - POST to /internal/auto-sync with a shared secret
+How it runs on Fly: a Fly scheduled Machine fires every 15 minutes
+and does ONE thing - POST to /internal/auto-sync with a shared secret
 (see `python -m app.auto_sync` below). That Machine is stateless on
 purpose: the SQLite DB lives on the ultra_data volume, and a Fly
 volume attaches to exactly one Machine, so no second Machine can
 read it. The web Machine owns the volume, so the web app itself runs
 the sync, in a background task, and answers 202 at once.
 
+Opening Home also checks: when a connected user loads the dashboard
+and their last sync (manual or auto) is more than 15 minutes old,
+the dashboard kicks off the same background pass, so a run finished
+minutes ago is usually there by the time the page loads. The check
+is just a list call (cheap, no FIT quota); the pass itself still
+skips already-imported activities, so checking often costs nothing.
+
 Per-user behaviour:
   - Only users with a COROS connection and auto_sync_enabled set.
     Default is ON for connected users: the point of the slice is not
     having to press Sync now, and the 50-file daily COROS cap plus the
     skip-if-recently-synced rule below make that safe.
-  - Skip a user synced (manual or auto) within the last hour.
+  - Skip a user synced (manual or auto) within the last 15 minutes.
   - last_auto_sync_at is stamped at the START of every attempt, and
     last_auto_sync_error records the first error (or NULL on success):
     a failed run never causes a retry storm, and a failure never
@@ -36,7 +43,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-AUTO_SYNC_INTERVAL = timedelta(hours=1)
+AUTO_SYNC_INTERVAL = timedelta(minutes=15)
 AUTO_SYNC_URL_ENV = "AUTO_SYNC_URL"
 AUTO_SYNC_SECRET_ENV = "AUTO_SYNC_SECRET"
 DEFAULT_AUTO_SYNC_URL = "https://ultra-dash.fly.dev/internal/auto-sync"
@@ -61,7 +68,8 @@ def _parse_time(value):
 
 def should_auto_sync(connection, now=None):
     """True when this connection is due an auto-sync: the toggle is on
-    and neither a manual nor an auto sync ran within the last hour."""
+    and neither a manual nor an auto sync ran within the last
+    15 minutes."""
     if not connection.get("auto_sync_enabled", 1):
         return False
     if now is None:
@@ -97,7 +105,7 @@ def run_auto_sync_all(now=None, client_factory=None, http_client=None):
     "details"} where each detail is {"status", "summary", "error"} and
     status is one of "synced" (clean run), "partial" (ran, but the
     sync reported errors - e.g. the FIT cap), "failed" (raised),
-    "skipped" (synced within the last hour) or "disabled" (toggle off).
+    "skipped" (synced within the last 15 minutes) or "disabled" (toggle off).
     """
     from app import db
     from app.coros_sync import sync_recent_activities
@@ -124,7 +132,7 @@ def run_auto_sync_all(now=None, client_factory=None, http_client=None):
             continue
         result["attempted"] += 1
         # Stamp the attempt BEFORE running: even a crashed run counts
-        # as attempted, so it cannot retry-storm next hour.
+        # as attempted, so it cannot retry-storm for 15 minutes.
         db.record_auto_sync_attempt(user_id, now.isoformat(), None)
         try:
             summary = sync_recent_activities(
@@ -151,7 +159,7 @@ def run_auto_sync_all(now=None, client_factory=None, http_client=None):
 
 
 def trigger_auto_sync(url=None, secret=None, timeout=TRIGGER_TIMEOUT_S):
-    """POST the hourly trigger to the web app. Returns {"ok", "status",
+    """POST the 15-minute trigger to the web app. Returns {"ok", "status",
     "body"} and never raises on an HTTP failure; raises ValueError
     only when no secret is configured (the endpoint must never run
     unauthenticated)."""
@@ -184,7 +192,7 @@ def trigger_auto_sync(url=None, secret=None, timeout=TRIGGER_TIMEOUT_S):
 def main(argv=None):
     """CLI entry for the Fly scheduled Machine. Exit 0 when the web
     app accepted the trigger (202 started, or already-running), 1 when
-    the trigger failed - the next hourly run retries, Fly does not
+    the trigger failed - the next run retries in 15 minutes, Fly does not
     restart it (--restart no)."""
     try:
         result = trigger_auto_sync()

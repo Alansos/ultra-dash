@@ -1,4 +1,4 @@
-"""Tests for COROS auto-sync polling: hourly cadence, skip-if-recent,
+"""Tests for COROS auto-sync polling: 15-minute cadence, skip-if-recent,
 the Settings toggle, per-user isolation, the FIT-limit early break,
 and the /internal/auto-sync trigger endpoint. No real COROS
 credentials: the sync runs against the FakeMcpClient from
@@ -88,17 +88,20 @@ def test_should_not_sync_when_disabled():
 
 
 def test_should_not_sync_when_manual_sync_recent():
-    recent = (NOW - timedelta(minutes=30)).isoformat()
+    recent = (NOW - timedelta(minutes=10)).isoformat()
     assert should_auto_sync(_connection(last_synced=recent), now=NOW) is False
 
+
+def test_should_sync_when_manual_sync_older_than_interval():
+    old = (NOW - timedelta(minutes=16)).isoformat()
+    assert should_auto_sync(_connection(last_synced=old), now=NOW) is True
 
 def test_should_sync_when_manual_sync_old():
     old = (NOW - timedelta(hours=2)).isoformat()
     assert should_auto_sync(_connection(last_synced=old), now=NOW) is True
 
-
 def test_should_not_sync_when_auto_sync_recent():
-    recent = (NOW - timedelta(minutes=30)).isoformat()
+    recent = (NOW - timedelta(minutes=10)).isoformat()
     old = (NOW - timedelta(hours=2)).isoformat()
     assert should_auto_sync(
         _connection(last_synced=old, last_auto=recent), now=NOW) is False
@@ -212,7 +215,7 @@ def test_runner_skips_recently_synced_user(client):
     user = _register(client)
     _save_connection(user["id"])
     db.set_coros_last_synced(user["id"],
-                             (NOW - timedelta(minutes=30)).isoformat())
+                             (NOW - timedelta(minutes=10)).isoformat())
     fake = FakeMcpClient(_activities())
     result = run_auto_sync_all(now=NOW,
                                client_factory=lambda token: fake)

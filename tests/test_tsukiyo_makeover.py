@@ -89,10 +89,13 @@ def test_activities_page_has_volume_cards(client):
     assert "This week" in r.text
 
 
-def test_landing_footer_has_no_dead_privacy_links(client):
+def test_landing_footer_links_to_live_privacy_and_terms(client):
+    # The makeover shipped the footer labels as plain spans because the
+    # pages did not exist yet. The privacy slice made them real links,
+    # so the footer must now point at pages that return 200.
     r = client.get("/")
     assert r.status_code == 200
-    assert 'href="/privacy"' not in r.text
-    assert 'href="/terms"' not in r.text
-    assert "Privacy" in r.text
-    assert "Terms" in r.text
+    assert 'href="/privacy"' in r.text
+    assert 'href="/terms"' in r.text
+    assert client.get("/privacy").status_code == 200
+    assert client.get("/terms").status_code == 200

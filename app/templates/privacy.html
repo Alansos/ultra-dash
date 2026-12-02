@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Privacy</h1>
+<p><a href="/">← Back to Tsukiyo</a></p>
+<div class="card">
+  <h2>What Tsukiyo stores</h2>
+  <p>Your account: your email address and username. Your password is never stored — only a salted hash of it, so it cannot be read back.</p>
+  <p>Your runs: the GPS, times, and elevation from the files you upload and from your COROS sync, plus the numbers Tsukiyo computes from them (pace, NGP, rTSS, fade, fitness).</p>
+  <p>Your settings and logs: your threshold pace, fuel targets, race date, fuel logs, sleep logs, notes, and race plans.</p>
+  <p>Your COROS connection: the tokens that let Tsukiyo pull your runs from COROS. They are stored in the database so sync keeps working, and they are used only to fetch your runs — nothing else.</p>
+</div>
+<div class="card">
+  <h2>Cookies</h2>
+  <p>The only cookie is the login session cookie, which keeps you signed in. There are no tracking cookies and no analytics cookies. No ads, and your data is never sold.</p>
+</div>
+<div class="card">
+  <h2>Deleting your data</h2>
+  <p>You can delete your account from Settings at any time. Deleting it removes your runs, logs, settings, and COROS connection with it — permanently.</p>
+</div>
+<div class="card">
+  <h2>Contact</h2>
+  <p>Tsukiyo is built and run by one developer, Alan Lopez. If you have a question about your data, the fastest way to reach us is through the email address on your account.</p>
+</div>
+{% endblock %}

@@ -11,12 +11,11 @@ from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from httpx import request
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import units
 from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
-from app.auto_sync import finish_auto_sync, run_auto_sync_all, try_begin_auto_sync
+from app.auto_sync import (finish_auto_sync, run_auto_sync_all,
+                           should_auto_sync, try_begin_auto_sync)
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
@@ -27,7 +26,7 @@ from app.coros_sync import (CorosNotConnected, CorosSyncError,
 from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
 from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
@@ -270,6 +269,11 @@ def _activity_display(a, units=UNITS_KM):
     a["second_half_display"] = format_pace(pace_s_per_unit(h2, units), 1)
     a["fade_pct"] = round((h2 - h1) / h1 * 100, 1) if h1 and h2 else None
     a["fade_start_hour"] = a.get("fade_start_hour")
+    # Fade is the label always; it earns "night fade" only when the
+    # late quarters actually fell at night (10pm-5am).
+    a["is_night_fade"] = is_night_fade(a.get("start_time"),
+                                       a.get("duration_s"))
+    a["fade_label"] = fade_label(a.get("start_time"), a.get("duration_s"))
     stored = a.get("day_chunks")
     chunks = []
     estimated = False
@@ -363,7 +367,7 @@ def service_worker():
 
 
 @app.get("/")
-def dashboard(request: Request):
+def dashboard(request: Request, background_tasks: BackgroundTasks):
     user = current_user(request)
     if user is None:
     # Logged-out visitors get the public landing page, not a
@@ -390,6 +394,17 @@ def dashboard(request: Request):
         if threshold_pace else None
     )
     coros_conn = get_coros_connection(user["id"])
+    # Sync-on-open: when this user is connected, auto-sync is on, and
+    # nothing (manual or auto) synced in the last 15 minutes, kick
+    # off the same background pass the scheduled trigger runs, so a
+    # run finished minutes ago is usually there by the next load.
+    # The pass runs after the response is sent, so the page never
+    # waits on COROS, and the in-process lock keeps two triggers
+    # from running at once. The pass itself stamps the attempt, so
+    # the next load 30 seconds later does not start another one.
+    if (coros_conn and should_auto_sync(coros_conn)
+            and try_begin_auto_sync()):
+        background_tasks.add_task(_run_auto_sync_in_background)
     sleep = sleep_summary(get_sleep_for_user(user["id"]))
     fitness = get_fitness_assessment(user["id"])
     plan_threshold = threshold_pace or (fitness or {}).get("threshold_pace_s_per_km")
@@ -449,6 +464,24 @@ def dashboard(request: Request):
     },
 
 })
+
+@app.get("/privacy")
+def privacy_page(request: Request):
+    """The privacy page: what Tsukiyo stores, the one cookie, and how
+    to delete your data. Public — no login needed, and logged-in
+    users keep their sidebar."""
+    return templates.TemplateResponse(request, "privacy.html", {
+        "user": current_user(request),
+    })
+
+
+@app.get("/terms")
+def terms_page(request: Request):
+    """The terms page: plain, short, and honest. Public, like /privacy."""
+    return templates.TemplateResponse(request, "terms.html", {
+        "user": current_user(request),
+    })
+
 
 @app.post("/onboarding/dismiss")
 def dismiss_onboarding_route(request: Request):
@@ -541,8 +574,6 @@ def race_plan_page(request: Request, q: str = ""):
             "vert_m": plan["vert_m"] if plan else None,
             "loops": plan["loops"] if plan else None,
     }
-    
-    
     units = units_for(user)
     race_date = user.get("race_date")
     guidance = taper_guidance(acts, race_date, units=units) if race_date else None
@@ -556,7 +587,7 @@ def race_plan_page(request: Request, q: str = ""):
     return templates.TemplateResponse(request, "race_plan.html", {
         "user": user,
         "display_name": display_name_for(user),
-        "race_date": user.get("race_date"),"race_date": race_date,
+        "race_date": race_date,
         "plan": plan,
         "race_plan": ctx,
         "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
@@ -749,7 +780,7 @@ def coros_disconnect(request: Request):
 
 
 def _run_auto_sync_in_background():
-    """Background-task wrapper for the hourly trigger: run every due
+    """Background-task wrapper for the scheduled trigger: run every due
     auto-sync, then release the in-process lock whatever happened."""
     try:
         run_auto_sync_all()
@@ -759,7 +790,7 @@ def _run_auto_sync_in_background():
 
 @app.post("/internal/auto-sync")
 def trigger_auto_sync_endpoint(request: Request, background_tasks: BackgroundTasks):
-    """Hourly trigger for COROS auto-sync. Called by the Fly scheduled
+    """15-minute trigger for COROS auto-sync. Called by the Fly scheduled
     Machine (python -m app.auto_sync), which only POSTs here - it
     cannot read the DB itself because a Fly volume attaches to one
     Machine only. Authenticated by a shared secret, never by login:
@@ -864,17 +895,21 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
     })
+
 @app.get("/activities/{activity_id}/share-image.png")
 def activity_share_image(request: Request, activity_id: int, style: str = "dark",
-                         download: bool = False):
+                         template: str = "route", download: bool = False):
     """A shareable PNG recap of one run: the GPS route as a volt line
     on dark, with distance, time, NGP, vert, rTSS, and night fade for
-    long runs. style=transparent gives the same card with no
-    background, for overlaying on photos or video; any other style
-    value falls back to the dark card. Login required; 404 for
-    unknown runs or runs that belong to someone else. ?download=1
-    serves it as a named file instead of an inline image, so a
-    phone browser saves it with a real filename."""
+    long runs. template picks the layout - route (the trace as the
+    hero), stats (big distance + stat grid, no route), or minimal
+    (route + dotted stat list); any unknown value falls back to
+    route. style=transparent gives the same card with no background,
+    for overlaying on photos or video; any other style value falls
+    back to the dark card. Login required; 404 for unknown runs or
+    runs that belong to someone else. ?download=1 serves it as a
+    named file instead of an inline image, so a phone browser saves
+    it with a real filename."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -886,34 +921,44 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
     points = []
     if a.get("filename"):
         points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
-    png = render_share_image(a, units, route_points=points, style=style)
+    t = template if template in ("route", "stats", "minimal") else "route"
+    png = render_share_image(a, units, route_points=points, style=style,
+                             template=t)
     headers = {}
     if download:
         suffix = "-transparent" if style == "transparent" else ""
+        name = f"tsukiyo-run-{activity_id}"
+        if t != "route":
+            name += f"-{t}"
         headers["Content-Disposition"] = (
-            f'attachment; filename="tsukiyo-run-{activity_id}{suffix}.png"')
+            f'attachment; filename="{name}{suffix}.png"')
     return Response(content=png, media_type="image/png", headers=headers)
 
 
 
 @app.get("/activities/{activity_id}/share-image")
 def activity_share_image_page(request: Request, activity_id: int,
-                              style: str = "dark"):
+                              style: str = "dark", template: str = "route"):
     """A page that renders the share PNG as an <img>. On a phone,
     long-pressing a rendered image is what iOS offers "Save to
     Photos" on; a bare link to the PNG only offers copy or
     save-as-file, so the activity page links here instead of
-    straight to the PNG. Same login/404 rules as the PNG route."""
+    straight to the PNG. The template picker on this page reloads
+    it with ?template=, and the image and the Download PNG link
+    always show the same card. Same login/404 rules as the PNG
+    route."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     a = get_activity_by_id(activity_id)
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
+    t = template if template in ("route", "stats", "minimal") else "route"
     return templates.TemplateResponse(request, "share_image.html", {
         "user": user,
         "activity": a,
         "style": "transparent" if style == "transparent" else "dark",
+        "template": t,
     })
 
 
@@ -1017,7 +1062,7 @@ def activities(request: Request):
         "units": units,
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
-        "activities": acts,"activities": acts,
+        "activities": acts,
         "weekly": weekly,
         "rolling": rolling_7day(acts, units=units),
         "weekly_detail": weekly_detail(acts, units=units),
@@ -1250,7 +1295,7 @@ def settings_page(request: Request):
         if threshold_pace else None
     )
     share_token = user.get("share_token")
-    share_url = f"{request.base_url}share/{share_token}"  if share_token else None 
+    share_url = f"{request.base_url}share/{share_token}" if share_token else None
     return templates.TemplateResponse(request, "settings.html", {
         "user": user,
         "display_name": display_name_for(user),

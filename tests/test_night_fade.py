@@ -235,7 +235,10 @@ def test_activity_detail_shows_fade_strip(client):
     act_id = db.get_all_activities()[0]["id"]
     r = client.get(f"/activities/{act_id}")
     assert r.status_code == 200
-    assert "Night fade" in r.text
+    # Day run (06:00 start, second half ~10:48-15:35): plain "Fade",
+    # never "Night fade".
+    assert "<h2>Fade</h2>" in r.text
+    assert "Night fade" not in r.text
     assert "6:00 /km" in r.text  # Q3 at 360 s/km
     assert "Fade:" in r.text
     assert "fade-bar" in r.text
@@ -285,9 +288,11 @@ def test_dashboard_shows_fade_trend(client):
         )
     r = client.get("/")
     assert r.status_code == 200
-    assert "Night fade trend" in r.text
-    assert "30.0%" in r.text
-    assert "54.5%" in r.text
+    assert "Fade trend" in r.text
+    # Both runs start 06:00 and run 30.75 h, so their second halves
+    # cross 10pm: both are night fades.
+    assert "night fade 30.0%" in r.text
+    assert "night fade 54.5%" in r.text
 
 
 def test_dashboard_fade_empty_state(client):

@@ -186,11 +186,11 @@ def render_weekly_email(user, summary):
                      else "getting worse" if summary["fade_delta"] > 0
                      else "flat")
         lines.append(
-            f"- Night fade: {summary['fade_first']}% -> "
+            f"- Fade: {summary['fade_first']}% -> "
             f"{summary['fade_last']}% ({direction})."
         )
     else:
-        lines.append("- Night fade: no long runs with fade data this week.")
+        lines.append("- Fade: no long runs with fade data this week.")
     if summary["fuel_total"]:
         missed = _missed_ranges_text(summary["fuel_missed"])
         line = (f"- Fueling (longest run): {summary['fuel_hit']} of "

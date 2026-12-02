@@ -23,7 +23,8 @@ from app.main import app
 from app.metrics import (day_chunks_json, descent_columns, fade_columns,
                          normalized_graded_pace, rtss)
 from app.share_image import (FADE_BAND, MISSING, ROUTE_BOX,
-                             _stats_items, render_share_image)
+                             _clean_route, _despike_route, _simplify_route,
+                             _smooth_route, _stats_items, render_share_image)
 
 VOLT = (190, 242, 100)
 BG = (14, 14, 14)
@@ -392,3 +393,94 @@ def test_transparent_card_fade_panel():
     assert volt > 100
     foot = img.crop((0, 1310, 1080, 1350))
     assert sum(1 for px in foot.get_flattened_data() if px[3] > 0) == 0
+
+# --- Slice 39: cleaner route line + template picker ----------------
+
+
+def test_despike_removes_single_point_glitch():
+    # One point jumps 200px off the trail and comes straight back.
+    points = [(0, 0), (10, 0), (200, 150), (20, 0), (30, 0)]
+    assert _despike_route(points, min_leg=48) == [
+        (0, 0), (10, 0), (20, 0), (30, 0)]
+
+
+def test_despike_keeps_real_turn():
+    # A sharp corner has short legs: the watch really did turn.
+    points = [(0, 0), (10, 0), (10, 10), (20, 10)]
+    assert _despike_route(points, min_leg=48) == points
+
+
+def test_simplify_collapses_straight_line():
+    points = [(0, 0), (10, 0), (20, 0), (30, 0)]
+    assert _simplify_route(points, tol=4) == [(0, 0), (30, 0)]
+
+
+def test_simplify_keeps_corners():
+    points = [(0, 0), (50, 0), (50, 50), (100, 50)]
+    assert _simplify_route(points, tol=4) == points
+
+
+def test_smooth_keeps_endpoints():
+    points = [(0, 0), (10, 0), (10, 10)]
+    smoothed = _smooth_route(points)
+    assert smoothed[0] == (0, 0)
+    assert smoothed[-1] == (10, 10)
+    assert len(smoothed) == 6
+
+
+def test_clean_route_short_input_unchanged():
+    points = [(0, 0), (10, 0)]
+    assert _clean_route(points, 2) == points
+    assert _clean_route([], 2) == []
+
+
+def _rendered(template, **overrides):
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    png = render_share_image(
+        _card_activity(**overrides), "km", route_points=points,
+        style="dark", template=template)
+    img = Image.open(io.BytesIO(png))
+    img.load()
+    return img
+
+
+def test_stats_template_is_png_1080x1350():
+    img = _rendered("stats")
+    assert img.size == (1080, 1350)
+    assert img.mode == "RGB"
+
+
+def test_stats_template_has_no_route():
+    # Below the volt rule the stats card holds text only; the
+    # route card's trace runs through the same band.
+    assert _count_volt_pixels(_rendered("stats"), (100, 600, 980, 950)) == 0
+    assert _count_volt_pixels(_rendered("route"), (100, 600, 980, 950)) > 1000
+
+
+def test_minimal_template_draws_route():
+    img = _rendered("minimal")
+    assert img.size == (1080, 1350)
+    assert _count_volt_pixels(img, (100, 300, 980, 900)) > 1000
+
+
+def test_unknown_template_falls_back_to_route():
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    bogus = render_share_image(
+        _card_activity(), "km", route_points=points, style="dark",
+        template="bogus")
+    route = render_share_image(
+        _card_activity(), "km", route_points=points, style="dark",
+        template="route")
+    assert bogus == route
+
+
+def test_transparent_stats_and_minimal_render():
+    points = [(lat, lon) for lat, lon, _, _ in _loop_points(False)]
+    for template in ("stats", "minimal"):
+        png = render_share_image(
+            _card_activity(), "km", route_points=points,
+            style="transparent", template=template)
+        img = Image.open(io.BytesIO(png))
+        img.load()
+        assert img.size == (1080, 1350)
+        assert img.mode == "RGBA"

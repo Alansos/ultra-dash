@@ -8,44 +8,44 @@
 </div>
 
 <div class="card" id="race-date">
-<h2>Taper guidance</h2>
-<form action="/race-date" method="post" data-ajax data-update="taper">
-<label for="race_date">Next race date</label>
-<input type="date" id="race_date" name="race_date" value="{{ race_date or '' }}" required>
-<button type="submit">Save</button>
-<span class="ajax-msg muted"></span>
-</form>
-<div id="taper-guidance">
+  <h2>Taper guidance</h2>
+  <form action="/race-date" method="post" data-ajax data-update="taper">
+    <label for="race_date">Next race date</label>
+    <input type="date" id="race_date" name="race_date" value="{{ race_date or '' }}" required>
+    <button type="submit">Save</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  <div id="taper-guidance">
 {% include "_taper_guidance.html" %}
-</div>
-</div>
-
-<div class="card">
-<h2>Race predictions</h2>
-{% if race_predictions.fitness %}
-{% if race_predictions.pred_50k_display %}
-<p class="big-num">{{ race_predictions.pred_50k_display }}</p>
-<p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} {{ pace_label }}</p>
-{% else %}
-<p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
-{% endif %}
-<p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} {{ pace_label }}{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
-<p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
-{% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
-{% else %}
-<p class="muted">No race predictions yet — sync your COROS and your fitness assessment comes in with your runs.</p>
-{% endif %}
+  </div>
 </div>
 
 <div class="card">
-<h2>Descent load</h2>
-{% if descent.has_data %}
-<p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>
-{% if descent.baseline_weekly_load is not none %}<p class="muted">4-week baseline: {{ descent.baseline_weekly_load }} per week.</p>{% else %}<p class="muted">No downhill in the last 4 weeks to compare against yet.</p>{% endif %}
-{% else %}
-<p class="muted">No descent data yet — re-upload a run to measure it. Runs imported before this update show "—".</p>
-{% endif %}
-<p class="muted">Descent load is a dose, not a damage score: it adds up descent metres x descent speed over every downhill. NGP treats up and down symmetrically and your body doesn't. Estimate — Tsukiyo's own heuristic, not a validated damage score.</p>
+  <h2>Race predictions</h2>
+  {% if race_predictions.fitness %}
+    {% if race_predictions.pred_50k_display %}
+    <p class="big-num">{{ race_predictions.pred_50k_display }}</p>
+    <p>Flat 50K · {{ race_predictions.pred_50k_pace_display }} {{ pace_label }}</p>
+    {% else %}
+    <p class="muted">COROS gave no race predictions to build a 50K from yet.</p>
+    {% endif %}
+    <p>{% if race_predictions.fitness.vo2max is not none %}VO2max {{ race_predictions.fitness.vo2max }}{% endif %}{% if race_predictions.threshold_display %} · Threshold {{ race_predictions.threshold_display }} {{ pace_label }}{% endif %}{% if race_predictions.fitness.running_level is not none %} · Running level {{ race_predictions.fitness.running_level }}{% endif %}</p>
+    <p class="muted">COROS predictions: {% if race_predictions.pred_5k_display %}5K {{ race_predictions.pred_5k_display }}{% endif %}{% if race_predictions.pred_10k_display %} · 10K {{ race_predictions.pred_10k_display }}{% endif %}{% if race_predictions.pred_half_display %} · Half {{ race_predictions.pred_half_display }}{% endif %}{% if race_predictions.pred_marathon_display %} · Marathon {{ race_predictions.pred_marathon_display }}{% endif %}</p>
+    {% if race_predictions.based_on_label %}<p class="muted">Based on your COROS {{ race_predictions.based_on_label }} prediction, {{ race_predictions.based_on_display }}. Flat-course equivalent — a mountain 50K like Hardrock will be much slower.</p>{% endif %}
+  {% else %}
+    <p class="muted">No race predictions yet — sync your COROS and your fitness assessment comes in with your runs.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Descent load</h2>
+  {% if descent.has_data %}
+    <p>This week: <strong>{{ descent.this_week_load }} descent load</strong> · {{ descent.this_week_vert_m }} m down{% if descent.ratio is not none %} — {{ descent.ratio }}x your normal week{% endif %}</p>
+    {% if descent.baseline_weekly_load is not none %}<p class="muted">4-week baseline: {{ descent.baseline_weekly_load }} per week.</p>{% else %}<p class="muted">No downhill in the last 4 weeks to compare against yet.</p>{% endif %}
+  {% else %}
+    <p class="muted">No descent data yet — re-upload a run to measure it. Runs imported before this update show "—".</p>
+  {% endif %}
+  <p class="muted">Descent load is a dose, not a damage score: it adds up descent metres x descent speed over every downhill. NGP — your pace adjusted for hills — treats up and down symmetrically and your body doesn't. Estimate — Tsukiyo's own heuristic, not a validated damage score.</p>
 </div>
 
 {% if not race_date %}
@@ -54,114 +54,114 @@
 <p class="muted">Set your threshold pace in Settings first — the plan is anchored to it. Roughly your fastest pace you can hold for about an hour, or your 10K race pace.</p>
 {% else %}
 <div class="card">
-<h2>Pick a race</h2>
-<form action="/race-plan" method="get">
-<label for="picker_q">Search races</label>
-<input type="text" id="picker_q" name="q" value="{{ picker_query or '' }}" placeholder="Frozen Gnome, Leadville...">
-<button type="submit">Search</button>
-</form>
-{% if picker_query %}
-{% if picker_results %}
-<p>From the Tsukiyo directory:</p>
-{% for r in picker_results %}
-<div>
-<p><strong>{{ r.name }}</strong> — {{ r.distance_km }} km{% if r.vert_m is not none %} · {{ r.vert_m }} m vert{% endif %}{% if r.loops %} · {{ r.loops }} loops{% endif %} · {{ r.location }}</p>
-<form action="/race-plan/pick" method="post">
-<input type="hidden" name="source" value="seeded">
-<input type="hidden" name="key" value="{{ r.key }}">
-<button type="submit">Use this race</button>
-</form>
-</div>
-{% endfor %}
-{% else %}
-<p class="muted">No matches in the Tsukiyo directory.</p>
-{% endif %}
-{% if runsignup_configured %}
-{% if runsignup_error %}
-<p class="flag">RunSignup search failed: {{ runsignup_error }}</p>
-{% elif runsignup_results %}
-<p>From RunSignup (online search — no vert, fill that in yourself):</p>
-{% for r in runsignup_results %}
-<div>
-<p><strong>{{ r.name }}</strong>{% if r.city %} — {{ r.city }}{% if r.state %}, {{ r.state }}{% endif %}{% endif %}{% if r.race_date %} · {{ r.race_date }}{% endif %}</p>
-{% for e in r.events %}
-{% if e.distance_km %}
-<p>{{ e.name or 'Event' }} — {{ e.distance_km }} km</p>
-<form action="/race-plan/pick" method="post">
-<input type="hidden" name="source" value="runsignup">
-<input type="hidden" name="race_name" value="{{ r.name }}">
-<input type="hidden" name="distance_km" value="{{ e.distance_km }}">
-<button type="submit">Use this race</button>
-</form>
-{% endif %}
-{% endfor %}
-</div>
-{% endfor %}
-{% else %}
-<p class="muted">No RunSignup matches for "{{ picker_query }}".</p>
-{% endif %}
-{% else %}
-<p class="muted">Online search needs a RunSignup API key — set RUNSIGNUP_API_KEY and RUNSIGNUP_API_SECRET and restart the server. The directory above still works.</p>
-{% endif %}
-{% else %}
-<p class="muted">Directory: Frozen Gnome, CMAR, Leadville, Mammoth, Potawatomi, Kettle Moraine. Pick one to fill in the form below — or search RunSignup by name.</p>
-{% endif %}
+  <h2>Pick a race</h2>
+  <form action="/race-plan" method="get">
+    <label for="picker_q">Search races</label>
+    <input type="text" id="picker_q" name="q" value="{{ picker_query or '' }}" placeholder="Frozen Gnome, Leadville...">
+    <button type="submit">Search</button>
+  </form>
+  {% if picker_query %}
+    {% if picker_results %}
+    <p>From the Tsukiyo directory:</p>
+    {% for r in picker_results %}
+    <div>
+      <p><strong>{{ r.name }}</strong> — {{ r.distance_km }} km{% if r.vert_m is not none %} · {{ r.vert_m }} m vert{% endif %}{% if r.loops %} · {{ r.loops }} loops{% endif %} · {{ r.location }}</p>
+      <form action="/race-plan/pick" method="post">
+        <input type="hidden" name="source" value="seeded">
+        <input type="hidden" name="key" value="{{ r.key }}">
+        <button type="submit">Use this race</button>
+      </form>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="muted">No matches in the Tsukiyo directory.</p>
+    {% endif %}
+    {% if runsignup_configured %}
+      {% if runsignup_error %}
+      <p class="flag">RunSignup search failed: {{ runsignup_error }}</p>
+      {% elif runsignup_results %}
+      <p>From RunSignup (online search — no vert, fill that in yourself):</p>
+      {% for r in runsignup_results %}
+      <div>
+        <p><strong>{{ r.name }}</strong>{% if r.city %} — {{ r.city }}{% if r.state %}, {{ r.state }}{% endif %}{% endif %}{% if r.race_date %} · {{ r.race_date }}{% endif %}</p>
+        {% for e in r.events %}
+        {% if e.distance_km %}
+        <p>{{ e.name or 'Event' }} — {{ e.distance_km }} km</p>
+        <form action="/race-plan/pick" method="post">
+          <input type="hidden" name="source" value="runsignup">
+          <input type="hidden" name="race_name" value="{{ r.name }}">
+          <input type="hidden" name="distance_km" value="{{ e.distance_km }}">
+          <button type="submit">Use this race</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+      {% else %}
+      <p class="muted">No RunSignup matches for "{{ picker_query }}".</p>
+      {% endif %}
+    {% else %}
+    <p class="muted">Online search needs a RunSignup API key — set RUNSIGNUP_API_KEY and RUNSIGNUP_API_SECRET and restart the server. The directory above still works.</p>
+    {% endif %}
+  {% else %}
+  <p class="muted">Directory: Frozen Gnome, CMAR, Leadville, Mammoth, Potawatomi, Kettle Moraine. Pick one to fill in the form below — or search RunSignup by name.</p>
+  {% endif %}
 </div>
 <div class="card">
-<h2>Your race</h2>
-<form action="/race-plan" method="post">
-<label for="race_name">Race name</label>
-<input type="text" id="race_name" name="race_name" value="{{ form_values.race_name }}" placeholder="Frozen Gnome 50K">
-<label for="distance_km">Distance (km)</label>
-<input type="number" id="distance_km" name="distance_km" value="{{ form_values.distance_km }}" min="1" step="0.1" required>
-<label for="vert_m">Elevation gain (m)</label>
-<input type="number" id="vert_m" name="vert_m" value="{{ form_values.vert_m or '' }}" min="0" step="10" placeholder="1250">
-<label for="loops">Loops (optional — leave blank for a point-to-point course)</label>
-<input type="number" id="loops" name="loops" value="{{ form_values.loops or '' }}" min="2" step="1" placeholder="5">
-<label for="goal_time">Goal time (H:MM:SS, e.g. 5:30:00)</label>
-<input type="text" id="goal_time" name="goal_time" value="{{ race_plan.goal_display if race_plan else (suggested_goal_display or '') }}" placeholder="5:30:00" required>
-{% if suggested_goal_display and (not plan or plan.goal_s != suggested_goal_s) %}<p class="muted">Suggested from your COROS 50K prediction: {{ suggested_goal_display }}.</p>{% endif %}
-<button type="submit">Save plan</button>
-</form>
+  <h2>Your race</h2>
+  <form action="/race-plan" method="post">
+    <label for="race_name">Race name</label>
+    <input type="text" id="race_name" name="race_name" value="{{ form_values.race_name }}" placeholder="Frozen Gnome 50K">
+    <label for="distance_km">Distance (km)</label>
+    <input type="number" id="distance_km" name="distance_km" value="{{ form_values.distance_km }}" min="1" step="0.1" required>
+    <label for="vert_m">Elevation gain (m)</label>
+    <input type="number" id="vert_m" name="vert_m" value="{{ form_values.vert_m or '' }}" min="0" step="10" placeholder="1250">
+    <label for="loops">Loops (optional — leave blank for a point-to-point course)</label>
+    <input type="number" id="loops" name="loops" value="{{ form_values.loops or '' }}" min="2" step="1" placeholder="5">
+    <label for="goal_time">Goal time (H:MM:SS, e.g. 5:30:00)</label>
+    <input type="text" id="goal_time" name="goal_time" value="{{ race_plan.goal_display if race_plan else (suggested_goal_display or '') }}" placeholder="5:30:00" required>
+    {% if suggested_goal_display and (not plan or plan.goal_s != suggested_goal_s) %}<p class="muted">Suggested from your COROS 50K prediction: {{ suggested_goal_display }}.</p>{% endif %}
+    <button type="submit">Save plan</button>
+  </form>
 </div>
 {% if race_plan %}
 <div class="card">
-<h2>{{ race_plan.race_name or 'Your race' }} — {{ race_plan.distance_km }} km, {{ race_plan.vert_m }} m vert</h2>
-<p class="big-num">{{ race_plan.total_display }}</p>
-<p>Plan total · goal {{ race_plan.goal_display }} ({{ race_plan.goal_avg_pace_display }} /km on the course)</p>
-{% if race_plan.over_goal_display %}<p class="flag">This plan totals {{ race_plan.over_goal_display }} over your goal — your measured fade slows the second half. Either accept the slower finish or work on the fade.</p>{% endif %}
-<p>Threshold {{ race_plan.threshold_pace_display }} /km — your goal averages {{ race_plan.effort_ratio }}x your threshold pace.</p>
-{% if race_plan.goal_faster_than_threshold %}<p class="flag">Your goal pace is faster than your threshold pace. A goal you can hold for hours has to be slower than threshold — this one needs a rethink.</p>{% endif %}
-<p class="muted">Flat-equivalent pace {{ race_plan.flat_equiv_pace_display }} /km — what the goal feels like on flat ground. Course factor {{ race_plan.course_factor }}x.</p>
-{% if race_plan.fade_applied %}
-<p class="flag">Fade applied: your last long run faded {{ race_plan.fade_pct }}%, so second-half segments run {{ race_plan.fade_pct }}% slower. Segments marked (faded) below.</p>
-{% elif race_plan.fade_pct is not none %}
-<p class="muted">Fade on your last long run was {{ race_plan.fade_pct }}% — under the 15% bar, so no slowing applied.</p>
-{% else %}
-<p class="muted">No fade measured yet — run a long run over 50 km or 6 hours and the plan will adjust for how you actually fade.</p>
-{% endif %}
+  <h2>{{ race_plan.race_name or 'Your race' }} — {{ race_plan.distance_km }} km, {{ race_plan.vert_m }} m vert</h2>
+  <p class="big-num">{{ race_plan.total_display }}</p>
+  <p>Plan total · goal {{ race_plan.goal_display }} ({{ race_plan.goal_avg_pace_display }} /km on the course)</p>
+  {% if race_plan.over_goal_display %}<p class="flag">This plan totals {{ race_plan.over_goal_display }} over your goal — your measured fade slows the second half. Either accept the slower finish or work on the fade.</p>{% endif %}
+  <p>Threshold {{ race_plan.threshold_pace_display }} /km — your goal averages {{ race_plan.effort_ratio }}x your threshold pace.</p>
+  {% if race_plan.goal_faster_than_threshold %}<p class="flag">Your goal pace is faster than your threshold pace. A goal you can hold for hours has to be slower than threshold — this one needs a rethink.</p>{% endif %}
+  <p class="muted">Flat-equivalent pace {{ race_plan.flat_equiv_pace_display }} /km — what the goal feels like on flat ground. Course factor {{ race_plan.course_factor }}x.</p>
+  {% if race_plan.fade_applied %}
+  <p class="flag">Fade applied: your last long run faded {{ race_plan.fade_pct }}%, so second-half segments run {{ race_plan.fade_pct }}% slower. Segments marked (faded) below.</p>
+  {% elif race_plan.fade_pct is not none %}
+  <p class="muted">Fade on your last long run was {{ race_plan.fade_pct }}% — under the 15% bar, so no slowing applied.</p>
+  {% else %}
+  <p class="muted">No fade measured yet — run a long run over 50 km or 6 hours and the plan will adjust for how you actually fade.</p>
+  {% endif %}
 </div>
 <div class="card">
-<h2>Segments</h2>
-<table>
-<tr><th>Segment</th><th>Distance</th><th>Target pace</th><th>Flat equiv.</th><th>Cumulative</th><th>Carbs</th><th>Sodium</th><th>Fluid</th></tr>
-{% for s in race_plan.segments %}
-<tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.km }} km</td><td>{{ s.pace_display }} /km</td><td>{{ s.flat_equiv_display }} /km</td><td>{{ s.cum_display }}</td><td>{{ s.carbs_g }} g</td><td>{{ s.sodium_mg }} mg</td><td>{{ s.fluid_ml }} ml</td></tr>
-{% endfor %}
-<tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance_km }} km</strong></td><td></td><td></td><td><strong>{{ race_plan.total_display }}</strong></td><td><strong>{{ race_plan.total_carbs_g }} g</strong></td><td><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
-</table>
+  <h2>Segments</h2>
+  <table>
+    <tr><th>Segment</th><th>Distance</th><th>Target pace</th><th>Flat equiv.</th><th>Cumulative</th><th>Carbs</th><th>Sodium</th><th>Fluid</th></tr>
+    {% for s in race_plan.segments %}
+    <tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.km }} km</td><td>{{ s.pace_display }} /km</td><td>{{ s.flat_equiv_display }} /km</td><td>{{ s.cum_display }}</td><td>{{ s.carbs_g }} g</td><td>{{ s.sodium_mg }} mg</td><td>{{ s.fluid_ml }} ml</td></tr>
+    {% endfor %}
+    <tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance_km }} km</strong></td><td></td><td></td><td><strong>{{ race_plan.total_display }}</strong></td><td><strong>{{ race_plan.total_carbs_g }} g</strong></td><td><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
+  </table>
 </div>
 <div class="card">
-<h2>Checklist</h2>
-{% for s in race_plan.segments %}
-<p><strong>{{ s.label }}</strong> — {{ s.bottles }} bottle{{ 's' if s.bottles != 1 else '' }} ({{ s.fluid_ml }} ml) · {{ s.gels }} gel{{ 's' if s.gels != 1 else '' }} ({{ s.carbs_g }} g carbs) · {{ s.sodium_mg }} mg sodium</p>
-{% endfor %}
-{% if race_plan.loops %}
-<p class="muted">Looped course: you pass the aid station every loop — refill bottles and grab gels there.</p>
-{% else %}
-<p class="muted">No loops: plan bottle and gel carries or drop bags for the segments above.</p>
-{% endif %}
-<p class="muted">Estimates, not measurements: the course factor assumes half the distance climbs and half descends at the average grade; bottles assume 500 ml, gels assume 25 g carbs (counts rounded up); late-segment slowing applies your measured fade only when it is over 15%.</p>
+  <h2>Checklist</h2>
+  {% for s in race_plan.segments %}
+  <p><strong>{{ s.label }}</strong> — {{ s.bottles }} bottle{{ 's' if s.bottles != 1 else '' }} ({{ s.fluid_ml }} ml) · {{ s.gels }} gel{{ 's' if s.gels != 1 else '' }} ({{ s.carbs_g }} g carbs) · {{ s.sodium_mg }} mg sodium</p>
+  {% endfor %}
+  {% if race_plan.loops %}
+  <p class="muted">Looped course: you pass the aid station every loop — refill bottles and grab gels there.</p>
+  {% else %}
+  <p class="muted">No loops: plan bottle and gel carries or drop bags for the segments above.</p>
+  {% endif %}
+  <p class="muted">Estimates, not measurements: the course factor assumes half the distance climbs and half descends at the average grade; bottles assume 500 ml, gels assume 25 g carbs (counts rounded up); late-segment slowing applies your measured fade only when it is over 15%.</p>
 </div>
 {% else %}
 <p class="muted">No plan saved yet — fill in the race above and save it.</p>

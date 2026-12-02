@@ -118,15 +118,15 @@
     {% if not alerts and not spikes and not back_to_backs %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
   </section>
 
-  <!-- Night fade trend -->
+  <!-- Fade trend -->
   <section class="card span-4">
-    <div class="label"><span>Night fade trend</span><span class="tag">Long runs</span></div>
+    <div class="label"><span>Fade trend</span><span class="tag">Long runs</span></div>
     {% if fade_trend %}
     <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:40px; font-weight:600; color:var(--volt); line-height:1;">{{ fade_trend[-1].fade_pct }}%</div>
     <div class="muted" style="font-size:13px; margin-top:6px;">Last long run &middot; {{ fade_trend[-1].date }} &middot; {{ fade_trend[-1].km }} {{ unit_label }}</div>
     <canvas id="fadeChart"></canvas>
     {% for r in fade_trend %}
-    <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · fade {{ r.fade_pct }}%</p>
+    <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · {% if r.is_night_fade %}night fade{% else %}fade{% endif %} {{ r.fade_pct }}%</p>
     {% endfor %}
     <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
     {% else %}
@@ -144,6 +144,7 @@
       <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a></td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td>{{ a.rtss_display }}</td></tr>
       {% endfor %}
     </table>
+    <p class="muted">NGP is your pace adjusted for hills — your flat-ground pace. rTSS is how hard the run was for you, relative to your threshold pace — higher means a bigger dose.</p>
     {% else %}
     <p class="muted">No runs logged yet — upload a GPX to get started.</p>
     {% endif %}

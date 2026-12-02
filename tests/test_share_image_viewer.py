@@ -42,7 +42,7 @@ def test_viewer_transparent_variant(client):
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
     r = client.get(f"/activities/{run['id']}/share-image?style=transparent")
     assert r.status_code == 200
-    assert "share-image.png?style=transparent" in r.text
+    assert "share-image.png?template=route&amp;style=transparent" in r.text
     assert "Dark version" in r.text
 
 
@@ -95,3 +95,77 @@ def test_png_no_download_header_by_default(client):
     r = client.get(f"/activities/{run['id']}/share-image.png")
     assert r.status_code == 200
     assert "content-disposition" not in r.headers
+
+# --- Slice 39: template picker --------------------------------------
+
+
+def test_viewer_template_picker_links(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image")
+    assert r.status_code == 200
+    assert "Template:" in r.text
+    assert "template=stats" in r.text
+    assert "template=minimal" in r.text
+    assert "template=route" in r.text
+
+
+def test_viewer_stats_template_renders(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image?template=stats")
+    assert r.status_code == 200
+    assert "share-image.png?template=stats" in r.text
+
+
+def test_viewer_unknown_template_falls_back(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image?template=bogus")
+    assert r.status_code == 200
+    assert "share-image.png?template=route" in r.text
+
+
+def test_png_template_stats_is_png(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(f"/activities/{run['id']}/share-image.png?template=stats")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+    assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_png_template_differs_from_route(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    stats = client.get(
+        f"/activities/{run['id']}/share-image.png?template=stats").content
+    route = client.get(
+        f"/activities/{run['id']}/share-image.png?template=route").content
+    minimal = client.get(
+        f"/activities/{run['id']}/share-image.png?template=minimal").content
+    assert stats != route
+    assert minimal != route
+    assert minimal != stats
+
+
+def test_png_download_header_stats(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(
+        f"/activities/{run['id']}/share-image.png?template=stats&download=1")
+    assert r.status_code == 200
+    assert r.headers["content-disposition"] == (
+        f'attachment; filename="tsukiyo-run-{run["id"]}-stats.png"')
+
+
+def test_png_download_header_minimal_transparent(client):
+    user = _register(client)
+    run = _seed_run(client, user["id"], "short.gpx", long_run=False)
+    r = client.get(
+        f"/activities/{run['id']}/share-image.png"
+        "?template=minimal&style=transparent&download=1")
+    assert r.status_code == 200
+    assert r.headers["content-disposition"] == (
+        f'attachment; filename="tsukiyo-run-{run["id"]}'
+        '-minimal-transparent.png"')
