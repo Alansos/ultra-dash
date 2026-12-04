@@ -33,7 +33,11 @@ def test_viewer_page_renders_image(client):
     assert "<img" in r.text
     assert f"/activities/{run['id']}/share-image.png" in r.text
     assert "Save to Photos" in r.text
-    assert "Download PNG" in r.text
+    # Slice 41 (share sheet): the "Download PNG" text link is gone -
+    # Save is a button in the share sheet now, still pointing at
+    # the same ?download=1 URL.
+    assert "Download PNG" not in r.text
+    assert 'id="share-save"' in r.text
     assert "download=1" in r.text
 
 

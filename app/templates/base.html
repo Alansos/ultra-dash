@@ -195,6 +195,25 @@
   .tab-bar a.active { color:var(--volt); }
   .tab-bar a:focus-visible { outline:2px solid var(--volt); outline-offset:-2px; }
   .tab-bar svg { display:block; }
+  /* ---------- Share sheet (activity share-image view) ----------
+     The share button is an icon button in the page header; tapping
+     it opens the native sheet on phones (Web Share API) and this
+     in-page sheet on browsers without it. The sheet is a fixed
+     bottom sheet with a backdrop; it starts hidden and JS opens it. */
+  .share-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .share-row h1 { margin:0; }
+  .icon-btn { background:transparent; color:var(--moonlight); border:1px solid var(--border); border-radius:8px; padding:.5rem .6rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; line-height:1; }
+  .icon-btn:hover { background:var(--elevated); color:var(--moonlight); border-color:var(--accent); }
+  .icon-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .share-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:20; }
+  .share-sheet { position:fixed; left:50%; transform:translateX(-50%); bottom:0; z-index:21; width:100%; max-width:480px; background:var(--surface); border:1px solid var(--border); border-bottom:none; border-radius:16px 16px 0 0; padding:16px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow:0 -8px 32px rgba(0,0,0,.5); }
+  .share-sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  .share-sheet-head strong { font-family:'Oswald', 'Inter', sans-serif; font-size:1rem; letter-spacing:.08em; text-transform:uppercase; }
+  .share-close { background:transparent; border:none; color:var(--silver); font-size:1.5rem; line-height:1; padding:.25rem .5rem; cursor:pointer; }
+  .share-close:hover { color:var(--moonlight); background:transparent; }
+  .share-option { display:block; width:100%; text-align:left; background:transparent; color:var(--moonlight); border:none; border-bottom:1px solid var(--border); border-radius:0; padding:.85rem .25rem; font-size:1rem; font-weight:500; text-transform:none; letter-spacing:0; cursor:pointer; text-decoration:none; box-sizing:border-box; }
+  .share-option:hover { background:var(--elevated); color:var(--moonlight); text-decoration:none; }
+  .share-sheet .ajax-msg { margin:.75rem 0 0; }
 </style>
 </head>
 <body{% block body_class %}{% endblock %}>

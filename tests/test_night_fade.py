@@ -288,7 +288,7 @@ def test_dashboard_shows_fade_trend(client):
         )
     r = client.get("/")
     assert r.status_code == 200
-    assert "Fade trend" in r.text
+    assert "Night fade trend" in r.text
     # Both runs start 06:00 and run 30.75 h, so their second halves
     # cross 10pm: both are night fades.
     assert "night fade 30.0%" in r.text

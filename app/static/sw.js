@@ -94,3 +94,42 @@ self.addEventListener("fetch", function (event) {
     })
   );
 });
+
+// Push notifications (VAPID): the server sends a JSON payload with
+// title, body and url. The notification opens the app at that URL
+// when tapped - or focuses the tab if it is already open there.
+self.addEventListener("push", function (event) {
+  var data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (err) {
+    data = {};
+  }
+  var title = data.title || "Tsukiyo";
+  var body = data.body || "";
+  var url = data.url || "/";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: body,
+      icon: "/static/icons/icon-192.png",
+      badge: "/static/favicon.png",
+      data: { url: url }
+    })
+  );
+});
+
+self.addEventListener("notificationclick", function (event) {
+  event.notification.close();
+  var url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+      var target = new URL(url, self.location.origin).href;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].url === target) {
+          return list[i].focus();
+        }
+      }
+      return clients.openWindow(url);
+    })
+  );
+});

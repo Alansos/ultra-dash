@@ -58,6 +58,7 @@ def init_db():
     _migrate_coros_connections()
     _migrate_coros_auto_sync()
     _migrate_sleep()
+    _migrate_hrv()
     _migrate_fitness_assessment()
     _migrate_users_username()
     _migrate_follows()
@@ -71,6 +72,7 @@ def init_db():
     _migrate_email_tokens()
     _migrate_users_onboarding_dismissed()
     _migrate_users_bio()
+    _migrate_push_subscriptions()
 
 
 
@@ -440,6 +442,67 @@ def get_latest_sleep(user_id):
     rows = get_sleep_for_user(user_id, days=1)
     return rows[-1] if rows else None
 
+
+def _migrate_hrv():
+    """Create the per-night HRV table (one row per user per night).
+
+    HRV comes from COROS's querySleepHrv tool (nightly average HRV
+    in ms, the normal range, and COROS's evaluation), pulled by the
+    sync alongside sleep. It is a watch measurement, stored as
+    returned - never computed or fabricated here.
+    """
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS hrv (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          date TEXT NOT NULL,
+          hrv_ms INTEGER,
+          baseline_ms INTEGER,
+          range_low_ms INTEGER,
+          range_high_ms INTEGER,
+          evaluation TEXT,
+          UNIQUE(user_id, date)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def upsert_hrv(user_id, rows):
+    """Save HRV nights (insert, or replace the row for that date)."""
+    conn = get_connection()
+    for row in rows:
+        conn.execute(
+            """INSERT INTO hrv
+               (user_id, date, hrv_ms, baseline_ms, range_low_ms,
+                range_high_ms, evaluation)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, date) DO UPDATE SET
+                 hrv_ms = excluded.hrv_ms,
+                 baseline_ms = excluded.baseline_ms,
+                 range_low_ms = excluded.range_low_ms,
+                 range_high_ms = excluded.range_high_ms,
+                 evaluation = excluded.evaluation""",
+            (user_id, row["date"], row.get("hrv_ms"),
+             row.get("baseline_ms"), row.get("range_low_ms"),
+             row.get("range_high_ms"), row.get("evaluation")),
+        )
+    conn.commit()
+    conn.close()
+
+
+def get_hrv_for_user(user_id, days=30):
+    """HRV rows for a user, oldest first (latest `days` nights)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM hrv WHERE user_id = ? ORDER BY date DESC LIMIT ?",
+        (user_id, days),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows][::-1]
+
+
 def _migrate_fitness_assessment():
     """Create the per-user fitness assessment table (one row per user,
     replaced on every COROS sync)."""
@@ -621,6 +684,77 @@ def get_followers(user_id):
     conn.close()
     return [{**dict(r), "has_photo": bool(r["has_photo"])} for r in rows]
 
+
+
+def _migrate_push_subscriptions():
+    """Web Push subscriptions, one row per user per device/browser.
+    endpoint is the push service URL the browser gave us; p256dh and
+    auth are the browser's encryption keys for that subscription.
+    UNIQUE(user_id, endpoint): re-subscribing the same device updates
+    the row instead of duplicating it."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id INTEGER PRIMARY KEY,
+          user_id INTEGER NOT NULL,
+          endpoint TEXT NOT NULL,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(user_id, endpoint)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def save_push_subscription(user_id, endpoint, p256dh, auth):
+    """Store (or refresh) one device's subscription. Returns the row id."""
+    conn = get_connection()
+    cur = conn.execute(
+        "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth)"
+        " VALUES (?, ?, ?, ?)"
+        " ON CONFLICT(user_id, endpoint) DO UPDATE SET"
+        " p256dh = excluded.p256dh, auth = excluded.auth",
+        (user_id, endpoint, p256dh, auth))
+    conn.commit()
+    row_id = cur.lastrowid
+    conn.close()
+    return row_id
+
+
+def get_push_subscriptions(user_id):
+    """Every stored subscription for one user (one per device)."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM push_subscriptions WHERE user_id = ?"
+        " ORDER BY created_at",
+        (user_id,)).fetchall()
+    conn.close()
+    return rows
+
+
+def delete_push_subscription(user_id, endpoint):
+    """Forget one device's subscription. Returns True when a row was
+    deleted - False when that endpoint was not stored for this user."""
+    conn = get_connection()
+    cur = conn.execute(
+        "DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?",
+        (user_id, endpoint))
+    conn.commit()
+    conn.close()
+    return cur.rowcount == 1
+
+
+def delete_push_subscriptions_for_user(user_id):
+    """Forget every subscription for one user (the "turn off on all
+    devices" path). Returns how many rows were deleted."""
+    conn = get_connection()
+    cur = conn.execute(
+        "DELETE FROM push_subscriptions WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    return cur.rowcount
 
 
 def _migrate_users_email_opt_in():
@@ -1076,6 +1210,8 @@ def delete_user(user_id: int):
     )
     conn.execute("DELETE FROM race_plans WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM push_subscriptions WHERE user_id = ?", (user_id,))
     cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     conn.commit()
     conn.close()

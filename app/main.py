@@ -24,12 +24,15 @@ from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, format_duration, descent_columns, descent_load_summary
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary
+from app.push import (PushNotConfigured, notify_sync_imported,
+                      notify_user, send_to_subscription, test_payload,
+                      vapid_configured, vapid_public_key, welcome_payload)
 from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
-from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race
+from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race, personal_records
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.share_image import extract_route_points, render_share_image
 from app.ultrasignup import get_ultrasignup_results
@@ -225,12 +228,24 @@ def _photo_fragment(user, cache_buster=None) -> str:
     )
 
 
-def _activity_display(a, units=UNITS_KM):
+def _activity_display(a, units=UNITS_KM, prs=None):
     """Add the display strings an activity row needs (pace, NGP, rTSS,
     night-fade quarters). Rows imported before slice 12 (or short runs,
     or runs with no timestamps) have no quarter data and show "-".
     Distances and paces are in the requested display units; everything
-    stored (distance_km, NGP seconds per km, rTSS) stays in km."""
+    stored (distance_km, NGP seconds per km, rTSS) stays in km.
+    prs is the user's personal_records() list; when given, the row
+    that currently holds a distance record gets is_pr and its label,
+    so the dashboard, the activities list, and the detail page can
+    mark it. Without prs the row is simply not a record holder."""
+    a["is_pr"] = False
+    a["pr_label"] = None
+    if prs:
+        for pr in prs:
+            if pr["activity_id"] is not None and pr["activity_id"] == a.get("id"):
+                a["is_pr"] = True
+                a["pr_label"] = pr["label"]
+                break
     a["pace"] = format_pace(
         a["duration_s"], convert_distance(a["distance_km"], units))
     a["distance_display"] = format_distance(a["distance_km"], units)
@@ -386,14 +401,7 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     guidance = taper_guidance(acts, race_date, units=units) if race_date else None
     share_token = user.get("share_token")
     share_url = f"{request.base_url}share/{share_token}" if share_token else None
-    taper_pct = None
-    if guidance and 0 <= guidance["days_to_race"] <= 21:
-        taper_pct = round((21 - guidance["days_to_race"]) / 21 * 100)
     threshold_pace = user.get("threshold_pace_s_per_km")
-    threshold_pace_display = (
-        format_pace(pace_s_per_unit(threshold_pace, units), 1)
-        if threshold_pace else None
-    )
     coros_conn = get_coros_connection(user["id"])
     # Sync-on-open: when this user is connected, auto-sync is on, and
     # nothing (manual or auto) synced in the last 15 minutes, kick
@@ -407,8 +415,10 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
             and try_begin_auto_sync()):
         background_tasks.add_task(_run_auto_sync_in_background)
     sleep = sleep_summary(get_sleep_for_user(user["id"]))
+    hrv = hrv_trend(get_hrv_for_user(user["id"]))
     fitness = get_fitness_assessment(user["id"])
     plan_threshold = threshold_pace or (fitness or {}).get("threshold_pace_s_per_km")
+    prs = personal_records(acts)
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
@@ -417,14 +427,12 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     "units": units,
     "unit_label": distance_label(units),
     "pace_label": pace_label(units),
-    "weekly": weekly,
-    "rolling": rolling_7day(acts, units=units),
     "spikes": detect_spikes(weekly),
     "back_to_backs": detect_back_to_backs(acts, units=units),
-    "activities": [_activity_display(a, units=units) for a in acts[-10:][::-1]],
+    "activities": [_activity_display(a, units=units, prs=prs) for a in acts[-10:][::-1]],
+    "prs": prs,
     "race_date": race_date,
     "threshold_pace": threshold_pace,
-    "threshold_pace_display": threshold_pace_display,
     "guidance": guidance,
     "alerts": overtraining_alerts(acts),
     "share_url": share_url,
@@ -435,19 +443,12 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
     "coros_message": request.session.pop("coros_message", None),
     "dashboard_message": request.session.pop("dashboard_message", None),
-    "stats": dashboard_stats(acts, units=units),
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
-    "taper_pct": taper_pct,
-    "heatmap": weekly_heatmap(acts, units=units),
-    "weekly_detail": weekly_detail(acts, units=units),
     "pmc": pmc(acts),
     "fade_trend": fade_trend(acts, units=units),
     "fuel_targets": get_fuel_targets(user["id"]),
     "sleep": sleep,
-    "race_prep": _race_prep_context(user, acts, units, sleep=sleep, fitness=fitness),
-    "descent": descent_load_summary(acts),
-    "race_predictions": _race_prediction_context(
-        get_fitness_assessment(user["id"]), units=units),
+    "hrv": hrv,
     "race_plan": race_plan_context(
     get_race_plan(user["id"]), plan_threshold, acts,
     get_fuel_targets(user["id"])),
@@ -755,6 +756,9 @@ def coros_sync(request: Request):
     try:
         summary = sync_recent_activities(user["id"])
         request.session["coros_message"] = sync_summary_text(summary)
+        # A push nudge when runs actually arrived - silent when
+        # nothing was new, and never allowed to break the sync.
+        notify_sync_imported(user["id"], summary.get("imported", 0))
     except CorosNotConnected:
         request.session["coros_message"] = "Connect your COROS account first."
     except (CorosSyncError, CorosMcpError) as exc:
@@ -844,22 +848,45 @@ def upload(request: Request, file: UploadFile):
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename).name
     dest = UPLOAD_DIR / safe_name
-    with open(dest, "wb") as f:
+    # Filename collision: the filename column is UNIQUE, so a second
+    # upload under an existing name would silently drop the new row
+    # while replacing the file on disk - and the old activity would
+    # lose its route. Reject with a clear message instead. (Checked
+    # against the DB, not the folder: a file with no activity row
+    # behind it is an orphan, and overwriting an orphan loses nothing.)
+    existing_names = {a["filename"] for a in get_activities_for_user(user["id"])}
+    if safe_name in existing_names:
+        request.session["upload_error"] = (
+            f"You already uploaded a file called {safe_name} - rename "
+            "the file and try again."
+        )
+        return RedirectResponse("/settings", status_code=303)
+    # Parse from a temp file first, like the COROS import does: a bad
+    # upload must never delete or replace a good stored file. The temp
+    # file keeps the .fit/.gpx suffix so extract_route_points below
+    # reads it the same way it reads a stored file.
+    suffix = ".fit" if file.filename.lower().endswith(".fit") else ".gpx"
+    tmp = UPLOAD_DIR / f".upload-tmp-{secrets.token_hex(8)}{suffix}"
+    with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f)
     try:
         if file.filename.lower().endswith(".fit"):
-            parsed = parse_fit(str(dest))
+            parsed = parse_fit(str(tmp))
         else:
-            parsed = parse_gpx(str(dest))
+            parsed = parse_gpx(str(tmp))
         if not parsed["distance_km"]:
             raise ValueError("no track points found")
     except Exception:
-        dest.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         request.session["upload_error"] = (
             "That file couldn't be read as a run — check it's a .gpx export "
             "from Strava or Garmin, or a .fit file from your watch, and try again."
         )
         return RedirectResponse("/settings", status_code=303)
+    # No-GPS warning: the share image re-reads the stored file for its
+    # route, so a file with no track points is a silent surprise later.
+    # Warn now, while the user is still looking at the upload.
+    has_gps = bool(extract_route_points(tmp))
     ngp = normalized_graded_pace(parsed.get("points") or [])
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, user.get("threshold_pace_s_per_km"))
@@ -867,6 +894,12 @@ def upload(request: Request, file: UploadFile):
     parsed.update(descent_columns(parsed.get("points") or []))
     parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [], parsed["start_time"], user.get("threshold_pace_s_per_km"))
     insert_activity(safe_name, parsed, user["id"])
+    tmp.replace(dest)  # replace, not rename: on Windows rename() fails
+    # when the target already exists; replace() overwrites on both.
+    if not has_gps:
+        request.session["dashboard_message"] = (
+            "Saved, but this file has no GPS track - the share image will show stats only."
+        )
     return RedirectResponse("/", status_code=303)
 
 
@@ -882,7 +915,8 @@ def activity_detail(request: Request, activity_id: int):
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
     units = units_for(user)
-    _activity_display(a, units=units)
+    prs = personal_records(get_activities_for_user(user["id"]))
+    _activity_display(a, units=units, prs=prs)
     fuel = _fuel_rows(a, user)
     return templates.TemplateResponse(request, "activity.html", {
         "user": user,
@@ -1086,8 +1120,9 @@ def activities(request: Request):
         return RedirectResponse("/login", status_code=303)
     units = units_for(user)
     acts = get_activities_for_user(user["id"])[::-1]
+    prs = personal_records(acts)
     for a in acts:
-        _activity_display(a, units=units)
+        _activity_display(a, units=units, prs=prs)
     weekly = weekly_load(acts, units=units)
     return templates.TemplateResponse(request, "activities.html", {
         "user": user,
@@ -1095,6 +1130,7 @@ def activities(request: Request):
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
         "activities": acts,
+        "prs": prs,
         "weekly": weekly,
         "rolling": rolling_7day(acts, units=units),
         "weekly_detail": weekly_detail(acts, units=units),
@@ -1312,6 +1348,95 @@ def turn_off_sharing(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+@app.get("/push/vapid-public-key")
+def push_public_key(request: Request):
+    """The VAPID public key the browser needs to subscribe this
+    device (applicationServerKey). 503 until Alan sets the keys -
+    see app/push.py."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    key = vapid_public_key()
+    if not key:
+        return _json_error("Push notifications are not set up yet.",
+                           status=503)
+    return JSONResponse({"ok": True, "public_key": key})
+
+
+@app.post("/push/subscribe")
+async def push_subscribe(request: Request):
+    """Store this device's push subscription (endpoint + keys, as the
+    browser's PushSubscription.toJSON() sends them), then send the
+    welcome ping so the user sees the whole path work at once. The
+    subscription is stored even when VAPID is not configured yet -
+    the welcome just cannot be sent until the keys exist."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    try:
+        data = await request.json()
+    except Exception:
+        return _json_error("That subscription could not be read.")
+    endpoint = (data or {}).get("endpoint") or ""
+    keys = (data or {}).get("keys") or {}
+    p256dh = keys.get("p256dh") or ""
+    auth = keys.get("auth") or ""
+    if not endpoint or not p256dh or not auth:
+        return _json_error("That subscription is missing its endpoint or keys.")
+    save_push_subscription(user["id"], endpoint, p256dh, auth)
+    welcome_sent = False
+    try:
+        result = send_to_subscription(
+            {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
+            welcome_payload())
+        welcome_sent = result == "sent"
+    except PushNotConfigured:
+        welcome_sent = False
+    except Exception:
+        welcome_sent = False
+    return _json_ok("Notifications turned on.",
+                    subscribed=True, welcome_sent=welcome_sent)
+
+
+@app.post("/push/unsubscribe")
+async def push_unsubscribe(request: Request):
+    """Forget a subscription. With an endpoint, just that device;
+    without one, every device - the "turn off everywhere" path."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = (data or {}).get("endpoint") or ""
+    if endpoint:
+        delete_push_subscription(user["id"], endpoint)
+    else:
+        delete_push_subscriptions_for_user(user["id"])
+    return _json_ok("Notifications turned off.", subscribed=False)
+
+
+@app.post("/push/test")
+def push_test(request: Request):
+    """Send a test notification to every subscribed device of this
+    user. 503 until VAPID is configured, 400 when nothing is
+    subscribed yet."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    if not vapid_configured():
+        return _json_error("Push notifications are not set up yet.",
+                           status=503)
+    if not get_push_subscriptions(user["id"]):
+        return _json_error("No device is subscribed yet - "
+                           "turn notifications on first.")
+    sent = notify_user(user["id"], test_payload())
+    if not sent:
+        return _json_error("The test notification could not be sent.")
+    return _json_ok("Test notification sent.", sent=sent)
+
+
 @app.get("/settings")
 def settings_page(request: Request):
     """Account settings: display name + username + change password."""
@@ -1350,6 +1475,8 @@ def settings_page(request: Request):
         "threshold_pace_display": threshold_pace_display,
         "fuel_targets": get_fuel_targets(user["id"]),
         "share_url": share_url,
+        "push_configured": vapid_configured(),
+        "push_subscribed": bool(get_push_subscriptions(user["id"])),
         "auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
         "auto_sync_last": coros_conn.get("last_auto_sync_at") if coros_conn else None,
         "auto_sync_error": coros_conn.get("last_auto_sync_error") if coros_conn else None,

@@ -9,6 +9,11 @@ Documented surface (COROS's own docs, verified 2026-11-25):
     24-hour quota per platform user.
   - queryActivityFitFileDownloadUrls: same params, returns download links
     for clients that cannot receive FIT files directly.
+  - querySleepHrv: startDate/endDate (yyyyMMdd) or days (default 7,
+    max 7 per call); returns daily average HRV in ms, the normal range,
+    and COROS's evaluation. HRV does NOT come from activity FIT files:
+    the FIT files COROS serves contain no hrv messages (verified on
+    every FIT file in data/uploads), so this tool is the only source.
 
 What COROS does NOT publish: the exact shape of a tool result. The Tool
 Guide shows querySportRecords rendering as human-readable text, and lap
@@ -77,7 +82,7 @@ def _find_records(data):
         return data
     if isinstance(data, dict):
         for key in ("records", "activities", "sportRecords", "sleepRecords",
-                    "sleep", "nights", "data", "items"):
+                    "sleep", "nights", "hrvRecords", "hrv", "data", "items"):
             value = data.get(key)
             if isinstance(value, list):
                 return value
@@ -115,6 +120,8 @@ _SLEEP_HM_RE = re.compile(r"(\d+)\s*h(?:ours?)?\s*(\d+)?\s*m(?:in(?:utes?)?)?", 
 _SLEEP_MIN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*min(?:utes?)?", re.I)
 _SLEEP_OVERVIEW_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _SLEEP_RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_HRV_MS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*ms", re.I)
+_HRV_RANGE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[-\u2013]\s*(\d+(?:\.\d+)?)\s*ms", re.I)
 
 
 def parse_sport_records(result):
@@ -493,6 +500,168 @@ shows up as an empty night list, never a crash.
     return []
 
 
+def _hrv_ms(value):
+    """An HRV reading to whole milliseconds, or None. Accepts numbers
+    and '62 ms' strings; anything unparseable stays None."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value))
+    match = _HRV_MS_RE.search(str(value))
+    if match:
+        return int(round(float(match.group(1))))
+    try:
+        return int(round(float(str(value).strip())))
+    except (TypeError, ValueError):
+        return None
+
+
+def _hrv_range_from(d):
+    """(low_ms, high_ms) for a record's normal range, or (None, None).
+
+    Accepts a nested dict ({low, high} / {min, max}), a '45-78 ms'
+    string, or flat rangeLow/rangeHigh fields on the record itself."""
+    raw = _first(d, ("normalRange", "normal_range", "range", "baselineRange"))
+    low = high = None
+    if isinstance(raw, dict):
+        low = _hrv_ms(_first(raw, ("low", "min", "minimum", "from")))
+        high = _hrv_ms(_first(raw, ("high", "max", "maximum", "to")))
+    elif isinstance(raw, str):
+        match = _HRV_RANGE_RE.search(raw)
+        if match:
+            low = int(round(float(match.group(1))))
+            high = int(round(float(match.group(2))))
+    if low is None:
+        low = _hrv_ms(_first(d, ("rangeLow", "range_low", "minHrv",
+                                 "min_hrv", "rangeMin")))
+    if high is None:
+        high = _hrv_ms(_first(d, ("rangeHigh", "range_high", "maxHrv",
+                                  "max_hrv", "rangeMax")))
+    return low, high
+
+
+def _hrv_from_dict(d):
+    """One HRV record dict to our shape. Field names are guesses from
+    the usual COROS vocabulary - the Tool Guide publishes no result
+    shape for querySleepHrv - so anything missing stays None. A row
+    needs a date and at least an HRV value to be kept."""
+    if not isinstance(d, dict):
+        return None
+    hrv_date = _sleep_date(_first(d, ("date", "sleepDate", "day", "startDate")))
+    if hrv_date is None:
+        return None
+    hrv = _hrv_ms(_first(d, ("avgHrv", "averageHrv", "hrv", "hrvMs",
+                             "dailyHrv", "avg_hrv", "value")))
+    if hrv is None:
+        return None
+    baseline = _hrv_ms(_first(d, ("baseline", "baselineHrv",
+                                  "baseline_hrv", "normalHrv")))
+    low, high = _hrv_range_from(d)
+    evaluation = _first(d, ("evaluation", "assessment", "status", "level"))
+    if evaluation is not None:
+        evaluation = str(evaluation).strip() or None
+    return {
+        "date": hrv_date,
+        "hrv_ms": hrv,
+        "baseline_ms": baseline,
+        "range_low_ms": low,
+        "range_high_ms": high,
+        "evaluation": evaluation,
+    }
+
+
+def _hrv_from_text(text):
+    """Text summary to HRV dicts: one block per day dated by wake-up
+    day (same shape as the sleep overview), with lines like
+    'Average HRV: 62 ms', 'Normal Range: 45-78 ms', and
+    'Evaluation: Within normal range'. Blocks with no HRV reading
+    are dropped."""
+    out = []
+    current = None
+
+    def flush():
+        nonlocal current
+        if current is not None and current["hrv_ms"] is not None:
+            out.append(current)
+        current = None
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        date_m = _SLEEP_OVERVIEW_DATE_RE.match(line)
+        if date_m:
+            flush()
+            current = {"date": f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}",
+                       "hrv_ms": None, "baseline_ms": None,
+                       "range_low_ms": None, "range_high_ms": None,
+                       "evaluation": None}
+            continue
+        if current is None:
+            continue
+        low = line.lower()
+        if low.startswith("evaluation:") or low.startswith("assessment:"):
+            current["evaluation"] = line.split(":", 1)[1].strip() or None
+        elif "baseline" in low:
+            value = _hrv_ms(line)
+            if value is not None:
+                current["baseline_ms"] = value
+        elif "normal range" in low or "range" in low:
+            match = _HRV_RANGE_RE.search(line)
+            if match:
+                current["range_low_ms"] = int(round(float(match.group(1))))
+                current["range_high_ms"] = int(round(float(match.group(2))))
+        elif "hrv" in low:
+            value = _hrv_ms(line)
+            if value is not None and current["hrv_ms"] is None:
+                current["hrv_ms"] = value
+    flush()
+    return out
+
+
+def _dedupe_hrv(rows):
+    """One row per date (first wins), oldest first."""
+    seen = {}
+    for row in rows:
+        seen.setdefault(row["date"], row)
+    return [seen[d] for d in sorted(seen)]
+
+
+def parse_hrv_data(result):
+    """Parse a querySleepHrv tools/call result into HRV dicts.
+
+    COROS publishes no result shape for this tool, so this is
+    defensive in the same way as parse_sleep_data: structuredContent
+    first, JSON text next, a line-based text summary last. The text
+    path parses day blocks dated by wake-up day with an HRV reading
+    in ms, a normal range, and COROS's evaluation. A miss here shows
+    up as an empty list, never a crash - and never a fabricated
+    number: rows only exist when COROS returned a reading.
+    """
+    structured = _structured(result)
+    rows = [_hrv_from_dict(d) for d in _find_records(structured)]
+    rows = [r for r in rows if r]
+    if not rows and isinstance(structured, dict):
+        one = _hrv_from_dict(structured)
+        if one:
+            rows = [one]
+    if rows:
+        return _dedupe_hrv(rows)
+
+    text = _text_blocks(result)
+    if text.strip():
+        try:
+            parsed = json.loads(text)
+            rows = [_hrv_from_dict(d) for d in _find_records(parsed)]
+            rows = [r for r in rows if r]
+            if rows:
+                return _dedupe_hrv(rows)
+        except (ValueError, TypeError):
+            pass
+        rows = _hrv_from_text(text)
+        if rows:
+            return _dedupe_hrv(rows)
+    return []
+
+
 def _parse_clock(value):
     """A '4:42' or '1:44:56' clock reading to seconds. Numbers pass
     through as seconds; anything unparseable stays None."""
@@ -837,6 +1006,24 @@ class CorosMcpClient:
         if end_date:
             args["endDate"] = end_date
         return parse_sleep_data(self.call_tool("querySleepOverview", args))
+
+    def query_hrv_data(self, start_date=None, end_date=None, days=7):
+        """Nightly HRV in a date window (dates as 'yyyyMMdd').
+
+        Calls querySleepHrv: daily average HRV in ms, the normal
+        range, and COROS's evaluation. The tool caps a recent-days
+        query at 7 days, so callers pass explicit dates in 7-day
+        chunks (the sync already chunks that way). When no dates are
+        given, `days` (default 7) is passed through.
+        """
+        args = {}
+        if start_date:
+            args["startDate"] = start_date
+        if end_date:
+            args["endDate"] = end_date
+        if not start_date and not end_date:
+            args["days"] = days
+        return parse_hrv_data(self.call_tool("querySleepHrv", args))
 
     def download_fit_files(self, start_date=None, end_date=None,
                            label_id=None, sport_type=None, limit=5):

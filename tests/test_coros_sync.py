@@ -372,7 +372,7 @@ def test_sync_imports_mocked_fit_activity(client):
                            "date": "2026-11-27"}])
     summary = sync_recent_activities(user_id, client_factory=lambda token: fake,
                                      today=date(2026, 11, 27))
-    assert summary == {"imported": 1, "skipped": 0, "failed": 0, "errors": [], "sleep_nights": 0, "sleep_errors": [], "fitness_errors": []}
+    assert summary == {"imported": 1, "skipped": 0, "failed": 0, "errors": [], "sleep_nights": 0, "sleep_errors": [], "hrv_nights": 0, "hrv_errors": [], "fitness_errors": []}
     # The download went by labelId, not by date range.
     assert fake.download_calls == [("123", 100)]
     acts = db.get_all_activities()
@@ -427,7 +427,7 @@ def test_sync_garbage_fit_counts_as_failed(client):
         downloads={"bad": {"data": b"not a fit file", "url": None}})
     summary = sync_recent_activities(user_id, client_factory=lambda t: fake,
                                      today=date(2026, 11, 27))
-    assert summary == {"imported": 0, "skipped": 0, "failed": 1, "errors": [], "sleep_nights": 0, "sleep_errors": [], "fitness_errors": []}
+    assert summary == {"imported": 0, "skipped": 0, "failed": 1, "errors": [], "sleep_nights": 0, "sleep_errors": [], "hrv_nights": 0, "hrv_errors": [], "fitness_errors": []}
     assert db.get_all_activities() == []
 
 def test_sync_requires_connection(client):
@@ -645,7 +645,7 @@ def test_sync_lists_in_seven_day_chunks(client):
     fake = FakeMcpClient([])
     summary = sync_recent_activities(user_id, client_factory=lambda t: fake,
                                      today=date(2026, 11, 27))
-    assert summary == {"imported": 0, "skipped": 0, "failed": 0, "errors": [], "sleep_nights": 0, "sleep_errors": [], "fitness_errors": []}
+    assert summary == {"imported": 0, "skipped": 0, "failed": 0, "errors": [], "sleep_nights": 0, "sleep_errors": [], "hrv_nights": 0, "hrv_errors": [], "fitness_errors": []}
     assert fake.list_calls == [
         ("20261028", "20261103", 20),
         ("20261104", "20261110", 20),

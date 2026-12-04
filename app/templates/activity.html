@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Run — {{ activity.start_time[:10] if activity.start_time else '—' }}</h1>
+{% if activity.is_pr %}<p class="good"><strong>Personal record</strong> — your fastest {{ activity.pr_label }}.</p>{% endif %}
 <p><a href="/activities">← All activities</a> · <a href="/">Dashboard</a> · <a href="/activities/{{ activity.id }}/share-image">Share image</a> · <a href="/activities/{{ activity.id }}/share-image?style=transparent">Share image (transparent)</a></p>
 
 <div class="stats">

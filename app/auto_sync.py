@@ -145,6 +145,13 @@ def run_auto_sync_all(now=None, client_factory=None, http_client=None):
                                           "summary": None,
                                           "error": str(exc)}
             continue
+        # A push nudge when runs actually arrived - silent when
+        # nothing was new, and never allowed to break the sync.
+        # Imported lazily like db and coros_sync above: this module's
+        # top level stays stdlib-only so the trigger starts fast.
+        if summary.get("imported"):
+            from app.push import notify_sync_imported
+            notify_sync_imported(user_id, summary["imported"])
         if summary.get("errors"):
             error = summary["errors"][0]
             db.record_auto_sync_attempt(user_id, now.isoformat(), error)

@@ -1063,6 +1063,70 @@ def sleep_summary(rows):
         "avg_score_band": score_band(avg_score),
     }
 
+
+def hrv_trend(rows):
+    """Summarize nightly HRV rows for the dashboard card.
+
+    Returns the last night, the 7-day and 30-day averages (over the
+    nights COROS actually reported - a missing night is a gap, not a
+    zero), the last night against its COROS baseline, a trend
+    direction, and the per-night series for the 7-day and 30-day
+    chart views. HRV is a watch measurement in ms: nothing here feeds
+    load, fitness, or fatigue math, by design - same as sleep.
+
+    Direction compares the 7-day average with the 30-day average:
+    up when 5% or more above, down when 5% or more below, flat
+    otherwise. A single night cannot show a direction (there is no
+    30-day average to compare with), so direction is None then.
+    """
+    empty = {"has_data": False, "last": None, "last_ms": None,
+             "last_date": None, "evaluation": None,
+             "avg_7d": None, "avg_30d": None,
+             "nights_7d": 0, "nights_30d": 0,
+             "baseline_ms": None, "vs_baseline_pct": None,
+             "direction": None, "series_7d": [], "series_30d": []}
+    values = [r for r in rows if r.get("hrv_ms") is not None]
+    if not values:
+        return empty
+    ordered = sorted(values, key=lambda r: r["date"])
+    last = ordered[-1]
+    week = ordered[-7:]
+    month = ordered[-30:]
+    avg_7d = round(sum(r["hrv_ms"] for r in week) / len(week))
+    avg_30d = round(sum(r["hrv_ms"] for r in month) / len(month))
+    baseline = last.get("baseline_ms")
+    vs_baseline = None
+    if baseline:
+        vs_baseline = round((last["hrv_ms"] - baseline) / baseline * 100)
+    direction = None
+    if len(month) >= 2 and avg_30d:
+        pct = (avg_7d - avg_30d) / avg_30d * 100
+        if pct >= 5:
+            direction = "up"
+        elif pct <= -5:
+            direction = "down"
+        else:
+            direction = "flat"
+    return {
+        "has_data": True,
+        "last": last,
+        "last_ms": last["hrv_ms"],
+        "last_date": last["date"],
+        "evaluation": last.get("evaluation"),
+        "avg_7d": avg_7d,
+        "avg_30d": avg_30d,
+        "nights_7d": len(week),
+        "nights_30d": len(month),
+        "baseline_ms": baseline,
+        "vs_baseline_pct": vs_baseline,
+        "direction": direction,
+        "series_7d": [{"date": r["date"], "hrv_ms": r["hrv_ms"]}
+                      for r in week],
+        "series_30d": [{"date": r["date"], "hrv_ms": r["hrv_ms"]}
+                       for r in month],
+    }
+
+
 def format_duration(seconds):
     """Seconds as '4:23:40' (h:mm:ss) or '22:36' (m:ss) under an hour;
     None stays None."""
@@ -1074,6 +1138,94 @@ def format_duration(seconds):
     if hours:
         return f"{hours}:{minutes:02d}:{secs:02d}"
     return f"{minutes}:{secs:02d}"
+
+
+# Personal records (PRs): the fastest time per standard race distance.
+# The distance set is the standard road distances plus every distance
+# the seeded race directory offers (CMAR, Leadville, Mammoth 200,
+# Potawatomi, Kettle Moraine, Frozen Gnome). A PR only exists for a
+# distance the user has actually completed at one of these distances;
+# a training run at an in-between distance (say 33 km) holds no PR,
+# or every run would be a record at its own distance.
+PR_DISTANCES_KM = {
+    5.0: "5K",
+    10.0: "10K",
+    21.1: "Half marathon",
+    42.2: "Marathon",
+    48.3: "30 mi",
+    50.0: "50K",
+    61.2: "38 mi",
+    80.5: "50 mi",
+    100.0: "100K",
+    160.9: "100 mi",
+    241.4: "150 mi",
+    321.9: "200 mi",
+    351.0: "351K",
+}
+
+# How close a watch file must be to count as a standard distance.
+# GPS and course measurement never land exactly on the number (a
+# 50.4 km file is a 50K, a 10.2 km file is a 10K), so an activity
+# matches the nearest standard distance when it is within the
+# larger of 0.5 km or 2% of that distance: 0.5 km for a 10K, 1 km
+# for a 50K, about 3.2 km for a 100-miler. Two standards never both
+# match the same file closely enough to matter (the closest pair,
+# 30 mi and 50K, are 1.7 km apart); the nearest one wins.
+PR_MIN_TOLERANCE_KM = 0.5
+PR_TOLERANCE_PCT = 0.02
+
+
+def pr_distance_for(distance_km):
+    """The standard race distance an activity counts for, or None.
+    The nearest standard distance within tolerance wins; anything
+    further out (a 33 km training run, a 52 km long run) is not a
+    race distance and never holds a PR."""
+    if not distance_km:
+        return None
+    best = None
+    best_gap = None
+    for standard_km in PR_DISTANCES_KM:
+        tolerance = max(PR_MIN_TOLERANCE_KM,
+                        standard_km * PR_TOLERANCE_PCT)
+        gap = abs(distance_km - standard_km)
+        if gap <= tolerance and (best_gap is None or gap < best_gap):
+            best = standard_km
+            best_gap = gap
+    return best
+
+
+def personal_records(activities):
+    """One record per standard distance the user has actually run:
+    the fastest time, the run that set it, and its date. Runs are
+    read oldest first and a later run only takes the record by
+    beating it - an exact tie keeps the earlier run, so the first
+    run at a distance is its PR until something faster comes along.
+    Runs with no duration, no distance, or no standard-distance
+    match are skipped. Sorted shortest distance first."""
+    best = {}
+    ordered = sorted(activities,
+                     key=lambda a: (a.get("start_time") or "",
+                                    a.get("id") or 0))
+    for a in ordered:
+        distance_km = a.get("distance_km")
+        duration_s = a.get("duration_s")
+        if not distance_km or not duration_s:
+            continue
+        standard_km = pr_distance_for(distance_km)
+        if standard_km is None:
+            continue
+        current = best.get(standard_km)
+        if current is None or duration_s < current["duration_s"]:
+            best[standard_km] = {
+                "distance_km": standard_km,
+                "label": PR_DISTANCES_KM[standard_km],
+                "duration_s": duration_s,
+                "duration_display": format_duration(duration_s),
+                "activity_id": a.get("id"),
+                "date": (a.get("start_time") or "")[:10] or None,
+                "actual_km": distance_km,
+            }
+    return [best[km] for km in sorted(best)]
 
 
 def predict_50k(fitness):

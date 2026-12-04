@@ -1,16 +1,187 @@
 {% extends "base.html" %}
 {% block content %}
+<div class="share-row">
 <h1>Share image</h1>
+{# The share button opens the native share sheet on phones (Web
+   Share API), where Instagram and Snapchat appear as options, and
+   falls back to the in-page sheet below on browsers without it.
+   It is an icon button on purpose: sharing is a tap target, not
+   a text link. data-png-url is the PNG this page shows, so the
+   shared file always matches the card on screen; data-share-url
+   is this page's URL, which is what Copy Link copies. #}
+<button type="button" id="share-btn" class="icon-btn" aria-label="Share" title="Share" data-png-url="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}" data-file-name="tsukiyo-run-{{ activity.id }}{% if template != 'route' %}-{{ template }}{% endif %}{% if style == 'transparent' %}-transparent{% endif %}.png" data-share-url="{{ request.url }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg></button>
+</div>
 {# The PNG is rendered as an <img> here on purpose: on a phone,
    long-pressing a rendered image is what iOS offers "Save to
    Photos" on, where a bare link to the PNG only offers copy or
-   save-as-file. The Download PNG link serves the same file with
-   Content-Disposition: attachment, so it lands with a real name
-   on a computer. Picking a template reloads this page with the
-   template in the query string, so the image and the download
-   link always show the same card. #}
-<p class="muted">On iPhone: long-press the image, then tap Save to Photos. On a computer: use Download PNG.</p>
+   save-as-file. The Save option in the share sheet serves the
+   same file with Content-Disposition: attachment, so it lands
+   with a real name on a computer. Picking a template reloads
+   this page with the template in the query string, so the image
+   and the Save button always show the same card. #}
+<p class="muted">On iPhone: long-press the image, then tap Save to Photos. Or tap the share button above for Save, Copy Link, and more.</p>
 <p>Template: {% if template == 'route' %}<strong>Route</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=route&amp;style={{ style }}">Route</a>{% endif %} · {% if template == 'stats' %}<strong>Stats</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=stats&amp;style={{ style }}">Stats</a>{% endif %} · {% if template == 'minimal' %}<strong>Minimal</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=minimal&amp;style={{ style }}">Minimal</a>{% endif %}</p>
 <p><img src="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}" alt="Share image for your run" style="max-width:100%; height:auto; border:1px solid #2A2A2A; border-radius:8px;"></p>
-<p><a href="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}&amp;download=1">Download PNG</a> · {% if style == 'transparent' %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}">Dark version</a>{% else %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}&amp;style=transparent">Transparent version</a>{% endif %} · <a href="/activities/{{ activity.id }}">Back to activity</a></p>
+<p>{% if style == 'transparent' %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}">Dark version</a>{% else %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}&amp;style=transparent">Transparent version</a>{% endif %} · <a href="/activities/{{ activity.id }}">Back to activity</a></p>
+{# The fallback share sheet: only opened by JS, and only when the
+   Web Share API is missing or the native share fails. Save is a
+   plain download link; the rest are buttons the script below
+   wires up. Instagram Stories and Snapchat cannot receive an
+   image from the web directly, so on browsers without Web Share
+   those two copy the image and tell the runner to paste it in
+   the app - on phones the native sheet handles them instead. #}
+<div id="share-backdrop" class="share-backdrop" hidden></div>
+<section id="share-sheet" class="share-sheet" role="dialog" aria-modal="true" aria-label="Share options" hidden>
+  <div class="share-sheet-head">
+    <strong>Share</strong>
+    <button type="button" id="share-close" class="share-close" aria-label="Close share options">&times;</button>
+  </div>
+  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}&amp;download=1" download>Save</a>
+  <button type="button" id="share-copy-link" class="share-option">Copy Link</button>
+  <button type="button" id="share-copy-image" class="share-option">Copy to Clipboard</button>
+  <button type="button" id="share-instagram" class="share-option">Instagram Stories</button>
+  <button type="button" id="share-snapchat" class="share-option">Snapchat</button>
+  <p id="share-status" class="ajax-msg muted" role="status"></p>
+</section>
+<script>
+// Share sheet: on phones the Web Share API opens the native sheet
+// (Instagram and Snapchat show up there when the apps are
+// installed), so one tap shares the image straight to a story.
+// Browsers without Web Share get the in-page sheet instead: Save
+// downloads the PNG, Copy Link copies this page's URL, Copy to
+// Clipboard copies the image itself, and Instagram Stories /
+// Snapchat copy the image with a note to paste it in the app -
+// the web cannot hand an image to those apps directly.
+(function () {
+  var btn = document.getElementById('share-btn');
+  var sheet = document.getElementById('share-sheet');
+  var backdrop = document.getElementById('share-backdrop');
+  var statusEl = document.getElementById('share-status');
+  if (!btn || !sheet) return;
+
+  var pngUrl = btn.getAttribute('data-png-url');
+  var fileName = btn.getAttribute('data-file-name');
+  var shareUrl = btn.getAttribute('data-share-url');
+
+  function setStatus(text, ok) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = 'ajax-msg ' + (ok ? 'good' : 'flag');
+  }
+
+  function openSheet() {
+    sheet.hidden = false;
+    backdrop.hidden = false;
+  }
+
+  function closeSheet() {
+    sheet.hidden = true;
+    backdrop.hidden = true;
+  }
+
+  async function fetchPngBlob() {
+    var res = await fetch(pngUrl, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('PNG fetch failed');
+    return await res.blob();
+  }
+
+  async function copyImageBlob(blob) {
+    if (!navigator.clipboard || !window.ClipboardItem) {
+      throw new Error('no-clipboard-image');
+    }
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'image/png': blob })
+    ]);
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
+
+  async function shareNative() {
+    // No Web Share at all: the in-page sheet is the share UI.
+    if (!navigator.share) { openSheet(); return; }
+    try {
+      var blob = await fetchPngBlob();
+      var file = new File([blob], fileName, { type: 'image/png' });
+      if (window.navigator.canShare
+          && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Tsukiyo run' });
+        return;
+      }
+      // Files cannot be shared here: share the link instead, and
+      // the native sheet still offers Instagram and Snapchat.
+      await navigator.share({ title: 'Tsukiyo run', url: shareUrl });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return; // user cancelled
+      openSheet(); // native share failed - offer the explicit options
+    }
+  }
+
+  btn.addEventListener('click', shareNative);
+  document.getElementById('share-close').addEventListener('click', closeSheet);
+  backdrop.addEventListener('click', closeSheet);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !sheet.hidden) closeSheet();
+  });
+
+  // Save is a plain download link; just close the sheet on tap.
+  document.getElementById('share-save').addEventListener('click', function () {
+    closeSheet();
+    setStatus('Saving...', true);
+  });
+
+  document.getElementById('share-copy-link').addEventListener('click', async function () {
+    try {
+      await copyText(shareUrl);
+      setStatus('Link copied.', true);
+    } catch (err) {
+      setStatus('Could not copy the link - copy it from the address bar.', false);
+    }
+  });
+
+  document.getElementById('share-copy-image').addEventListener('click', async function () {
+    try {
+      await copyImageBlob(await fetchPngBlob());
+      setStatus('Image copied.', true);
+    } catch (err) {
+      if (err && err.message === 'no-clipboard-image') {
+        setStatus('This browser cannot copy images - use Save instead.', false);
+      } else {
+        setStatus('Could not copy the image - try Save instead.', false);
+      }
+    }
+  });
+
+  function copyImageForApp(appName) {
+    return async function () {
+      try {
+        await copyImageBlob(await fetchPngBlob());
+        setStatus('Image copied - open ' + appName + ' and paste it into your story.', true);
+      } catch (err) {
+        if (err && err.message === 'no-clipboard-image') {
+          setStatus('This browser cannot copy images - use Save, then share it from Photos.', false);
+        } else {
+          setStatus('Could not copy the image - try Save instead.', false);
+        }
+      }
+    };
+  }
+
+  document.getElementById('share-instagram').addEventListener('click', copyImageForApp('Instagram'));
+  document.getElementById('share-snapchat').addEventListener('click', copyImageForApp('Snapchat'));
+})();
+</script>
 {% endblock %}

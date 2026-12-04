@@ -186,6 +186,11 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     is optional: when the client has it, the same sync also pulls the
     user's sleep nights for the window (a sleep failure never fails
     the activity sync - it is recorded in summary["sleep_errors"]).
+    query_hrv_data is likewise optional: when the client has it, the
+    sync also pulls nightly HRV for the window in the same 7-day
+    chunks (querySleepHrv caps at 7 days per call) and stores it
+    (an HRV failure is recorded in summary["hrv_errors"] and never
+    fails the activity sync).
     query_fitness_assessment is likewise optional: when the client
     has it, the sync also pulls the COROS fitness assessment and
     stores the flat 50K prediction (a fitness failure is recorded
@@ -213,7 +218,8 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     client = client_factory(access_token)
 
     summary = {"imported": 0, "skipped": 0, "failed": 0, "errors": [],
-               "sleep_nights": 0, "sleep_errors": [], "fitness_errors": []}
+               "sleep_nights": 0, "sleep_errors": [], "hrv_nights": 0,
+               "hrv_errors": [], "fitness_errors": []}
     start, end = _sync_window(connection, today, days=days)
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     downloads = 0
@@ -293,6 +299,7 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 if outcome == "imported":
                     existing.add(filename)
         _sync_sleep(client, user_id, start, end, summary)
+        _sync_hrv(client, user_id, start, end, summary)
         _sync_fitness(client, user_id, summary)
     finally:
         close = getattr(client, "close", None)
@@ -330,6 +337,32 @@ def _sync_sleep(client, user_id, start, end, summary):
         summary["sleep_nights"] = len({n["date"] for n in nights})
 
 
+def _sync_hrv(client, user_id, start, end, summary):
+    """Pull nightly HRV for the sync window and store it.
+
+    Same shape as _sync_sleep: an HRV failure is recorded, never
+    raised, and a client without query_hrv_data (older fakes)
+    simply skips HRV. querySleepHrv caps at 7 days per call, so the
+    window is fetched in the same 7-day chunks as sleep.
+    """
+    fetch = getattr(client, "query_hrv_data", None)
+    if fetch is None:
+        return
+    rows = []
+    for chunk_start, chunk_end in _chunks(start, end):
+        try:
+            rows.extend(fetch(
+                start_date=chunk_start.strftime("%Y%m%d"),
+                end_date=chunk_end.strftime("%Y%m%d"),
+            ))
+        except CorosMcpError as exc:
+            summary["hrv_errors"].append(str(exc))
+            return
+    if rows:
+        db.upsert_hrv(user_id, rows)
+        summary["hrv_nights"] = len({r["date"] for r in rows})
+
+
 def _sync_fitness(client, user_id, summary):
     """Pull the COROS fitness assessment and store the flat 50K
     prediction with it.
@@ -365,6 +398,9 @@ def sync_summary_text(summary):
     if summary.get("sleep_nights"):
         nights = summary["sleep_nights"]
         parts.append(f"{nights} night{'s' if nights != 1 else ''} of sleep")
+    if summary.get("hrv_nights"):
+        nights = summary["hrv_nights"]
+        parts.append(f"HRV for {nights} night{'s' if nights != 1 else ''}")
     if not parts:
         return "COROS sync: nothing new since your last sync."
     text = "COROS sync: " + ", ".join(parts) + "."
@@ -372,6 +408,8 @@ def sync_summary_text(summary):
         text += " " + summary["errors"][0]
     if summary.get("sleep_errors"):
         text += " Sleep sync failed: " + summary["sleep_errors"][0]
+    if summary.get("hrv_errors"):
+        text += " HRV sync failed: " + summary["hrv_errors"][0]
     if summary.get("fitness_errors"):
         text += " Fitness sync failed: " + summary["fitness_errors"][0]
     return text
