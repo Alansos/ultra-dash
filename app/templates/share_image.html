@@ -1,16 +1,19 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="share-row">
 <h1>Share image</h1>
-{# The share button opens the native share sheet on phones (Web
-   Share API), where Instagram and Snapchat appear as options, and
-   falls back to the in-page sheet below on browsers without it.
-   It is an icon button on purpose: sharing is a tap target, not
-   a text link. data-png-url is the PNG this page shows, so the
-   shared file always matches the card on screen; data-share-url
-   is this page's URL, which is what Copy Link copies. #}
-<button type="button" id="share-btn" class="icon-btn" aria-label="Share" title="Share" data-png-url="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}" data-file-name="tsukiyo-run-{{ activity.id }}{% if template != 'route' %}-{{ template }}{% endif %}{% if style == 'transparent' %}-transparent{% endif %}.png" data-share-url="{{ request.url }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg></button>
-</div>
+{# The Share button is a full-width labeled button under the card,
+   not a small icon tucked in a corner: sharing is the point of
+   this page, so the tap target is big and obvious. Tapping it
+   ALWAYS opens the in-page sheet below first, on every device,
+   so the runner always sees the same five options (Save, Copy
+   Link, Copy to Clipboard, Instagram Stories, Snapchat) plus a
+   More options row for the system sheet. The old behavior jumped
+   straight to navigator.share on phones, which in the installed
+   PWA fell back to a URL share - and iOS offers no Instagram or
+   Snapchat for a URL share, so Alan never saw those options.
+   data-png-url is the PNG this page shows, so the shared file
+   always matches the card on screen; data-share-url is this
+   page's URL, which is what Copy Link copies. #}
 {# The PNG is rendered as an <img> here on purpose: on a phone,
    long-pressing a rendered image is what iOS offers "Save to
    Photos" on, where a bare link to the PNG only offers copy or
@@ -19,35 +22,45 @@
    with a real name on a computer. Picking a template reloads
    this page with the template in the query string, so the image
    and the Save button always show the same card. #}
-<p class="muted">On iPhone: long-press the image, then tap Save to Photos. Or tap the share button above for Save, Copy Link, and more.</p>
+<p class="muted">On iPhone: long-press the image, then tap Save to Photos. Or tap Share below the image for Save, Copy Link, and more.</p>
 <p>Template: {% if template == 'route' %}<strong>Route</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=route&amp;style={{ style }}">Route</a>{% endif %} · {% if template == 'stats' %}<strong>Stats</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=stats&amp;style={{ style }}">Stats</a>{% endif %} · {% if template == 'minimal' %}<strong>Minimal</strong>{% else %}<a href="/activities/{{ activity.id }}/share-image?template=minimal&amp;style={{ style }}">Minimal</a>{% endif %}</p>
 <p><img src="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}" alt="Share image for your run" style="max-width:100%; height:auto; border:1px solid #2A2A2A; border-radius:8px;"></p>
+<p class="share-cta-wrap"><button type="button" id="share-btn" class="share-cta" aria-label="Share" data-png-url="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}" data-file-name="tsukiyo-run-{{ activity.id }}{% if template != 'route' %}-{{ template }}{% endif %}{% if style == 'transparent' %}-transparent{% endif %}.png" data-share-url="{{ request.url }}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg>Share</button></p>
 <p>{% if style == 'transparent' %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}">Dark version</a>{% else %}<a href="/activities/{{ activity.id }}/share-image?template={{ template }}&amp;style=transparent">Transparent version</a>{% endif %} · <a href="/activities/{{ activity.id }}">Back to activity</a></p>
-{# The fallback share sheet: only opened by JS, and only when the
-   Web Share API is missing or the native share fails. Save is a
-   plain download link; the rest are buttons the script below
+{# The in-page share sheet: opened by the Share button on every
+   device, every time - never skipped for the native sheet. Save
+   is a plain download link; the rest are buttons the script below
    wires up. Instagram Stories and Snapchat cannot receive an
-   image from the web directly, so on browsers without Web Share
-   those two copy the image and tell the runner to paste it in
-   the app - on phones the native sheet handles them instead. #}
+   image from the web directly, so those two copy the image and
+   tell the runner to paste it in the app. More options opens the
+   system share sheet (Web Share API) for anything else; it is
+   hidden by JS when the browser has no Web Share at all, and a
+   failed system share just shows a status message - the sheet
+   itself never breaks. #}
 <div id="share-backdrop" class="share-backdrop" hidden></div>
 <section id="share-sheet" class="share-sheet" role="dialog" aria-modal="true" aria-label="Share options" hidden>
+  <div class="share-grab" aria-hidden="true"></div>
   <div class="share-sheet-head">
     <strong>Share</strong>
     <button type="button" id="share-close" class="share-close" aria-label="Close share options">&times;</button>
   </div>
-  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}&amp;download=1" download>Save</a>
-  <button type="button" id="share-copy-link" class="share-option">Copy Link</button>
-  <button type="button" id="share-copy-image" class="share-option">Copy to Clipboard</button>
-  <button type="button" id="share-instagram" class="share-option">Instagram Stories</button>
-  <button type="button" id="share-snapchat" class="share-option">Snapchat</button>
+  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template }}&amp;style={{ style }}&amp;download=1" download><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label">Save</span><span class="share-option-sub">Download the PNG</span></span></a>
+  <button type="button" id="share-copy-link" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11.5 5.5"/><path d="M14 10a5 5 0 0 0-7.07 0L4.1 12.83a5 5 0 0 0 7.07 7.07L12.5 18.5"/></svg><span class="share-option-text"><span class="share-option-label">Copy Link</span><span class="share-option-sub">Copy the link to this image</span></span></button>
+  <button type="button" id="share-copy-image" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span class="share-option-text"><span class="share-option-label">Copy to Clipboard</span><span class="share-option-sub">Copy the image itself</span></span></button>
+  <button type="button" id="share-instagram" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"/></svg><span class="share-option-text"><span class="share-option-label">Instagram Stories</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
+  <button type="button" id="share-snapchat" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="share-option-text"><span class="share-option-label">Snapchat</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
+  <div class="share-divider" aria-hidden="true"></div>
+  <button type="button" id="share-more" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg><span class="share-option-text"><span class="share-option-label">More options</span><span class="share-option-sub">System share sheet</span></span></button>
   <p id="share-status" class="ajax-msg muted" role="status"></p>
 </section>
 <script>
-// Share sheet: on phones the Web Share API opens the native sheet
-// (Instagram and Snapchat show up there when the apps are
-// installed), so one tap shares the image straight to a story.
-// Browsers without Web Share get the in-page sheet instead: Save
+// Share sheet: the Share button ALWAYS opens the in-page sheet
+// first, on every device, so the runner always sees the same
+// five options plus More options. The native system sheet is
+// only reached from the More options row inside the sheet - the
+// old behavior jumped straight to navigator.share on phones,
+// which in the installed PWA fell back to a URL share, and iOS
+// offers no Instagram or Snapchat for a URL share. Save
 // downloads the PNG, Copy Link copies this page's URL, Copy to
 // Clipboard copies the image itself, and Instagram Stories /
 // Snapchat copy the image with a note to paste it in the app -
@@ -110,27 +123,35 @@
     document.body.removeChild(ta);
   }
 
-  async function shareNative() {
-    // No Web Share at all: the in-page sheet is the share UI.
-    if (!navigator.share) { openSheet(); return; }
-    try {
-      var blob = await fetchPngBlob();
-      var file = new File([blob], fileName, { type: 'image/png' });
-      if (window.navigator.canShare
-          && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Tsukiyo run' });
-        return;
+  // System share, only from the More options row inside the
+  // sheet. Files when the browser can share them, else the URL.
+  // A missing or failed system share never breaks the sheet: the
+  // row stays hidden when Web Share is absent, and a failure
+  // just shows a status message with the sheet still open.
+  var moreBtn = document.getElementById('share-more');
+  if (moreBtn) {
+    if (!navigator.share) { moreBtn.hidden = true; }
+    moreBtn.addEventListener('click', async function () {
+      try {
+        var blob = await fetchPngBlob();
+        var file = new File([blob], fileName, { type: 'image/png' });
+        if (window.navigator.canShare
+            && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Tsukiyo run' });
+        } else {
+          await navigator.share({ title: 'Tsukiyo run', url: shareUrl });
+        }
+        closeSheet();
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // user cancelled
+        setStatus('System share is not available here - use the options above.', false);
       }
-      // Files cannot be shared here: share the link instead, and
-      // the native sheet still offers Instagram and Snapchat.
-      await navigator.share({ title: 'Tsukiyo run', url: shareUrl });
-    } catch (err) {
-      if (err && err.name === 'AbortError') return; // user cancelled
-      openSheet(); // native share failed - offer the explicit options
-    }
+    });
   }
 
-  btn.addEventListener('click', shareNative);
+  // The Share button opens the in-page sheet, always - never the
+  // native sheet directly.
+  btn.addEventListener('click', openSheet);
   document.getElementById('share-close').addEventListener('click', closeSheet);
   backdrop.addEventListener('click', closeSheet);
   document.addEventListener('keydown', function (e) {

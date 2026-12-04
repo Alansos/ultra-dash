@@ -170,10 +170,11 @@
   <section class="card span-12">
     <div class="label"><span>Recent activities</span><span class="tag"><a href="/activities">View all &rarr;</a></span></div>
     {% if activities %}
-    <table>
-      <tr><th>Date</th><th>Distance</th><th>Time</th><th>Elev gain</th><th>NGP</th><th>rTSS</th></tr>
+    {% set month_short = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
+    <table class="recent-activities">
+      <tr><th>Date</th><th>Distance</th><th>Time</th><th class="col-mobile-hide">Elev gain</th><th>NGP</th><th class="col-mobile-hide">rTSS</th></tr>
       {% for a in activities %}
-      <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a>{% if a.is_pr %} <span class="good">PR</span>{% endif %}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td>{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td>{{ a.rtss_display }}</td></tr>
+      <tr><td><a href="/activities/{{ a.id }}"><span class="date-full">{{ a.start_time[:10] if a.start_time else '—' }}</span><span class="date-short">{% if a.start_time %}{{ month_short[a.start_time[5:7]] }} {{ a.start_time[8:10] | int }}{% else %}—{% endif %}</span></a>{% if a.is_pr %} <span class="good">PR</span>{% endif %}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td class="col-mobile-hide">{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td class="col-mobile-hide">{{ a.rtss_display }}</td></tr>
       {% endfor %}
     </table>
     <p class="muted">NGP is your pace adjusted for hills — your flat-ground pace. rTSS is how hard the run was for you, relative to your threshold pace — higher means a bigger dose.</p>
@@ -217,15 +218,18 @@ if (document.getElementById('hrvChart')) {
 }
 
 if (pmcSeries.length) {
+  // On a phone 90 daily points smoosh into a blob of overlapping markers,
+  // so hide the markers and thin the x-axis labels; desktop keeps the dots.
+  var isMobileChart = window.matchMedia('(max-width: 640px)').matches;
   new Chart(document.getElementById('pmcChart'), {
     type: 'line',
     data: { labels: pmcSeries.map(p => p.date),
       datasets: [
-        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#A8C7FA', tension: 0.2 },
-        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#8995A5', borderDash: [5, 5], tension: 0.2 },
+        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#A8C7FA', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 },
+        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#8995A5', borderDash: [5, 5], tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 },
       ] },
     options: { plugins: { legend: { labels: { color: '#8995A5' } } },
-      scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: 8 } }, y: { ticks: { color: '#8995A5' } } } }
+      scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8995A5' } } } }
   });
 }
 

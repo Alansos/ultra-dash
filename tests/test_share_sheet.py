@@ -1,8 +1,9 @@
-"""Tests for the share sheet (slice 1 of 4): a share-box icon button
-on the activity share-image view. On phones it opens the native
-share sheet via the Web Share API (Instagram and Snapchat show up
-there); browsers without Web Share get an in-page sheet with Save,
-Copy Link, Copy to Clipboard, Instagram Stories, and Snapchat.
+"""Tests for the share sheet (slice 1 of 4, mobile polish): a
+full-width labeled Share button under the card on the activity
+share-image view. Tapping it always opens the in-page sheet
+first, on every device, with Save, Copy Link, Copy to Clipboard,
+Instagram Stories, and Snapchat, plus a More options row that
+opens the system share sheet (Web Share API) for anything else.
 The share card itself is untouched by this slice."""
 
 import pytest
@@ -34,15 +35,19 @@ def _viewer_html(client, query=""):
     return run, r.text
 
 
-def test_share_button_present_and_is_icon_button(client):
+def test_share_button_is_a_labeled_button_under_the_card(client):
     run, html = _viewer_html(client)
     assert '<button type="button" id="share-btn"' in html
     assert 'aria-label="Share"' in html
-    # The button carries the share-box icon, not a text label.
+    assert 'class="share-cta"' in html
+    # The button carries the share-box icon AND a text label, and
+    # sits below the card image - not a small icon in a corner.
     start = html.index('id="share-btn"')
     end = html.index('</button>', start)
     assert '<svg' in html[start:end]
     assert 'viewBox="0 0 24 24"' in html[start:end]
+    assert 'Share' in html[start:end]
+    assert html.index('<img') < start
     # The old "Download PNG" text link is gone: Save is a button
     # in the sheet now, not a text link on the page.
     assert "Download PNG" not in html
@@ -72,12 +77,13 @@ def test_share_button_follows_template_and_style(client):
     ) in html
 
 
-def test_fallback_sheet_has_all_five_options(client):
+def test_fallback_sheet_has_all_five_options_plus_more(client):
     run, html = _viewer_html(client)
     assert 'id="share-sheet"' in html
     for label in ("Save", "Copy Link", "Copy to Clipboard",
-                  "Instagram Stories", "Snapchat"):
+                  "Instagram Stories", "Snapchat", "More options"):
         assert label in html
+    assert 'id="share-more"' in html
 
 
 def test_fallback_sheet_hidden_until_opened(client):
@@ -101,15 +107,29 @@ def test_save_option_is_the_png_download(client):
         f'attachment; filename="tsukiyo-run-{run["id"]}.png"')
 
 
-def test_web_share_used_when_available_and_sheet_is_fallback(client):
+def test_share_button_opens_the_in_page_sheet_first(client):
     run, html = _viewer_html(client)
+    # The button opens the in-page sheet on every device, every
+    # time - it never jumps straight to the native share sheet.
+    assert "btn.addEventListener('click', openSheet)" in html
+    assert "shareNative" not in html
+    assert "addEventListener('click', shareNative)" not in html
+
+
+def test_more_options_row_triggers_system_share(client):
+    run, html = _viewer_html(client)
+    assert 'id="share-more"' in html
+    assert "More options" in html
+    # The system share (Web Share API) is only reached from the
+    # More options row inside the sheet.
     assert "navigator.share" in html
     assert "navigator.canShare" in html
-    # No Web Share: the in-page sheet opens instead.
-    assert "if (!navigator.share)" in html
     # The shared file is the PNG this page shows.
     assert "new File(" in html
     assert "files: [file]" in html
+    # No Web Share: the More row is hidden, the sheet still works.
+    assert "if (!navigator.share)" in html
+    assert "moreBtn.hidden = true" in html
 
 
 def test_copy_link_and_copy_image_use_clipboard(client):

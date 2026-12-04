@@ -8,6 +8,13 @@ Flow (manual "Sync now" button; no background polling yet):
   2. List activities in the window since the last sync (first sync: the
      last 30 days), in 7-day chunks, via querySportRecords. A failed
      list call ends the sync: with no list there is nothing to download.
+     On every sync the last 7 days are ALSO re-listed (one extra chunk),
+     as a safety net: the window is computed from the last sync's date,
+     so a run that reached COROS's cloud after that sync - or on the
+     same calendar date as it - is never in the window and would
+     otherwise be lost forever. Re-listed activities that are already
+     imported are skipped by filename with no download, so the re-list
+     costs one list call and no quota.
   3. For each listed activity: skip it with no download at all when
      coros_<labelId>.fit is already imported (that is what saves the
      50-file daily quota). Otherwise download its FIT file by
@@ -184,13 +191,20 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     download_fit_files(label_id, sport_type, limit) and
     download_file_bytes(url). query_sleep_data(start_date, end_date)
     is optional: when the client has it, the same sync also pulls the
-    user's sleep nights for the window (a sleep failure never fails
+    user's sleep nights for the last 7 days - always, not just for the
+    sync window, so a night missed because a sync ran before the data
+    was ready is picked up the next day (a sleep failure never fails
     the activity sync - it is recorded in summary["sleep_errors"]).
     query_hrv_data is likewise optional: when the client has it, the
-    sync also pulls nightly HRV for the window in the same 7-day
-    chunks (querySleepHrv caps at 7 days per call) and stores it
+    sync also pulls nightly HRV for the last 7 days in the same way
+    (querySleepHrv caps at 7 days per call) and stores it
     (an HRV failure is recorded in summary["hrv_errors"] and never
     fails the activity sync).
+    On every sync the last 7 days of activities are also re-listed in
+    addition to the sync window, so a run the window missed (it
+    reached COROS's cloud after the last sync, or on the same
+    calendar date as it) is picked up on the next sync; already
+    imported activities are skipped by filename with no download.
     query_fitness_assessment is likewise optional: when the client
     has it, the sync also pulls the COROS fitness assessment and
     stores the flat 50K prediction (a fitness failure is recorded
@@ -224,9 +238,20 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     downloads = 0
     limit_reached = False
+    # The window chunks first, then the last-7-days safety net chunk.
+    # The re-list overlaps the window whenever the window already
+    # covers recent days, so records are deduped by label id (or, for
+    # the rare record with no id, by date + sport + distance +
+    # duration) and a record listed twice in one sync is counted once.
+    chunks = list(_chunks(start, end))
+    relist_start = today - timedelta(days=CHUNK_DAYS - 1)
+    for chunk in _chunks(relist_start, end):
+        if chunk not in chunks:
+            chunks.append(chunk)
+    seen = set()
     try:
         client.initialize()
-        for chunk_start, chunk_end in _chunks(start, end):
+        for chunk_start, chunk_end in chunks:
             if downloads >= max_files or limit_reached:
                 break
             try:
@@ -242,6 +267,17 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 if downloads >= max_files or limit_reached:
                     break
                 label_id = record.get("label_id")
+                # A record listed twice in this sync (window chunk and
+                # re-list chunk overlap) is processed once only.
+                key = label_id
+                if key is None:
+                    key = ("no-id", record.get("date"),
+                           record.get("sport_type"),
+                           record.get("distance_km"),
+                           record.get("duration_s"))
+                if key in seen:
+                    continue
+                seen.add(key)
                 if not label_id:
                     # Without an id there is nothing to download by, and
                     # the date-range download path is broken on COROS's
@@ -298,8 +334,8 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
                 summary[outcome] += 1
                 if outcome == "imported":
                     existing.add(filename)
-        _sync_sleep(client, user_id, start, end, summary)
-        _sync_hrv(client, user_id, start, end, summary)
+        _sync_sleep(client, user_id, today, summary)
+        _sync_hrv(client, user_id, today, summary)
         _sync_fitness(client, user_id, summary)
     finally:
         close = getattr(client, "close", None)
@@ -311,8 +347,14 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
     return summary
 
 
-def _sync_sleep(client, user_id, start, end, summary):
-    """Pull sleep nights for the sync window and store them.
+def _sync_sleep(client, user_id, today, summary):
+    """Pull sleep nights for the last 7 days and store them.
+
+    Always the last 7 days (today - 6 days through today), never just
+    the sync window: a night can be missing from the window when a
+    sync ran before the data was ready (e.g. an hourly auto-sync at
+    3am while the user is still asleep), and upsert is idempotent, so
+    re-fetching nights already stored just overwrites them.
 
     A sleep failure is recorded, never raised: the activity sync
     already ran, and a bad sleep call must not fail it or block the
@@ -322,8 +364,9 @@ def _sync_sleep(client, user_id, start, end, summary):
     fetch = getattr(client, "query_sleep_data", None)
     if fetch is None:
         return
+    start = today - timedelta(days=CHUNK_DAYS - 1)
     nights = []
-    for chunk_start, chunk_end in _chunks(start, end):
+    for chunk_start, chunk_end in _chunks(start, today):
         try:
             nights.extend(fetch(
                 start_date=chunk_start.strftime("%Y%m%d"),
@@ -337,19 +380,26 @@ def _sync_sleep(client, user_id, start, end, summary):
         summary["sleep_nights"] = len({n["date"] for n in nights})
 
 
-def _sync_hrv(client, user_id, start, end, summary):
-    """Pull nightly HRV for the sync window and store it.
+def _sync_hrv(client, user_id, today, summary):
+    """Pull nightly HRV for the last 7 days and store it.
+
+    Always the last 7 days (today - 6 days through today), never just
+    the sync window - same reason as _sync_sleep: a night can be
+    missing from the window when a sync ran before the data was
+    ready, and upsert is idempotent, so re-fetching rows already
+    stored just overwrites them.
 
     Same shape as _sync_sleep: an HRV failure is recorded, never
     raised, and a client without query_hrv_data (older fakes)
     simply skips HRV. querySleepHrv caps at 7 days per call, so the
-    window is fetched in the same 7-day chunks as sleep.
+    range is fetched in the same 7-day chunks as sleep.
     """
     fetch = getattr(client, "query_hrv_data", None)
     if fetch is None:
         return
+    start = today - timedelta(days=CHUNK_DAYS - 1)
     rows = []
-    for chunk_start, chunk_end in _chunks(start, end):
+    for chunk_start, chunk_end in _chunks(start, today):
         try:
             rows.extend(fetch(
                 start_date=chunk_start.strftime("%Y%m%d"),

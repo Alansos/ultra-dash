@@ -82,10 +82,22 @@ def _find_records(data):
         return data
     if isinstance(data, dict):
         for key in ("records", "activities", "sportRecords", "sleepRecords",
-                    "sleep", "nights", "hrvRecords", "hrv", "data", "items"):
+                    "sleep", "nights", "hrvRecords", "hrv", "data", "items",
+                    "result", "response", "output"):
             value = data.get(key)
             if isinstance(value, list):
                 return value
+            if isinstance(value, dict) and key == "records":
+                # A single record under "records", not a list of them.
+                return [value]
+        # One level into a wrapper dict: {"data": {...}} or
+        # {"result": {...}} holding the real payload underneath.
+        for key in ("data", "result"):
+            value = data.get(key)
+            if isinstance(value, dict):
+                inner = _find_records(value)
+                if inner:
+                    return inner
     return []
 
 
@@ -130,10 +142,18 @@ def parse_sport_records(result):
     Tries, in order: structuredContent, JSON text, the text summary the
     Tool Guide shows (e.g. 'Sport(9807) - 2026-10-03' + 'Duration: 2:12:38
     | Distance: 12.03 km'). A record without an identifier is still
-    returned - the sync only uses this list for reporting.
+    returned - the sync only uses this list for reporting. A bare
+    record dict (structuredContent or JSON text that IS one record,
+    with no list wrapper around it) is also accepted, mirroring
+    parse_sleep_data / parse_hrv_data.
     """
-    records = [_record_from_dict(d) for d in _find_records(_structured(result))]
+    structured = _structured(result)
+    records = [_record_from_dict(d) for d in _find_records(structured)]
     records = [r for r in records if r]
+    if not records and isinstance(structured, dict):
+        one = _record_from_dict(structured)
+        if one and (one["label_id"] is not None or one["date"] is not None):
+            records = [one]
     if records:
         return records
 
@@ -143,6 +163,11 @@ def parse_sport_records(result):
             parsed = json.loads(text)
             records = [_record_from_dict(d) for d in _find_records(parsed)]
             records = [r for r in records if r]
+            if not records and isinstance(parsed, dict):
+                one = _record_from_dict(parsed)
+                if one and (one["label_id"] is not None
+                            or one["date"] is not None):
+                    records = [one]
             if records:
                 return records
         except (ValueError, TypeError):

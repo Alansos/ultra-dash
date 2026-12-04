@@ -28,7 +28,11 @@
   body { background:var(--midnight); color:var(--moonlight); font-family:'Inter', system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; margin:0; padding:0; line-height:1.55; display:flex; min-height:100vh; -webkit-font-smoothing:antialiased; }
   main { flex:1; min-width:0; }
   .main-inner { max-width:1120px; margin:0 auto; padding:28px 36px 40px; }
-  @media (max-width:640px) { .main-inner { padding:20px 16px 32px; } }
+  /* Mobile top safe area: in the full-screen PWA the status bar /
+     Dynamic Island overlays the page, so the greeting and first
+     card need room below it. env() is 0 on desktop / browsers
+     without a safe area, so desktop padding is unchanged. */
+  @media (max-width:640px) { .main-inner { padding:calc(20px + env(safe-area-inset-top)) 16px 32px; } }
 
   /* ---------- Sidebar (desktop app shell) ---------- */
   .sidebar { width:248px; flex-shrink:0; border-right:1px solid var(--border); display:flex; flex-direction:column; padding:20px 12px; }
@@ -75,6 +79,20 @@
   table { width:100%; border-collapse:collapse; }
   th { padding:.5rem .25rem; text-align:left; border-bottom:1px solid var(--border); color:var(--silver); font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; font-weight:700; }
   td { padding:.5rem .25rem; text-align:left; border-bottom:1px solid var(--border); }
+  /* ---------- Dashboard activity table ----------
+     Desktop keeps all six columns. On phones the Elev gain and
+     rTSS columns drop out - both live on the activity detail
+     page, one tap away on the date link - and the date shortens
+     to "Nov 26". Cells never wrap, so the table reads cleanly
+     at phone width with no horizontal scroll. */
+  .recent-activities .date-short { display:none; }
+  @media (max-width:640px) {
+    .recent-activities { font-size:.9rem; }
+    .recent-activities th, .recent-activities td { white-space:nowrap; padding:.5rem .3rem; }
+    .recent-activities .col-mobile-hide { display:none; }
+    .recent-activities .date-full { display:none; }
+    .recent-activities .date-short { display:inline; }
+  }
   .flag { color:#FF8787; } .good { color:#69DB7C; } .muted { color:var(--silver); } .warn { color:#FFD43B; }
   .greeting { font-size:1.75rem; font-weight:600; margin:0 0 .5rem; }
   .big-num { font-family:'Oswald', 'Inter', sans-serif; font-size:2rem; font-weight:600; font-variant-numeric:tabular-nums; margin:.25rem 0; }
@@ -214,6 +232,21 @@
   .share-option { display:block; width:100%; text-align:left; background:transparent; color:var(--moonlight); border:none; border-bottom:1px solid var(--border); border-radius:0; padding:.85rem .25rem; font-size:1rem; font-weight:500; text-transform:none; letter-spacing:0; cursor:pointer; text-decoration:none; box-sizing:border-box; }
   .share-option:hover { background:var(--elevated); color:var(--moonlight); text-decoration:none; }
   .share-sheet .ajax-msg { margin:.75rem 0 0; }
+  /* Share CTA: a full-width labeled button under the card, so
+     sharing is an obvious tap target, not an icon in a corner. */
+  .share-cta-wrap { margin:1rem 0; }
+  .share-cta { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:52px; background:var(--volt); color:#111111; border:none; border-radius:12px; font-size:1rem; font-weight:700; text-transform:none; letter-spacing:0; padding:.8rem 1rem; cursor:pointer; }
+  .share-cta:hover { background:#D4F77E; color:#111111; }
+  .share-cta:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  /* Sheet polish: grab handle, icon + label + sublabel rows with
+     big tap targets, and a divider before the More options row. */
+  .share-grab { width:40px; height:4px; border-radius:2px; background:var(--border); margin:2px auto 12px; }
+  .share-option { display:flex; align-items:center; gap:14px; min-height:56px; padding:.7rem .25rem; }
+  .share-option svg { flex:none; color:var(--silver); }
+  .share-option-text { display:flex; flex-direction:column; gap:1px; text-align:left; }
+  .share-option-label { font-weight:600; font-size:1rem; line-height:1.3; }
+  .share-option-sub { font-size:.85rem; font-weight:400; color:var(--silver); line-height:1.3; }
+  .share-divider { height:1px; background:var(--border); margin:.5rem 0; }
 </style>
 </head>
 <body{% block body_class %}{% endblock %}>

@@ -605,6 +605,55 @@ def test_parse_sport_records_from_double_encoded_text():
     assert records[0]["label_id"] == "482025253696995328"
     assert records[0]["duration_s"] == 51 * 60 + 37
 
+
+def test_parse_sport_records_from_single_structured_dict():
+    # A bare record dict as structuredContent - no list wrapper around
+    # it. Without the single-dict fallback this parses to [].
+    result = {"structuredContent": {
+        "labelId": "482025253696995328", "sportType": 100,
+        "date": "2026-11-26", "distanceKm": 7.07,
+        "durationSeconds": 51 * 60 + 37}}
+    records = parse_sport_records(result)
+    assert len(records) == 1
+    assert records[0]["label_id"] == "482025253696995328"
+    assert records[0]["sport_type"] == 100
+    assert records[0]["date"] == "2026-11-26"
+    assert records[0]["distance_km"] == 7.07
+    assert records[0]["duration_s"] == 51 * 60 + 37
+
+
+def test_parse_sport_records_from_single_json_text_dict():
+    # Same bare record, but as JSON text instead of structuredContent.
+    result = {"content": [{"type": "text", "text": json.dumps({
+        "labelId": "482025253696995328", "sportType": 100,
+        "date": "2026-11-26", "distanceKm": 7.07,
+        "durationSeconds": 51 * 60 + 37})}]}
+    records = parse_sport_records(result)
+    assert len(records) == 1
+    assert records[0]["label_id"] == "482025253696995328"
+    assert records[0]["date"] == "2026-11-26"
+
+
+def test_parse_sport_records_from_result_wrapper():
+    # The list under a "result" key, structured or as JSON text.
+    wrapped = {"result": [
+        {"labelId": "1", "sportType": 100, "date": "2026-11-26"},
+        {"labelId": "2", "sportType": 101, "date": "2026-11-25"}]}
+    records = parse_sport_records({"structuredContent": wrapped})
+    assert [r["label_id"] for r in records] == ["1", "2"]
+    assert records[1]["sport_type"] == 101
+    records = parse_sport_records(
+        {"content": [{"type": "text", "text": json.dumps(wrapped)}]})
+    assert [r["label_id"] for r in records] == ["1", "2"]
+
+
+def test_parse_sport_records_ignores_wrapper_without_record():
+    # A dict payload with no record fields is not a record: no
+    # fabricated all-None row, the sync just sees an empty list.
+    assert parse_sport_records({"structuredContent": {"foo": "bar"}}) == []
+    assert parse_sport_records(
+        {"content": [{"type": "text", "text": '{"foo": "bar"}'}]}) == []
+
 def test_sync_continues_past_failed_download(client):
     _register(client)
     user_id = _user_id(client)
@@ -652,6 +701,8 @@ def test_sync_lists_in_seven_day_chunks(client):
         ("20261111", "20261117", 20),
         ("20261118", "20261124", 20),
         ("20261125", "20261127", 20),
+        # The 7-day safety-net re-list: one extra chunk on every sync.
+        ("20261121", "20261127", 20),
     ]
     assert fake.download_calls == []
 
