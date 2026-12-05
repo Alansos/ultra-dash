@@ -56,6 +56,7 @@ def init_db():
     _migrate_activities_feel_notes()
     _migrate_activities_ai_feedback()
     _migrate_coros_connections()
+    _migrate_garmin_connections()
     _migrate_coros_auto_sync()
     _migrate_sleep()
     _migrate_hrv()
@@ -73,6 +74,7 @@ def init_db():
     _migrate_users_onboarding_dismissed()
     _migrate_users_bio()
     _migrate_push_subscriptions()
+    _migrate_upcoming_races()
 
 
 
@@ -239,6 +241,76 @@ def _migrate_fuel_logs():
     conn.close()
 
 
+def _migrate_upcoming_races():
+    """Create the manually entered upcoming-races table (one row per
+    race the user is registered for). Separate from the UltraSignup
+    integration, which scrapes results - this is what the user says
+    they are racing next."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS upcoming_races (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          race_name TEXT NOT NULL,
+          race_date TEXT NOT NULL,
+          distance_km REAL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def add_upcoming_race(user_id, race_name, race_date, distance_km):
+    """Save one upcoming race for a user. Returns the saved row."""
+    conn = get_connection()
+    cur = conn.execute(
+        """INSERT INTO upcoming_races
+           (user_id, race_name, race_date, distance_km)
+           VALUES (?, ?, ?, ?)""",
+        (user_id, race_name, race_date, distance_km),
+    )
+    race_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return get_upcoming_race(race_id)
+
+
+def get_upcoming_race(race_id):
+    """One upcoming race by id, or None."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM upcoming_races WHERE id = ?", (race_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def list_upcoming_races(user_id):
+    """A user's upcoming races, soonest first."""
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT * FROM upcoming_races
+           WHERE user_id = ? ORDER BY race_date ASC, id ASC""",
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def delete_upcoming_race(user_id, race_id):
+    """Remove one upcoming race. Scoped to the owner, so deleting
+    someone else's race is a no-op. Returns True when a row went."""
+    conn = get_connection()
+    cur = conn.execute(
+        "DELETE FROM upcoming_races WHERE id = ? AND user_id = ?",
+        (race_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
 def _migrate_users_fuel_targets():
     """Add the per-hour fuel target columns to a pre-existing users
     table. NULL means "use Andrew's defaults" (see app.metrics)."""
@@ -312,6 +384,62 @@ def save_coros_connection(user_id, tokens, client_id, redirect_uri):
 def delete_coros_connection(user_id):
     conn = get_connection()
     conn.execute("DELETE FROM coros_connections WHERE user_id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+
+def _migrate_garmin_connections():
+    """Create the Garmin link table (one row per user).
+
+    NOTE: tokens are stored in plaintext SQLite, like the COROS
+    tokens in coros_connections. That is fine for a single-user app
+    on his own machine, but it is NOT production-hardened - a real
+    multi-user deployment should encrypt these at rest.
+    """
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS garmin_connections (
+          user_id INTEGER PRIMARY KEY,
+          access_token TEXT NOT NULL,
+          access_token_secret TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def get_garmin_connection(user_id):
+    """The user's stored Garmin tokens, or None when not connected."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM garmin_connections WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def save_garmin_connection(user_id, access_token, access_token_secret):
+    """Insert or replace the user's Garmin access token + secret."""
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO garmin_connections
+           (user_id, access_token, access_token_secret, updated_at)
+           VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(user_id) DO UPDATE SET
+             access_token = excluded.access_token,
+             access_token_secret = excluded.access_token_secret,
+             updated_at = CURRENT_TIMESTAMP""",
+        (user_id, access_token, access_token_secret),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_garmin_connection(user_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM garmin_connections WHERE user_id = ?", (user_id,))
     conn.commit()
     conn.close()
 
@@ -1201,7 +1329,11 @@ def delete_user(user_id: int):
     conn.execute("DELETE FROM activities WHERE user_id = ?", (user_id,))
     conn.execute(
         "DELETE FROM coros_connections WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM garmin_connections WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM sleep WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM upcoming_races WHERE user_id = ?", (user_id,))
     conn.execute(
         "DELETE FROM fitness_assessment WHERE user_id = ?", (user_id,))
     conn.execute(

@@ -1,5 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+  .race-form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; margin-top: 0.75rem; }
+  .race-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
+  .race-form input { max-width: 11rem; }
+  .race-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; }
+  .race-row form { margin: 0; }
+</style>
 {% if has_photo %}
 <img class="profile-photo" src="/u/{{ profile_username }}/photo" alt="Profile photo of {{ profile_name }}">
 {% else %}
@@ -27,6 +34,38 @@
   <div class="stat"><div class="stat-label">Last week</div><div class="stat-num">{{ stats.last_week_km }} {{ unit_label }}</div></div>
   <div class="stat"><div class="stat-label">Longest run</div><div class="stat-num">{{ stats.longest_run.km if stats.longest_run else '—' }} {{ unit_label }}</div></div>
   <div class="stat"><div class="stat-label">All time</div><div class="stat-num">{{ stats.total_km }} {{ unit_label }}</div><div class="muted">{{ run_count }} runs</div></div>
+</div>
+{% if sleep_score is not none %}
+<div class="card">
+  <h2>Sleep</h2>
+  <p>Sleep score {{ sleep_score }} · {{ sleep_score_band }}</p>
+  <p class="muted">Last night</p>
+</div>
+{% endif %}
+<div class="card">
+  <h2>Upcoming Races</h2>
+  {% if upcoming_races %}
+  {% for r in upcoming_races %}
+  <div class="race-row">
+    <p><strong>{{ r.race_name }}</strong> · {{ r.race_date }}{% if r.distance_display %} · {{ r.distance_display }}{% endif %}</p>
+    {% if is_own %}
+    <form action="/u/{{ profile_username }}/upcoming-races/{{ r.id }}/remove" method="post">
+      <button type="submit" class="btn-secondary">Remove</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="muted">No upcoming races yet.</p>
+  {% endif %}
+  {% if is_own %}
+  <form class="race-form" action="/u/{{ profile_username }}/upcoming-races" method="post">
+    <label>Race name <input type="text" name="race_name" required></label>
+    <label>Date <input type="date" name="race_date" required></label>
+    <label>Distance ({{ unit_label }}) <input type="number" name="distance" step="any" min="0" required></label>
+    <button type="submit">Add race</button>
+  </form>
+  {% endif %}
 </div>
 {% if following_list %}
 <div class="card">

@@ -157,6 +157,68 @@ def test_format_thumbnails_serve_real_pngs(client):
         assert r.headers["content-type"] == "image/png"
 
 
+# --- (d) thumbnails are big enough to read, and show the whole card -
+# The picker is a 3-column grid, so each button is only about a
+# third of the sheet wide; the old 64px-high strip with
+# object-fit: cover cropped the portrait cards top and bottom -
+# the Route card's distance ("8.3 mi") was cut off - and was too
+# small to read at a glance. The thumbnail is now 160px tall with
+# object-fit: contain, so the full card shows (the 4:5 cards fill
+# the width, the 9:16 Story card fills the height) on a dark
+# background that makes the letterboxing look intentional.
+
+
+def _thumb_rule(html):
+    """The .share-format-thumb CSS rule from the rendered page."""
+    m = re.search(r"\.share-format-thumb \{([^}]*)\}", html)
+    assert m, "no .share-format-thumb rule in the rendered sheet"
+    return m.group(1)
+
+
+def test_format_thumbnails_are_substantially_larger(client):
+    run, html = _detail_html(client)
+    rule = _thumb_rule(html)
+    m = re.search(r"height:\s*(\d+)px", rule)
+    assert m, "thumbnail rule has no pixel height"
+    assert int(m.group(1)) >= 140
+
+
+def test_format_thumbnails_show_the_full_card(client):
+    run, html = _detail_html(client)
+    rule = _thumb_rule(html)
+    # contain shows the whole card; cover cropped the top (the
+    # Route card's distance) off the portrait cards.
+    assert "object-fit: contain" in rule
+    assert "object-fit: cover" not in rule
+
+
+def test_format_thumbnails_letterbox_on_a_dark_background(client):
+    run, html = _detail_html(client)
+    rule = _thumb_rule(html)
+    # With contain the card letterboxes; a dark background behind
+    # it matches the dark card so the bars look intentional.
+    assert "background:" in rule
+
+
+def test_format_thumbnails_still_six_lazy_pngs_after_resize(client):
+    # The resize changed only the CSS: all six thumbnails are
+    # still the per-format PNGs, still lazy-loaded, still in
+    # order with the names and subtitles underneath.
+    run, html = _detail_html(client)
+    assert html.count('class="share-format-thumb"') == 6
+    for template in TEMPLATES:
+        inner = _format_button_inner(html, template)
+        assert (
+            f'src="/activities/{run["id"]}/share-image.png'
+            f'?template={template}&amp;style=dark"'
+        ) in inner
+        assert 'loading="lazy"' in inner
+        assert 'class="share-format-name"' in inner
+        assert 'class="share-format-sub"' in inner
+    positions = [html.index(f'data-template="{t}"') for t in TEMPLATES]
+    assert positions == sorted(positions)
+
+
 # --- (c) the other sheet actions are untouched ---------------------
 
 

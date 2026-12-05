@@ -12,7 +12,7 @@
    by JS when the browser has no Web Share at all, and a failed
    system share just shows a status message - the sheet itself
    never breaks. The format picker at the top lists every card
-   format (Route, Stats, Minimal, Fade, Fuel, Story) with a small
+   format (Route, Stats, Minimal, Fade, Fuel, Story) with a large
    thumbnail preview of the rendered card for that format, so the
    runner can see each card before picking it: picking one
    retargets every action in the sheet - Save, Copy Link, Copy to
@@ -25,7 +25,7 @@
 .share-format-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .share-format { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; text-align: left; font-size: 1rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .share-format:hover { background: var(--elevated); color: var(--moonlight); }
-.share-format-thumb { width: 100%; height: 64px; object-fit: cover; border-radius: 6px; display: block; }
+.share-format-thumb { width: 100%; height: 160px; object-fit: contain; background: var(--elevated); border-radius: 6px; display: block; }
 .share-format-name { font-weight: 600; }
 .share-format-sub { font-size: .78rem; color: var(--silver); }
 .share-format.selected { border-color: var(--volt); background: var(--elevated); }

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 import json
 import shutil
@@ -20,11 +21,15 @@ from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
+from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
+                              authorization_url as garmin_authorization_url,
+                              exchange_access_token, garmin_configured,
+                              request_token as garmin_request_token)
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary
@@ -36,7 +41,7 @@ from app.metrics import race_prep_context, long_runs, race_plan_context, parse_g
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.share_image import TEMPLATES, extract_route_points, render_share_image
 from app.ultrasignup import get_ultrasignup_results
-from app.units import (UNITS_KM, convert_distance, distance_label,
+from app.units import (UNITS_KM, MI_TO_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
                        units_for)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
@@ -783,6 +788,88 @@ def coros_disconnect(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+def _garmin_redirect_uri(request: Request):
+    """Where Garmin sends the user back after authorizing. Derived from
+    the app's own base URL, so it is the local address on his machine
+    and the live address on Fly - no hardcoding either one."""
+    return str(request.base_url).rstrip("/") + "/garmin/callback"
+
+
+@app.get("/garmin/connect")
+def garmin_connect(request: Request):
+    """Start the Garmin OAuth 1.0a flow: get a request token, stash it
+    in the session, and send the user to Garmin to authorize it."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if not garmin_configured():
+        request.session["garmin_message"] = (
+            "Garmin is not set up yet - the app needs its "
+            "GARMIN_CONSUMER_KEY and GARMIN_CONSUMER_SECRET first.")
+        return RedirectResponse("/settings", status_code=303)
+    redirect_uri = _garmin_redirect_uri(request)
+    try:
+        token = garmin_request_token(redirect_uri)
+    except (GarminOAuthError, GarminNotConfigured) as exc:
+        request.session["garmin_message"] = f"Could not start the Garmin connection: {exc}"
+        return RedirectResponse("/settings", status_code=303)
+    request.session["garmin_oauth_token"] = token["oauth_token"]
+    request.session["garmin_oauth_token_secret"] = token["oauth_token_secret"]
+    return RedirectResponse(
+        garmin_authorization_url(token["oauth_token"], redirect_uri),
+        status_code=303,
+    )
+
+
+@app.get("/garmin/callback")
+def garmin_callback(request: Request, oauth_token: str = "",
+                    oauth_verifier: str = "", denied: str = "",
+                    error: str = ""):
+    """Garmin redirects here after authorization. Verifies the request
+    token against the one stored in the session, swaps it for an
+    access token + secret, and stores them (plaintext SQLite - see
+    app/db.py). A denial at Garmin lands here without a verifier and
+    is shown as a plain message, never a crash."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    saved_token = request.session.pop("garmin_oauth_token", None)
+    saved_secret = request.session.pop("garmin_oauth_token_secret", None)
+    if denied or error:
+        request.session["garmin_message"] = (
+            "Garmin connection cancelled - you did not authorize Tsukiyo.")
+        return RedirectResponse("/settings", status_code=303)
+    if not oauth_verifier:
+        request.session["garmin_message"] = (
+            "Garmin connection cancelled - Garmin did not authorize this "
+            "connection. Try again.")
+        return RedirectResponse("/settings", status_code=303)
+    if not oauth_token or oauth_token != saved_token or not saved_secret:
+        request.session["garmin_message"] = (
+            "Garmin connection failed (bad or expired sign-in attempt) - try again.")
+        return RedirectResponse("/settings", status_code=303)
+    try:
+        tokens = exchange_access_token(oauth_token, saved_secret, oauth_verifier)
+    except (GarminOAuthError, GarminNotConfigured) as exc:
+        request.session["garmin_message"] = f"Garmin connection failed: {exc}"
+        return RedirectResponse("/settings", status_code=303)
+    save_garmin_connection(user["id"], tokens["access_token"],
+                           tokens["access_token_secret"])
+    request.session["garmin_message"] = "Garmin connected."
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/garmin/disconnect")
+def garmin_disconnect(request: Request):
+    """Forget the stored Garmin tokens."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    delete_garmin_connection(user["id"])
+    request.session["garmin_message"] = "Garmin disconnected."
+    return RedirectResponse("/settings", status_code=303)
+
+
 
 def _run_auto_sync_in_background():
     """Background-task wrapper for the scheduled trigger: run every due
@@ -1234,6 +1321,16 @@ def public_profile(request: Request, username: str):
     profile_name = display_name_for(user)
     initials = "".join(
         w[0] for w in profile_name.split() if w)[:2].upper() or "?"
+    # Sleep SCORE only, never timing: the latest night's score and
+    # its band, via sleep_summary on the owner's sleep rows. Nothing
+    # else from the sleep row reaches the template.
+    sleep = sleep_summary(get_sleep_for_user(user["id"], days=1))
+    upcoming = [{
+        "id": r["id"],
+        "race_name": r["race_name"],
+        "race_date": r["race_date"],
+        "distance_display": format_distance(r["distance_km"], units),
+    } for r in list_upcoming_races(user["id"])]
     return templates.TemplateResponse(request, "profile.html", {
         "user": viewer,
 "pro    file_name": profile_name,
@@ -1258,6 +1355,9 @@ def public_profile(request: Request, username: str):
         "ultrasignup_past": ultrasignup["past"],
         "ultrasignup_upcoming": ultrasignup["upcoming"],
         "ultrasignup_error": ultrasignup["error"],
+        "sleep_score": sleep["last_score"],
+        "sleep_score_band": sleep["last_score_band"],
+        "upcoming_races": upcoming,
     })
 
 
@@ -1333,6 +1433,57 @@ def unfollow_profile(request: Request, username: str):
                         following=following,
                         followers=follower_count(user["id"]),
                         following_count=following_count(user["id"]))
+    return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+
+
+@app.post("/u/{username}/upcoming-races")
+def add_upcoming_race_route(request: Request, username: str,
+                            race_name: str = Form(""),
+                            race_date: str = Form(""),
+                            distance: str = Form("")):
+    """Add one upcoming race to the owner's profile. Login required,
+    owner-only: the distance is entered in the owner's display units
+    and stored in km. Bad input just redirects back - nothing is
+    saved. Manual entry only, separate from UltraSignup."""
+    viewer = current_user(request)
+    if viewer is None:
+        return _login_response(request)
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    if viewer["id"] != user["id"]:
+        return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+    name = (race_name or "").strip()
+    try:
+        parsed_date = date.fromisoformat((race_date or "").strip())
+    except ValueError:
+        parsed_date = None
+    try:
+        entered = float((distance or "").strip())
+    except ValueError:
+        entered = None
+    if not name or parsed_date is None or entered is None or entered <= 0:
+        return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+    units = units_for(user)
+    distance_km = entered * MI_TO_KM if units == "mi" else entered
+    add_upcoming_race(user["id"], name, parsed_date.isoformat(), distance_km)
+    return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+
+
+@app.post("/u/{username}/upcoming-races/{race_id}/remove")
+def remove_upcoming_race_route(request: Request, username: str, race_id: int):
+    """Remove one upcoming race from the owner's profile. Login
+    required, owner-only; the delete is scoped to the owner in the
+    db, so removing someone else's race is a no-op."""
+    viewer = current_user(request)
+    if viewer is None:
+        return _login_response(request)
+    user = get_user_by_username(username)
+    if user is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    if viewer["id"] != user["id"]:
+        return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
+    delete_upcoming_race(user["id"], race_id)
     return RedirectResponse(f"/u/{user.get('username')}", status_code=303)
 
 
@@ -1460,6 +1611,7 @@ def settings_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     username = user.get("username") or ""
     coros_conn = get_coros_connection(user["id"])
+    garmin_conn = get_garmin_connection(user["id"])
     units = units_for(user)
     threshold_pace = user.get("threshold_pace_s_per_km")
     threshold_pace_display = (
@@ -1486,6 +1638,8 @@ def settings_page(request: Request):
         "coros_last_auto_sync": coros_conn.get("last_auto_sync_at") if coros_conn else None,
         "coros_auto_sync_enabled": bool(coros_conn.get("auto_sync_enabled", 1)) if coros_conn else False,
         "coros_message": request.session.pop("coros_message", None),
+        "garmin_connected": garmin_conn is not None,
+        "garmin_message": request.session.pop("garmin_message", None),
         "upload_error": request.session.pop("upload_error", None),
         "threshold_pace_display": threshold_pace_display,
         "fuel_targets": get_fuel_targets(user["id"]),

@@ -119,6 +119,20 @@
   {% endif %}
 </div>
 
+<div class="card" id="garmin-watch">
+  <h2>Garmin watch</h2>
+  {% if garmin_message %}<p class="muted">{{ garmin_message }}</p>{% endif %}
+  {% if garmin_connected %}
+    <p class="good">Connected to your Garmin account.</p>
+    <form action="/garmin/disconnect" method="post">
+      <button type="submit" class="btn-secondary">Disconnect</button>
+    </form>
+  {% else %}
+    <p class="muted">Link your Garmin account and your runs will import automatically — no more exporting files by hand. You'll sign in on Garmin's own page; Tsukiyo never sees your password.</p>
+    <p><a class="btn" href="/garmin/connect">Connect Garmin</a></p>
+  {% endif %}
+</div>
+
 <div class="card" id="upload">
   <h2>Upload a run</h2>
   {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}

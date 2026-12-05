@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+/* Dashboard card icons: one small colourful inline SVG per card heading. */
+.card-icon { width: 22px; height: 22px; flex: none; margin-right: 8px; }
+.label > span:first-child { display: inline-flex; align-items: center; }
+h2 .card-icon { vertical-align: -5px; }
+</style>
 <div class="topbar">
   <div>
     <p id="greeting" class="greeting" data-name="{{ display_name }}">Hello, {{ display_name }}</p>
@@ -30,7 +36,7 @@
 {% if coros_message %}<p class="muted">{{ coros_message }}</p>{% endif %}
 {% if user and not user.email_verified %}
 <div class="card">
-  <h2>Verify your email</h2>
+  <h2><svg class="card-icon" data-card="verify-email" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> Verify your email</h2>
   <p class="muted">We sent a verification link to your email. Everything still works while you are unverified - this is just a nudge so we know the address is yours.</p>
   <form action="/verify/resend" method="post">
     <button type="submit" class="btn-secondary">Resend verification email</button>
@@ -39,7 +45,7 @@
 {% endif %}
 {% if onboarding.show %}
 <div class="card">
-  <h2>Get started</h2>
+  <h2><svg class="card-icon" data-card="get-started" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5 5-2z"/></svg> Get started</h2>
   <p class="muted">Four steps and your dashboard comes alive. Your first run hides this list.</p>
   <p>{% if onboarding.coros_done %}<span class="good">Done</span> — Connect COROS{% else %}<a href="/coros/connect">Connect COROS</a> — link your watch so runs import on their own{% endif %}</p>
   <p>{% if onboarding.synced %}<span class="good">Done</span> — Sync your runs{% else %}<a href="/settings#coros-watch">Sync your runs</a> — pull your recent runs in from COROS{% endif %}</p>
@@ -54,7 +60,7 @@
 <div class="grid">
   <!-- Next race -->
   <section class="card span-8">
-    <div class="label"><span>Next race</span><span class="tag"><a href="/race-plan">Race plan &rarr;</a></span></div>
+    <div class="label"><span><svg class="card-icon" data-card="next-race" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FB923C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4c4-2 8 2 13 0v9c-5 2-9-2-13 0"/></svg> Next race</span><span class="tag"><a href="/race-plan">Race plan &rarr;</a></span></div>
     {% if race_plan %}
     <div class="race-name" style="font-family:'Oswald', 'Inter', sans-serif; font-size:24px; font-weight:600; text-transform:uppercase;">{{ race_plan.race_name or 'Your race' }}</div>
     <div class="muted" style="font-size:13px; margin-top:4px;">{% if race_date %}Race day {{ race_date }} &middot; {% endif %}{{ race_plan.distance_km }} km{% if race_plan.vert_m %} &middot; {{ race_plan.vert_m }} m vert{% endif %}</div>
@@ -76,7 +82,7 @@
 
   <!-- Fitness -->
   <section class="card span-8">
-    <div class="label"><span>Fitness &middot; Performance management</span><span class="tag">90 days</span></div>
+    <div class="label"><span><svg class="card-icon" data-card="fitness" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M7 20v-6M12 20V8M17 20v-9"/></svg> Fitness &middot; Performance management</span><span class="tag">90 days</span></div>
     {% if pmc %}
     <div style="display:flex; gap:32px; margin-bottom:8px; flex-wrap:wrap;">
       <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.ctl }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">CTL &middot; Fitness</div></div>
@@ -106,7 +112,7 @@
 
   <!-- Night fade trend -->
   <section class="card span-4">
-    <div class="label"><span>Night fade trend</span><span class="tag">Long runs</span></div>
+    <div class="label"><span><svg class="card-icon" data-card="night-fade" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 0 1 10.5 4 8.5 8.5 0 1 0 20 13.5z"/><path d="M18.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#A78BFA" stroke="none"/></svg> Night fade trend</span><span class="tag">Long runs</span></div>
     {% if fade_trend %}
     <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:40px; font-weight:600; color:var(--volt); line-height:1;">{{ fade_trend[-1].fade_pct }}%</div>
     <div class="muted" style="font-size:13px; margin-top:6px;">Last long run &middot; {{ fade_trend[-1].date }} &middot; {{ fade_trend[-1].km }} {{ unit_label }}</div>
@@ -122,7 +128,7 @@
 
   <!-- Sleep -->
   <section class="card span-4">
-    <div class="label"><span>Sleep</span><span class="tag">Last 7 days</span></div>
+    <div class="label"><span><svg class="card-icon" data-card="sleep" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#818CF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 0 1 10.5 4 8.5 8.5 0 1 0 20 13.5z" fill="#818CF8" stroke="none"/></svg> Sleep</span><span class="tag">Last 7 days</span></div>
     {% if sleep.last %}
     <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:40px; font-weight:600; line-height:1;">{% if sleep.last_score is not none %}{{ sleep.last_score }} <span style="font-size:18px; color:var(--silver); font-weight:500;">/ 100</span>{% else %}{{ sleep.last_total_display or '—' }}{% endif %}</div>
     <div class="muted" style="font-size:13px; margin-top:6px;">Last night ({{ sleep.last_date }}){% if sleep.last_total_display %} &middot; {{ sleep.last_total_display }} asleep{% endif %}{% if sleep.last_deep_display %} &middot; Deep {{ sleep.last_deep_display }}{% endif %}{% if sleep.last_rem_display %} &middot; REM {{ sleep.last_rem_display }}{% endif %}</div>
@@ -136,7 +142,7 @@
 
   <!-- HRV trend -->
   <section class="card span-4">
-    <div class="label"><span>HRV trend</span><span class="tag">Nightly &middot; ms</span></div>
+    <div class="label"><span><svg class="card-icon" data-card="hrv" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2DD4BF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg> HRV trend</span><span class="tag">Nightly &middot; ms</span></div>
     {% if hrv.has_data %}
     <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:40px; font-weight:600; line-height:1;">{{ hrv.last_ms }} <span style="font-size:18px; color:var(--silver); font-weight:500;">ms</span></div>
     <div class="muted" style="font-size:13px; margin-top:6px;">Last night ({{ hrv.last_date }}){% if hrv.evaluation %} &middot; {{ hrv.evaluation }}{% endif %}{% if hrv.vs_baseline_pct is not none %} &middot; {% if hrv.vs_baseline_pct > 0 %}+{% endif %}{{ hrv.vs_baseline_pct }}% vs your baseline{% endif %}</div>
@@ -155,7 +161,7 @@
 
   <!-- Personal records -->
   <section class="card span-4">
-    <div class="label"><span>Personal records</span><span class="tag">Your fastest</span></div>
+    <div class="label"><span><svg class="card-icon" data-card="personal-records" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FACC15" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5H5a3 3 0 0 0 3 4M16 5h3a3 3 0 0 1-3 4"/><path d="M12 13v4M8 21h8M10 17h4"/></svg> Personal records</span><span class="tag">Your fastest</span></div>
     {% if prs %}
     {% for pr in prs %}
     <p><strong>{{ pr.label }}</strong> — {{ pr.duration_display }}{% if pr.date %} <span class="muted">&middot; {{ pr.date }}</span>{% endif %}</p>
@@ -168,7 +174,7 @@
 
   <!-- Recent activities -->
   <section class="card span-12">
-    <div class="label"><span>Recent activities</span><span class="tag"><a href="/activities">View all &rarr;</a></span></div>
+    <div class="label"><span><svg class="card-icon" data-card="recent-activities" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#BEF264" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3" fill="#BEF264" stroke="none"/><circle cx="4.5" cy="12" r="1.3" fill="#BEF264" stroke="none"/><circle cx="4.5" cy="18" r="1.3" fill="#BEF264" stroke="none"/></svg> Recent activities</span><span class="tag"><a href="/activities">View all &rarr;</a></span></div>
     {% if activities %}
     {% set month_short = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
     <table class="recent-activities">

@@ -28,11 +28,14 @@ No new dependency: plain httpx (already in the freeze) + stdlib json.
 
 import base64
 import json
+import logging
 import re
 
 import httpx
 
 from app.coros_oauth import MCP_URL
+
+logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-03-26"
 
@@ -650,6 +653,42 @@ def _dedupe_hrv(rows):
     return [seen[d] for d in sorted(seen)]
 
 
+def _hrv_result_has_content(result):
+    """True when a querySleepHrv result carried anything to parse:
+    a structuredContent dict, or non-blank text.
+
+    TEMPORARY diagnostic (remove once the HRV parser is fixed).
+    """
+    if _structured(result) is not None:
+        return True
+    return bool(_text_blocks(result).strip())
+
+
+def _hrv_result_shape(result):
+    """One-line description of a querySleepHrv result's top-level shape.
+
+    TEMPORARY diagnostic (remove once the HRV parser is fixed): this
+    is the note Alan reads back from the sync summary, and the full
+    raw result goes to the log. It holds only shape info (type, keys,
+    a short text preview) - never credentials, and an HRV response
+    holds only HRV data.
+    """
+    structured = _structured(result)
+    if isinstance(structured, dict):
+        keys = ", ".join(sorted(structured)[:10])
+        note = f"structuredContent dict, keys: {keys}"
+        records = _find_records(structured)
+        if records and isinstance(records[0], dict):
+            first_keys = ", ".join(sorted(records[0])[:10])
+            note += f"; first record keys: {first_keys}"
+        return note
+    text = _text_blocks(result)
+    if text.strip():
+        preview = " ".join(text.strip().split())[:200]
+        return f"text, first 200 chars: {preview}"
+    return "empty result"
+
+
 def parse_hrv_data(result):
     """Parse a querySleepHrv tools/call result into HRV dicts.
 
@@ -920,6 +959,11 @@ class CorosMcpClient:
         self._request_id = 0
         self._session_id = None
         self._initialized = False
+        # TEMPORARY diagnostic (remove once the HRV parser is fixed):
+        # query_hrv_data sets this to a one-line shape note when COROS
+        # returns HRV data the parser cannot read; None otherwise. The
+        # sync reads it to put the note in the sync summary.
+        self.hrv_debug_note = None
 
     def close(self):
         if self._owns_http:
@@ -1048,7 +1092,25 @@ class CorosMcpClient:
             args["endDate"] = end_date
         if not start_date and not end_date:
             args["days"] = days
-        return parse_hrv_data(self.call_tool("querySleepHrv", args))
+        result = self.call_tool("querySleepHrv", args)
+        rows = parse_hrv_data(result)
+        # TEMPORARY diagnostic (remove once the HRV parser is fixed):
+        # COROS returns HRV in the app but the parser finds zero rows,
+        # so capture the raw shape here. The log line carries the full
+        # raw result (truncated to 1500 chars) and hrv_debug_note
+        # carries the one-line shape for the sync summary. The note is
+        # cleared on every call so a later chunk that parses fine does
+        # not leave a stale note behind.
+        self.hrv_debug_note = None
+        if not rows and _hrv_result_has_content(result):
+            self.hrv_debug_note = _hrv_result_shape(result)
+            logger.warning(
+                "TEMPORARY HRV diagnostic: querySleepHrv returned data "
+                "but parse_hrv_data found 0 rows. Shape: %s. Raw result "
+                "(truncated to 1500 chars): %s",
+                self.hrv_debug_note,
+                json.dumps(result, default=str)[:1500])
+        return rows
 
     def download_fit_files(self, start_date=None, end_date=None,
                            label_id=None, sport_type=None, limit=5):

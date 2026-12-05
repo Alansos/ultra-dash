@@ -411,6 +411,13 @@ def _sync_hrv(client, user_id, today, summary):
     if rows:
         db.upsert_hrv(user_id, rows)
         summary["hrv_nights"] = len({r["date"] for r in rows})
+    elif getattr(client, "hrv_debug_note", None):
+        # TEMPORARY diagnostic (remove once the HRV parser is fixed):
+        # the fetch returned data the parser could not read, so the
+        # summary carries the one-line shape note for Alan to report
+        # back. Only in the no-rows case: a successful parse clears
+        # the note, and rows above take precedence over a stale one.
+        summary["hrv_debug"] = client.hrv_debug_note
 
 
 def _sync_fitness(client, user_id, summary):
@@ -451,6 +458,13 @@ def sync_summary_text(summary):
     if summary.get("hrv_nights"):
         nights = summary["hrv_nights"]
         parts.append(f"HRV for {nights} night{'s' if nights != 1 else ''}")
+    if summary.get("hrv_debug"):
+        # TEMPORARY diagnostic (remove once the HRV parser is fixed).
+        # Appended to parts (not as a trailing sentence) so the note
+        # still shows when the sync imports nothing new: otherwise
+        # the "nothing new" early return below would swallow it, and
+        # that is exactly the case Alan hits - no new runs, no HRV.
+        parts.append("HRV debug: " + summary["hrv_debug"])
     if not parts:
         return "COROS sync: nothing new since your last sync."
     text = "COROS sync: " + ", ".join(parts) + "."

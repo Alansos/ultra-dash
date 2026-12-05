@@ -1,3 +1,27 @@
+{# Mobile fuel-log layout: on phones the table used to run off the
+   right edge - Notes, vs target, and the preset buttons were cut
+   off past 390px. Below 640px the Notes and vs-target columns
+   drop out (notes stay editable on desktop, and the per-hour
+   strips above the table still show carbs/sodium vs target), the
+   inputs get narrow fixed columns, and the preset buttons wrap
+   inside their cell. Desktop keeps the full six-column table.
+   The style lives here, not in base.html, so it survives the
+   background-save swap that re-renders this fragment. #}
+<style>
+@media (max-width:640px) {
+  .fuel-log-table { table-layout:fixed; }
+  .fuel-log-table th, .fuel-log-table td { padding:.4rem .2rem; }
+  .fuel-log-table th { font-size:.55rem; letter-spacing:0; }
+  .fuel-log-table td { font-size:.85rem; }
+  .fuel-log-table .col-mobile-hide { display:none; }
+  .fuel-log-table th:nth-child(1) { width:26px; }
+  .fuel-log-table th:nth-child(2),
+  .fuel-log-table th:nth-child(3),
+  .fuel-log-table th:nth-child(4) { width:48px; }
+  .fuel-log-table input[type="number"] { width:100%; font-size:.8rem; padding:.3rem .2rem; }
+  .fuel-log-table .fuel-presets .preset { font-size:.65rem; padding:.25rem .4rem; margin:0 .25rem .25rem 0; }
+}
+</style>
 <p class="muted">Targets: {{ fuel_targets.carbs_g | round(0) | int }}g carbs, {{ fuel_targets.sodium_mg | round(0) | int }}mg sodium, {{ (fuel_targets.fluid_ml / 29.5735) | round(0) | int }}oz fluid per hour — set them on the dashboard.</p>
 {% if fuel_missed %}
   <p class="flag">Missed fuel hours: {% for r in fuel_missed %}hours {{ r.start }}{% if r.end != r.start %}-{{ r.end }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %} (0g carbs logged)</p>
@@ -18,17 +42,17 @@
   {% endfor %}
 </div>
 <form action="/activities/{{ activity.id }}/fuel" method="post" data-ajax data-update="fuel">
-  <table>
-    <tr><th>Hour</th><th>Carbs (g)</th><th>Sodium (mg)</th><th>Fluid (ml)</th><th>Notes</th><th>vs target</th><th></th></tr>
+  <table class="fuel-log-table">
+    <tr><th>Hour</th><th>Carbs (g)</th><th>Sodium (mg)</th><th>Fluid (ml)</th><th class="col-mobile-hide">Notes</th><th class="col-mobile-hide">vs target</th><th></th></tr>
     {% for row in fuel_rows %}
     <tr>
       <td>{{ row.hour }}</td>
       <td><input type="number" name="carbs_{{ row.hour }}" value="{{ row.carbs_g if row.carbs_g is not none else '' }}" min="0" step="1"></td>
       <td><input type="number" name="sodium_{{ row.hour }}" value="{{ row.sodium_mg if row.sodium_mg is not none else '' }}" min="0" step="1"></td>
       <td><input type="number" name="fluid_{{ row.hour }}" value="{{ row.fluid_ml if row.fluid_ml is not none else '' }}" min="0" step="1"></td>
-      <td><input type="text" name="notes_{{ row.hour }}" value="{{ row.notes }}"></td>
-      <td class="muted">{% if row.has_log %}{{ row.carbs_pct }}% carbs · {{ row.sodium_pct }}% sodium{% else %}—{% endif %}</td>
-      <td>
+      <td class="col-mobile-hide"><input type="text" name="notes_{{ row.hour }}" value="{{ row.notes }}"></td>
+      <td class="muted col-mobile-hide">{% if row.has_log %}{{ row.carbs_pct }}% carbs · {{ row.sodium_pct }}% sodium{% else %}—{% endif %}</td>
+      <td class="fuel-presets">
         <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="310" data-fluid="0">+Tailwind</button>
         <button type="button" class="btn-secondary preset" data-carbs="25" data-sodium="0" data-fluid="0">+Gel</button>
         <button type="button" class="btn-secondary preset" data-carbs="39" data-sodium="0" data-fluid="355">+Coke</button>
