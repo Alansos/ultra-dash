@@ -93,6 +93,27 @@
     .recent-activities .date-full { display:none; }
     .recent-activities .date-short { display:inline; }
   }
+  /* ---------- Race plan segments table ----------
+     Desktop keeps all eight columns. On phones the Flat equiv.,
+     Carbs, Sodium and Fluid columns drop out - the fuel numbers
+     live in the Checklist card below the table, and the flat
+     pace is in the plan summary above it. The four pacing
+     columns that stay (Segment, Distance, Target pace,
+     Cumulative) still measure ~350px at the default table
+     sizing, wider than the ~312px inside the card on a 390px
+     phone, so on phones the table also shrinks slightly and
+     shortens two headers ("Target pace" to "Pace", "Cumulative"
+     to "Time") - measured ~275px worst case, inside the ~282px
+     a 360px phone leaves. No horizontal scroll. */
+  .segments-table .th-short { display:none; }
+  @media (max-width:640px) {
+    .segments-table { font-size:.85rem; }
+    .segments-table th, .segments-table td { white-space:nowrap; padding:.5rem .25rem; }
+    .segments-table th { font-size:.7rem; letter-spacing:.04em; }
+    .segments-table .col-mobile-hide { display:none; }
+    .segments-table .th-full { display:none; }
+    .segments-table .th-short { display:inline; }
+  }
   .flag { color:#FF8787; } .good { color:#69DB7C; } .muted { color:var(--silver); } .warn { color:#FFD43B; }
   .greeting { font-size:1.75rem; font-weight:600; margin:0 0 .5rem; }
   .big-num { font-family:'Oswald', 'Inter', sans-serif; font-size:2rem; font-weight:600; font-variant-numeric:tabular-nums; margin:.25rem 0; }

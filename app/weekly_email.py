@@ -214,12 +214,16 @@ def render_weekly_email(user, summary):
 
 
 def send_email(api_key, to_email, subject, body, http_client=None,
-               from_email=None):
-    """Send one plain-text email via Resend. Raises EmailError unless
-    Resend answers 2xx."""
+               from_email=None, html_body=None):
+    """Send one email via Resend. Raises EmailError unless Resend
+    answers 2xx. body is the plain-text version; html_body, when
+    given, is sent alongside as the "html" field and clients that
+    render HTML show it instead (plain text stays the fallback)."""
     sender = from_email or os.environ.get("RESEND_FROM") or DEFAULT_FROM
     payload = {"from": sender, "to": [to_email],
                "subject": subject, "text": body}
+    if html_body is not None:
+        payload["html"] = html_body
     headers = {"Authorization": f"Bearer {api_key}",
                "Content-Type": "application/json"}
     if http_client is None:
@@ -295,10 +299,117 @@ RESET_TOKEN_TTL_SECONDS = 3600  # 1 hour
 VERIFY_TOKEN_TTL_SECONDS = 24 * 3600  # 24 hours
 
 
+def _token_email_html(link, heading, intro, button_label, expiry,
+                      ignore_note):
+    """Shared HTML shell for the two token emails: dark card, volt
+    button, text moon mark, table layout and inline CSS only (email
+    clients strip <style> blocks and external stylesheets, and
+    ignore web fonts, so the font stack is system fonts with
+    fallbacks). The moon is the numeric character reference
+    &#26376; so the file stays pure ASCII and the mark renders as
+    text in every client."""
+    return (
+        '<!DOCTYPE html>'
+        '<html><body style="margin:0;padding:0;background-color:#0A0A0A;">'
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="background-color:#0A0A0A;">'
+        '<tr><td align="center" style="padding:32px 16px;">'
+        '<table role="presentation" width="600" cellpadding="0" '
+        'cellspacing="0" style="width:100%;max-width:600px;'
+        'background-color:#161616;border:1px solid #262626;'
+        'border-radius:12px;">'
+        # Header: moon mark + wordmark.
+        '<tr><td align="center" style="padding:32px 24px 0 24px;">'
+        '<div style="color:#BEF264;font-size:40px;line-height:1;">'
+        '&#26376;</div>'
+        '<div style="color:#F5F5F5;font-family:-apple-system,'
+        'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        'font-size:15px;font-weight:700;letter-spacing:6px;'
+        'padding-top:12px;">TSUKIYO</div>'
+        '</td></tr>'
+        # Body: heading, intro, button, expiry, plain link, ignore.
+        '<tr><td style="padding:24px 32px 8px 32px;">'
+        f'<div style="color:#F5F5F5;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:22px;font-weight:700;line-height:1.3;">{heading}</div>'
+        f'<p style="color:#D4D4D4;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:16px;line-height:1.6;margin:16px 0 0 0;">{intro}</p>'
+        '</td></tr>'
+        '<tr><td align="center" style="padding:24px 32px 8px 32px;">'
+        '<table role="presentation" cellpadding="0" cellspacing="0">'
+        '<tr><td align="center" style="background-color:#BEF264;'
+        'border-radius:8px;">'
+        f'<a href="{link}" style="display:inline-block;padding:14px 28px;'
+        f'color:#111111;font-family:-apple-system,BlinkMacSystemFont,'
+        f'\'Segoe UI\',Helvetica,Arial,sans-serif;font-size:16px;'
+        f'font-weight:700;text-decoration:none;">{button_label}</a>'
+        '</td></tr></table></td></tr>'
+        '<tr><td style="padding:16px 32px 0 32px;">'
+        f'<p style="color:#A3A3A3;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:14px;line-height:1.6;margin:0;">{expiry}</p>'
+        '<p style="color:#A3A3A3;font-family:-apple-system,'
+        'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        'font-size:14px;line-height:1.6;margin:16px 0 0 0;">'
+        'If the button does not work, copy and paste this link into '
+        'your browser:</p>'
+        f'<p style="color:#BEF264;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:14px;line-height:1.6;word-break:break-all;'
+        f'margin:8px 0 0 0;"><a href="{link}" style="color:#BEF264;'
+        f'text-decoration:underline;">{link}</a></p>'
+        f'<p style="color:#A3A3A3;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:14px;line-height:1.6;margin:16px 0 0 0;">'
+        f'{ignore_note}</p>'
+        '</td></tr>'
+        # Footer: brand only, no new links.
+        '<tr><td align="center" style="padding:32px 24px 24px 24px;">'
+        '<div style="border-top:1px solid #262626;padding-top:16px;'
+        'color:#737373;font-family:-apple-system,BlinkMacSystemFont,'
+        '\'Segoe UI\',Helvetica,Arial,sans-serif;font-size:12px;'
+        'letter-spacing:4px;">TSUKIYO &#26376;</div>'
+        '</td></tr>'
+        '</table></td></tr></table></body></html>'
+    )
+
+
+def render_verification_email_html(link):
+    """HTML version of the verification email (same link, same
+    24-hour expiry, same ignore line as the plain-text body)."""
+    return _token_email_html(
+        link,
+        "Verify your email",
+        "Thanks for joining Tsukiyo. Confirm this is your email by "
+        "opening the link below.",
+        "Verify your email",
+        "This link works once and expires in 24 hours.",
+        "If you did not create this account, ignore this email.")
+
+
+def render_password_reset_email_html(link):
+    """HTML version of the password-reset email (same link, same
+    1-hour expiry, same ignore line as the plain-text body)."""
+    return _token_email_html(
+        link,
+        "Reset your password",
+        "Someone asked to reset the password for this Tsukiyo "
+        "account. If that was you, set a new password with the "
+        "button below.",
+        "Reset your password",
+        "This link works once and expires in 1 hour.",
+        "If that was not you, ignore this email - your password "
+        "stays as it is.")
+
+
 def _send_token_email(user_id, purpose, ttl_seconds, subject, body_template,
-                      link_path, base_url, api_key=None, http_client=None):
+                      link_path, base_url, api_key=None, http_client=None,
+                      html_render=None):
     """Issue a single-use token for (user_id, purpose) and email its
-    link. body_template has one {link} slot. Returns the link.
+    link. body_template has one {link} slot. html_render, when
+    given, is called with the link and its output is sent as the
+    "html" field alongside the plain-text body. Returns the link.
     Raises EmailError when the user is unknown or no API key is
     configured."""
     user = get_user_by_id(user_id)
@@ -310,8 +421,10 @@ def _send_token_email(user_id, purpose, ttl_seconds, subject, body_template,
             "Email is not configured (RESEND_API_KEY is missing).")
     token = db.issue_email_token(user_id, purpose, ttl_seconds)
     link = f"{str(base_url).rstrip('/')}/{link_path}/{token}"
+    html_body = html_render(link) if html_render is not None else None
     send_email(key, user["email"], subject,
-               body_template.format(link=link), http_client=http_client)
+               body_template.format(link=link), http_client=http_client,
+               html_body=html_body)
     return link
 
 
@@ -327,7 +440,8 @@ def send_password_reset_email(user_id, base_url, api_key=None,
         "account. If that was you, set a new password here (the link "
         "works once and expires in 1 hour):\n\n{link}\n\nIf that was "
         "not you, ignore this email - your password stays as it is.\n",
-        "reset-password", base_url, api_key, http_client)
+        "reset-password", base_url, api_key, http_client,
+        html_render=render_password_reset_email_html)
 
 
 def send_verification_email(user_id, base_url, api_key=None,
@@ -342,4 +456,5 @@ def send_verification_email(user_id, base_url, api_key=None,
         "email by opening this link (it works once and expires in "
         "24 hours):\n\n{link}\n\nIf you did not create this account, "
         "ignore this email.\n",
-        "verify", base_url, api_key, http_client)
+        "verify", base_url, api_key, http_client,
+        html_render=render_verification_email_html)

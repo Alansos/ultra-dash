@@ -1,24 +1,31 @@
 {# The in-page share sheet: opened by the Share button on every
    device, every time - never skipped for the native sheet. Save
-   is a plain download link; the rest are buttons the script below
-   wires up. Instagram Stories and Snapchat cannot receive an
-   image from the web directly, so those two copy the image and
-   tell the runner to paste it in the app. More options opens the
-   system share sheet (Web Share API) for anything else; it is
-   hidden by JS when the browser has no Web Share at all, and a
-   failed system share just shows a status message - the sheet
-   itself never breaks. The format picker at the top lists every
-   card format (Route, Stats, Minimal, Fade, Fuel, Story): picking
-   one retargets every action in the sheet - Save, Copy Link,
-   Copy to Clipboard, Instagram Stories, Snapchat, More options -
-   at that format's PNG, so the shared file always matches the
+   shares the PNG as a file when the browser can share files
+   (on iOS that opens the native sheet with "Save Image" one tap
+   away, straight to Photos, instead of the download link's
+   file-preview screen) and falls back to the plain download link
+   otherwise; the rest are buttons the script below wires up.
+   Instagram Stories and Snapchat cannot receive an image from
+   the web directly, so those two copy the image and tell the
+   runner to paste it in the app. More options opens the system
+   share sheet (Web Share API) for anything else; it is hidden
+   by JS when the browser has no Web Share at all, and a failed
+   system share just shows a status message - the sheet itself
+   never breaks. The format picker at the top lists every card
+   format (Route, Stats, Minimal, Fade, Fuel, Story) with a small
+   thumbnail preview of the rendered card for that format, so the
+   runner can see each card before picking it: picking one
+   retargets every action in the sheet - Save, Copy Link, Copy to
+   Clipboard, Instagram Stories, Snapchat, More options - at
+   that format's PNG, so the shared file always matches the
    format the runner picked. #}
 <style>
 .share-format-picker { margin-bottom: 8px; }
 .share-format-label { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--silver); margin-bottom: 8px; }
 .share-format-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.share-format { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; text-align: left; font-size: 1rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.share-format { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; text-align: left; font-size: 1rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .share-format:hover { background: var(--elevated); color: var(--moonlight); }
+.share-format-thumb { width: 100%; height: 64px; object-fit: cover; border-radius: 6px; display: block; }
 .share-format-name { font-weight: 600; }
 .share-format-sub { font-size: .78rem; color: var(--silver); }
 .share-format.selected { border-color: var(--volt); background: var(--elevated); }
@@ -34,12 +41,12 @@
   <div id="share-format-picker" class="share-format-picker" data-activity-id="{{ activity.id }}" data-style="{{ style | default('dark') }}" data-current-template="{{ template | default('route') }}">
     <div class="share-format-label">Format</div>
     <div class="share-format-grid">
-      <button type="button" class="share-format{% if (template | default('route')) == 'route' %} selected{% endif %}" data-template="route" aria-pressed="{% if (template | default('route')) == 'route' %}true{% else %}false{% endif %}"><span class="share-format-name">Route</span><span class="share-format-sub">GPS trace</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'stats' %} selected{% endif %}" data-template="stats" aria-pressed="{% if (template | default('route')) == 'stats' %}true{% else %}false{% endif %}"><span class="share-format-name">Stats</span><span class="share-format-sub">Big numbers</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'minimal' %} selected{% endif %}" data-template="minimal" aria-pressed="{% if (template | default('route')) == 'minimal' %}true{% else %}false{% endif %}"><span class="share-format-name">Minimal</span><span class="share-format-sub">Route + stats</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'fade' %} selected{% endif %}" data-template="fade" aria-pressed="{% if (template | default('route')) == 'fade' %}true{% else %}false{% endif %}"><span class="share-format-name">Fade</span><span class="share-format-sub">Fade by quarter</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'fuel' %} selected{% endif %}" data-template="fuel" aria-pressed="{% if (template | default('route')) == 'fuel' %}true{% else %}false{% endif %}"><span class="share-format-name">Fuel</span><span class="share-format-sub">Fuel vs target</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'story' %} selected{% endif %}" data-template="story" aria-pressed="{% if (template | default('route')) == 'story' %}true{% else %}false{% endif %}"><span class="share-format-name">Story</span><span class="share-format-sub">9:16 for Stories</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'route' %} selected{% endif %}" data-template="route" aria-pressed="{% if (template | default('route')) == 'route' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=route&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Route</span><span class="share-format-sub">GPS trace</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'stats' %} selected{% endif %}" data-template="stats" aria-pressed="{% if (template | default('route')) == 'stats' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=stats&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Stats</span><span class="share-format-sub">Big numbers</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'minimal' %} selected{% endif %}" data-template="minimal" aria-pressed="{% if (template | default('route')) == 'minimal' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=minimal&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Minimal</span><span class="share-format-sub">Route + stats</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'fade' %} selected{% endif %}" data-template="fade" aria-pressed="{% if (template | default('route')) == 'fade' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fade&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Fade</span><span class="share-format-sub">Fade by quarter</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'fuel' %} selected{% endif %}" data-template="fuel" aria-pressed="{% if (template | default('route')) == 'fuel' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fuel&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Fuel</span><span class="share-format-sub">Fuel vs target</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'story' %} selected{% endif %}" data-template="story" aria-pressed="{% if (template | default('route')) == 'story' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=story&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Story</span><span class="share-format-sub">9:16 for Stories</span></button>
     </div>
   </div>
   <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template | default('route') }}&amp;style={{ style | default('dark') }}&amp;download=1" download><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label">Save</span><span class="share-option-sub">Download the PNG</span></span></a>
@@ -58,11 +65,12 @@
 // only reached from the More options row inside the sheet - the
 // old behavior jumped straight to navigator.share on phones,
 // which in the installed PWA fell back to a URL share, and iOS
-// offers no Instagram or Snapchat for a URL share. Save
-// downloads the PNG, Copy Link copies this page's URL, Copy to
-// Clipboard copies the image itself, and Instagram Stories /
-// Snapchat copy the image with a note to paste it in the app -
-// the web cannot hand an image to those apps directly.
+// offers no Instagram or Snapchat for a URL share. Save shares
+// the PNG as a file when the browser can share files, else
+// downloads it from the link; Copy Link copies this page's URL,
+// Copy to Clipboard copies the image itself, and Instagram
+// Stories / Snapchat copy the image with a note to paste it in
+// the app - the web cannot hand an image to those apps directly.
 // The format picker at the top retargets every action at the
 // picked format's PNG: pngUrl and fileName are the single source
 // of truth, and setFormat rewrites them both (plus the Save link
@@ -244,8 +252,36 @@
     if (e.key === 'Escape' && !sheet.hidden) closeSheet();
   });
 
-  // Save is a plain download link; just close the sheet on tap.
-  document.getElementById('share-save').addEventListener('click', function () {
+  // Save: share the PNG as a file when the browser can share
+  // files - on iOS that opens the native sheet with "Save Image"
+  // one tap away, straight to Photos, instead of the download
+  // link's file-preview screen. When file sharing is not
+  // supported (desktop browsers, older browsers) or the share
+  // fails, fall back to the plain download link: a temporary
+  // anchor pointed at the same href the Save link already
+  // carries (pngUrl + '&download=1'), so Save still downloads
+  // the PNG exactly as before.
+  saveLink.addEventListener('click', async function (e) {
+    e.preventDefault();
+    try {
+      var blob = await fetchPngBlob();
+      var file = new File([blob], fileName, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        closeSheet();
+        setStatus('Shared - pick "Save Image" to save it to Photos.', true);
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return; // user cancelled
+      // Any other failure falls through to the download link.
+    }
+    var fallback = document.createElement('a');
+    fallback.href = saveLink.getAttribute('href');
+    fallback.setAttribute('download', fileName);
+    document.body.appendChild(fallback);
+    fallback.click();
+    document.body.removeChild(fallback);
     closeSheet();
     setStatus('Saving...', true);
   });

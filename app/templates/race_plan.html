@@ -144,12 +144,12 @@
 </div>
 <div class="card">
   <h2>Segments</h2>
-  <table>
-    <tr><th>Segment</th><th>Distance</th><th>Target pace</th><th>Flat equiv.</th><th>Cumulative</th><th>Carbs</th><th>Sodium</th><th>Fluid</th></tr>
+  <table class="segments-table">
+    <tr><th>Segment</th><th>Distance</th><th><span class="th-full">Target pace</span><span class="th-short">Pace</span></th><th class="col-mobile-hide">Flat equiv.</th><th><span class="th-full">Cumulative</span><span class="th-short">Time</span></th><th class="col-mobile-hide">Carbs</th><th class="col-mobile-hide">Sodium</th><th class="col-mobile-hide">Fluid</th></tr>
     {% for s in race_plan.segments %}
-    <tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.km }} km</td><td>{{ s.pace_display }} /km</td><td>{{ s.flat_equiv_display }} /km</td><td>{{ s.cum_display }}</td><td>{{ s.carbs_g }} g</td><td>{{ s.sodium_mg }} mg</td><td>{{ s.fluid_ml }} ml</td></tr>
+    <tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.km }} km</td><td>{{ s.pace_display }} /km</td><td class="col-mobile-hide">{{ s.flat_equiv_display }} /km</td><td>{{ s.cum_display }}</td><td class="col-mobile-hide">{{ s.carbs_g }} g</td><td class="col-mobile-hide">{{ s.sodium_mg }} mg</td><td class="col-mobile-hide">{{ s.fluid_ml }} ml</td></tr>
     {% endfor %}
-    <tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance_km }} km</strong></td><td></td><td></td><td><strong>{{ race_plan.total_display }}</strong></td><td><strong>{{ race_plan.total_carbs_g }} g</strong></td><td><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
+    <tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance_km }} km</strong></td><td></td><td class="col-mobile-hide"></td><td><strong>{{ race_plan.total_display }}</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_carbs_g }} g</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
   </table>
 </div>
 <div class="card">
