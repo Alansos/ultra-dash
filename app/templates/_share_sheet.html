@@ -1,0 +1,178 @@
+{# The in-page share sheet: opened by the Share button on every
+   device, every time - never skipped for the native sheet. Save
+   is a plain download link; the rest are buttons the script below
+   wires up. Instagram Stories and Snapchat cannot receive an
+   image from the web directly, so those two copy the image and
+   tell the runner to paste it in the app. More options opens the
+   system share sheet (Web Share API) for anything else; it is
+   hidden by JS when the browser has no Web Share at all, and a
+   failed system share just shows a status message - the sheet
+   itself never breaks. #}
+<div id="share-backdrop" class="share-backdrop" hidden></div>
+<section id="share-sheet" class="share-sheet" role="dialog" aria-modal="true" aria-label="Share options" hidden>
+  <div class="share-grab" aria-hidden="true"></div>
+  <div class="share-sheet-head">
+    <strong>Share</strong>
+    <button type="button" id="share-close" class="share-close" aria-label="Close share options">&times;</button>
+  </div>
+  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template | default('route') }}&amp;style={{ style | default('dark') }}&amp;download=1" download><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label">Save</span><span class="share-option-sub">Download the PNG</span></span></a>
+  <button type="button" id="share-copy-link" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11.5 5.5"/><path d="M14 10a5 5 0 0 0-7.07 0L4.1 12.83a5 5 0 0 0 7.07 7.07L12.5 18.5"/></svg><span class="share-option-text"><span class="share-option-label">Copy Link</span><span class="share-option-sub">Copy the link to this image</span></span></button>
+  <button type="button" id="share-copy-image" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span class="share-option-text"><span class="share-option-label">Copy to Clipboard</span><span class="share-option-sub">Copy the image itself</span></span></button>
+  <button type="button" id="share-instagram" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"/></svg><span class="share-option-text"><span class="share-option-label">Instagram Stories</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
+  <button type="button" id="share-snapchat" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="share-option-text"><span class="share-option-label">Snapchat</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
+  <div class="share-divider" aria-hidden="true"></div>
+  <button type="button" id="share-more" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg><span class="share-option-text"><span class="share-option-label">More options</span><span class="share-option-sub">System share sheet</span></span></button>
+  <p id="share-status" class="ajax-msg muted" role="status"></p>
+</section>
+<script>
+// Share sheet: the Share button ALWAYS opens the in-page sheet
+// first, on every device, so the runner always sees the same
+// five options plus More options. The native system sheet is
+// only reached from the More options row inside the sheet - the
+// old behavior jumped straight to navigator.share on phones,
+// which in the installed PWA fell back to a URL share, and iOS
+// offers no Instagram or Snapchat for a URL share. Save
+// downloads the PNG, Copy Link copies this page's URL, Copy to
+// Clipboard copies the image itself, and Instagram Stories /
+// Snapchat copy the image with a note to paste it in the app -
+// the web cannot hand an image to those apps directly.
+(function () {
+  var btn = document.getElementById('share-btn');
+  var sheet = document.getElementById('share-sheet');
+  var backdrop = document.getElementById('share-backdrop');
+  var statusEl = document.getElementById('share-status');
+  if (!btn || !sheet) return;
+
+  var pngUrl = btn.getAttribute('data-png-url');
+  var fileName = btn.getAttribute('data-file-name');
+  var shareUrl = btn.getAttribute('data-share-url');
+
+  function setStatus(text, ok) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = 'ajax-msg ' + (ok ? 'good' : 'flag');
+  }
+
+  function openSheet() {
+    sheet.hidden = false;
+    backdrop.hidden = false;
+  }
+
+  function closeSheet() {
+    sheet.hidden = true;
+    backdrop.hidden = true;
+  }
+
+  async function fetchPngBlob() {
+    var res = await fetch(pngUrl, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('PNG fetch failed');
+    return await res.blob();
+  }
+
+  async function copyImageBlob(blob) {
+    if (!navigator.clipboard || !window.ClipboardItem) {
+      throw new Error('no-clipboard-image');
+    }
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'image/png': blob })
+    ]);
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  }
+
+  // System share, only from the More options row inside the
+  // sheet. Files when the browser can share them, else the URL.
+  // A missing or failed system share never breaks the sheet: the
+  // row stays hidden when Web Share is absent, and a failure
+  // just shows a status message with the sheet still open.
+  var moreBtn = document.getElementById('share-more');
+  if (moreBtn) {
+    if (!navigator.share) { moreBtn.hidden = true; }
+    moreBtn.addEventListener('click', async function () {
+      try {
+        var blob = await fetchPngBlob();
+        var file = new File([blob], fileName, { type: 'image/png' });
+        if (window.navigator.canShare
+            && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Tsukiyo run' });
+        } else {
+          await navigator.share({ title: 'Tsukiyo run', url: shareUrl });
+        }
+        closeSheet();
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // user cancelled
+        setStatus('System share is not available here - use the options above.', false);
+      }
+    });
+  }
+
+  // The Share button opens the in-page sheet, always - never the
+  // native sheet directly.
+  btn.addEventListener('click', openSheet);
+  document.getElementById('share-close').addEventListener('click', closeSheet);
+  backdrop.addEventListener('click', closeSheet);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !sheet.hidden) closeSheet();
+  });
+
+  // Save is a plain download link; just close the sheet on tap.
+  document.getElementById('share-save').addEventListener('click', function () {
+    closeSheet();
+    setStatus('Saving...', true);
+  });
+
+  document.getElementById('share-copy-link').addEventListener('click', async function () {
+    try {
+      await copyText(shareUrl);
+      setStatus('Link copied.', true);
+    } catch (err) {
+      setStatus('Could not copy the link - copy it from the address bar.', false);
+    }
+  });
+
+  document.getElementById('share-copy-image').addEventListener('click', async function () {
+    try {
+      await copyImageBlob(await fetchPngBlob());
+      setStatus('Image copied.', true);
+    } catch (err) {
+      if (err && err.message === 'no-clipboard-image') {
+        setStatus('This browser cannot copy images - use Save instead.', false);
+      } else {
+        setStatus('Could not copy the image - try Save instead.', false);
+      }
+    }
+  });
+
+  function copyImageForApp(appName) {
+    return async function () {
+      try {
+        await copyImageBlob(await fetchPngBlob());
+        setStatus('Image copied - open ' + appName + ' and paste it into your story.', true);
+      } catch (err) {
+        if (err && err.message === 'no-clipboard-image') {
+          setStatus('This browser cannot copy images - use Save, then share it from Photos.', false);
+        } else {
+          setStatus('Could not copy the image - try Save instead.', false);
+        }
+      }
+    };
+  }
+
+  document.getElementById('share-instagram').addEventListener('click', copyImageForApp('Instagram'));
+  document.getElementById('share-snapchat').addEventListener('click', copyImageForApp('Snapchat'));
+})();
+</script>

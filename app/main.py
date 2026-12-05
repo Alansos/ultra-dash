@@ -918,12 +918,19 @@ def activity_detail(request: Request, activity_id: int):
     prs = personal_records(get_activities_for_user(user["id"]))
     _activity_display(a, units=units, prs=prs)
     fuel = _fuel_rows(a, user)
+    # Route map: the share image re-reads the stored file for its
+    # route, so mirror the PNG route - GPS only when the stored
+    # file actually has track points.
+    points = []
+    if a.get("filename"):
+        points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
     return templates.TemplateResponse(request, "activity.html", {
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
         "activity": a,
+        "has_gps": bool(points),
         "fuel_rows": fuel["fuel_rows"],
         "fuel_targets": fuel["fuel_targets"],
         "fuel_missed": fuel["fuel_missed"],

@@ -1,18 +1,52 @@
 {% extends "base.html" %}
 {% block content %}
+{# Hero stats: the three numbers a runner checks first - Distance,
+   Pace, Time - big and on one row, with Elev gain, NGP, and rTSS
+   as smaller secondary stats below. The hero row stays three
+   across even on a phone (numbers shrink instead of wrapping),
+   so it never wraps awkwardly. #}
+<style>
+.hero-stats { grid-template-columns:repeat(3, 1fr); }
+.hero-stats .stat-num { font-size:2.5rem; }
+.stats-secondary { grid-template-columns:repeat(3, 1fr); }
+@media (max-width:640px) {
+  .hero-stats { grid-template-columns:repeat(3, 1fr); gap:.5rem; }
+  .hero-stats .stat-num { font-size:1.5rem; }
+}
+</style>
 <h1>Run — {{ activity.start_time[:10] if activity.start_time else '—' }}</h1>
 {% if activity.is_pr %}<p class="good"><strong>Personal record</strong> — your fastest {{ activity.pr_label }}.</p>{% endif %}
-<p><a href="/activities">← All activities</a> · <a href="/">Dashboard</a> · <a href="/activities/{{ activity.id }}/share-image">Share image</a> · <a href="/activities/{{ activity.id }}/share-image?style=transparent">Share image (transparent)</a></p>
+<p><a href="/activities">← All activities</a> · <a href="/">Dashboard</a></p>
 
-<div class="stats">
+<div class="stats hero-stats">
   <div class="stat"><div class="stat-label">Distance</div><div class="stat-num">{{ activity.distance_display }}</div></div>
-  <div class="stat"><div class="stat-label">Time</div><div class="stat-num">{{ activity.hours_display }}</div></div>
   <div class="stat"><div class="stat-label">Pace</div><div class="stat-num">{{ activity.pace }} {{ pace_label }}</div></div>
+  <div class="stat"><div class="stat-label">Time</div><div class="stat-num">{{ activity.hours_display }}</div></div>
+</div>
+<div class="stats stats-secondary">
   <div class="stat"><div class="stat-label">Elev gain</div><div class="stat-num">{{ activity.elev_gain_m }} m</div></div>
   <div class="stat"><div class="stat-label">NGP</div><div class="stat-num">{{ activity.ngp_display }} {{ pace_label }}</div></div>
   <div class="stat"><div class="stat-label">rTSS</div><div class="stat-num">{{ activity.rtss_display }}</div></div>
 </div>
 <p class="muted">NGP is your pace adjusted for hills — your flat-ground pace. rTSS is how hard the run was for you, relative to your threshold pace — higher means a bigger dose.</p>
+
+{# The Share button is the same full-width labeled volt CTA as on
+   the share-image page, and it opens the same in-page sheet (see
+   _share_sheet.html) - never the native sheet directly. The PNG
+   it shares is the route-template card, the same image shown
+   below, and the link it copies is this run's share-image page. #}
+<p class="share-cta-wrap"><button type="button" id="share-btn" class="share-cta" aria-label="Share" data-png-url="/activities/{{ activity.id }}/share-image.png?template=route" data-file-name="tsukiyo-run-{{ activity.id }}.png" data-share-url="{{ request.base_url }}activities/{{ activity.id }}/share-image"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg>Share</button></p>
+{% include "_share_sheet.html" %}
+
+<div class="card">
+  <h2>Route</h2>
+  {% if has_gps %}
+  <p><a href="/activities/{{ activity.id }}/share-image?template=route"><img src="/activities/{{ activity.id }}/share-image.png?template=route" alt="Route map for your run" style="max-width:100%; height:auto; border-radius:8px;"></a></p>
+  <p class="muted"><a href="/activities/{{ activity.id }}/share-image">View the full share card</a></p>
+  {% else %}
+  <p class="muted">No GPS track for this run - the share image will show stats only.</p>
+  {% endif %}
+</div>
 
 <div class="card">
   <h2>{{ activity.fade_label }}</h2>

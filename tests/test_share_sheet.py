@@ -156,10 +156,16 @@ def test_share_card_unchanged(client):
     assert "Save to Photos" in html
 
 
-def test_share_sheet_only_on_share_image_view(client):
+def test_share_sheet_also_on_activity_detail(client):
+    # The detail-page redesign puts the same share button + sheet
+    # on the activity page, so the sheet is no longer confined to
+    # the share-image view.
     user = _register(client)
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
     r = client.get(f"/activities/{run['id']}")
     assert r.status_code == 200
-    assert 'id="share-btn"' not in r.text
-    assert 'id="share-sheet"' not in r.text
+    assert 'id="share-btn"' in r.text
+    assert 'id="share-sheet"' in r.text
+    for label in ("Save", "Copy Link", "Copy to Clipboard",
+                  "Instagram Stories", "Snapchat", "More options"):
+        assert label in r.text

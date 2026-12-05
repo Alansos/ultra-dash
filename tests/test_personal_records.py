@@ -157,10 +157,11 @@ def test_pr_badge_only_on_the_record_holder(client):
     assert r.status_code == 200
     assert r.text.count('<span class="good">PR</span>') == 1
     # The badge sits on the faster run's row (Nov 8, listed first),
-    # not on the slower run's row (Nov 1). Anchor on the table cell,
-    # since the dates also appear in the page's embedded chart data.
-    fast_row = r.text.index(">2026-11-08</a>")
-    slow_row = r.text.index(">2026-11-01</a>")
+    # not on the slower run's row (Nov 1). Anchor on the full-date
+    # span in the table cell, since the dates also appear in the
+    # page's embedded chart data.
+    fast_row = r.text.index('<span class="date-full">2026-11-08</span>')
+    slow_row = r.text.index('<span class="date-full">2026-11-01</span>')
     badge = r.text.index('<span class="good">PR</span>')
     assert fast_row < badge < slow_row
 

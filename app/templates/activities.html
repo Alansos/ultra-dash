@@ -46,10 +46,11 @@
 <div class="card">
   <h2>All activities</h2>
   {% if activities %}
-  <table>
-    <tr><th>Date</th><th>Distance</th><th>Time</th><th>Pace</th><th>NGP</th><th>rTSS</th><th>Elev gain</th></tr>
+  {% set month_short = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
+  <table class="recent-activities">
+    <tr><th>Date</th><th>Distance</th><th>Time</th><th class="col-mobile-hide">Pace</th><th>NGP</th><th class="col-mobile-hide">rTSS</th><th class="col-mobile-hide">Elev gain</th></tr>
     {% for a in activities %}
-    <tr><td><a href="/activities/{{ a.id }}">{{ a.start_time[:10] if a.start_time else '—' }}</a>{% if a.is_multi_day %} <span class="muted">({{ a.span_days }} days)</span>{% endif %}{% if a.is_pr %} <span class="good">PR</span>{% endif %}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td>{{ a.pace }} {{ pace_label }}</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td>{{ a.rtss_display }}</td><td>{{ a.elev_gain_m }} m</td></tr>
+    <tr><td><a href="/activities/{{ a.id }}"><span class="date-full">{{ a.start_time[:10] if a.start_time else '—' }}</span><span class="date-short">{% if a.start_time %}{{ month_short[a.start_time[5:7]] }} {{ a.start_time[8:10] | int }}{% else %}—{% endif %}</span></a>{% if a.is_multi_day %} <span class="muted">({{ a.span_days }} days)</span>{% endif %}{% if a.is_pr %} <span class="good">PR</span>{% endif %}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td class="col-mobile-hide">{{ a.pace }} {{ pace_label }}</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td class="col-mobile-hide">{{ a.rtss_display }}</td><td class="col-mobile-hide">{{ a.elev_gain_m }} m</td></tr>
     {% endfor %}
   </table>
   <p class="muted">NGP is your pace adjusted for hills — your flat-ground pace. rTSS is how hard the run was for you, relative to your threshold pace — higher means a bigger dose.</p>
@@ -98,12 +99,15 @@ new Chart(document.getElementById('weeklyChart'), {
     scales: { x: { ticks: { color: '#8995A5' } }, y: { ticks: { color: '#8995A5' } } } }
 });
 
+// On a phone 90+ daily points smoosh into a blob of overlapping markers,
+// so hide the markers and thin the x-axis labels; desktop keeps the dots.
+var isMobileChart = window.matchMedia('(max-width: 640px)').matches;
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#A8C7FA', tension: 0.2 }] },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#A8C7FA', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 }] },
   options: { plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: 8 } }, y: { ticks: { color: '#8995A5' } } } }
+    scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8995A5' } } } }
 });
 </script>
 {% endblock %}

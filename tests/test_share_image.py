@@ -252,11 +252,13 @@ def test_activity_page_has_share_links(client):
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
     r = client.get(f"/activities/{run['id']}")
     assert r.status_code == 200
-    # The activity page links to the viewer pages (a rendered <img>,
-    # long-pressable to Save to Photos on a phone), not the raw PNGs.
+    # The detail page links to the share-image page and embeds the
+    # route PNG as its map; the old "Share image (transparent)"
+    # text link is gone - sharing is a button now, and the
+    # transparent style lives on the share-image page itself.
     assert f"/activities/{run['id']}/share-image" in r.text
-    assert "style=transparent" in r.text
-    assert f"/activities/{run['id']}/share-image.png" not in r.text
+    assert f"/activities/{run['id']}/share-image.png" in r.text
+    assert "Share image (transparent)" not in r.text
 
 def _card_activity(**overrides):
     """An activity dict as _activity_display produces it, for direct
