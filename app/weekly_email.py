@@ -29,6 +29,7 @@ from app import db
 from app.auth import get_user_by_id
 from app.metrics import (fade_trend, fuel_hours, missed_fuel_hours,
                          pmc, score_fuel_hour, sleep_summary, weekly_load)
+from app.units import format_distance, units_for
 
 RESEND_API_URL = "https://api.resend.com/emails"
 DEFAULT_FROM = "onboarding@resend.dev"
@@ -154,63 +155,184 @@ def _missed_ranges_text(ranges):
     return ", ".join(parts)
 
 
-def render_weekly_email(user, summary):
-    """(subject, plain-text body) for one user's weekly summary."""
+def _weekly_email_content(user, summary):
+    """Shared content for the plain-text and HTML renderers:
+    (name, subject, heading, lines). Both versions render exactly
+    these numbers, so they can never drift apart.
+
+    Distance is in the recipient's display units (users.units:
+    'km' or 'mi'). Runs are stored in km; the setting only changes
+    display. units_for() falls back to 'km' when the setting is
+    unset or unrecognised - the same fallback the site uses
+    everywhere else (app.units.units_for). Vert stays in metres,
+    matching the race plan and race prep pages, which never
+    convert vert.
+    """
     from app.auth import display_name_for
 
     name = display_name_for(user)
-    km = summary["km"]
+    units = units_for(user)
+    distance = format_distance(summary["km"], units)
     runs = summary["runs"]
+    run_word = "run" if runs == 1 else "runs"
     ctl = summary["ctl"]
     ctl_part = f"CTL {ctl:.0f}" if ctl is not None else "CTL -"
     if summary["ctl_delta"] is not None:
         ctl_part += f" ({_fmt_delta(summary['ctl_delta'])})"
-    subject = f"Your week: {km} km, {runs} run{'s' if runs != 1 else ''}, {ctl_part}"
+    subject = f"Your week: {distance}, {runs} {run_word}, {ctl_part}"
+    heading = f"Week {summary['week_label']} in numbers"
 
-    lines = [f"Hi {name},", "", f"Week {summary['week_label']} in numbers:", ""]
-    lines.append(
-        f"- {km} km in {runs} run{'s' if runs != 1 else ''}, "
-        f"{summary['hours']} hours on feet, {summary['vert_m']} m vert."
-    )
+    lines = [f"{distance} in {runs} {run_word}, "
+             f"{summary['hours']} hours on feet, "
+             f"{summary['vert_m']} m vert."]
     if ctl is not None:
         prev = (f" (was {summary['ctl_prev']:.0f})"
                 if summary["ctl_prev"] is not None else "")
         lines.append(
-            f"- Fitness: CTL {ctl:.0f}{prev}, ATL {summary['atl']:.0f}, "
+            f"Fitness: CTL {ctl:.0f}{prev}, ATL {summary['atl']:.0f}, "
             f"TSB {summary['tsb']:.0f}."
         )
     else:
-        lines.append("- Fitness: not enough training logged yet for CTL/ATL/TSB.")
+        lines.append(
+            "Fitness: not enough training logged yet for CTL/ATL/TSB.")
     if summary["fade_first"] is not None:
         direction = ("improving" if summary["fade_delta"] < 0
                      else "getting worse" if summary["fade_delta"] > 0
                      else "flat")
         lines.append(
-            f"- Fade: {summary['fade_first']}% -> "
+            f"Fade: {summary['fade_first']}% -> "
             f"{summary['fade_last']}% ({direction})."
         )
     else:
-        lines.append("- Fade: no long runs with fade data this week.")
+        lines.append("Fade: no long runs with fade data this week.")
     if summary["fuel_total"]:
         missed = _missed_ranges_text(summary["fuel_missed"])
-        line = (f"- Fueling (longest run): {summary['fuel_hit']} of "
+        line = (f"Fueling (longest run): {summary['fuel_hit']} of "
                 f"{summary['fuel_total']} hours hit the carb target")
         if missed:
             line += f"; {missed} missed"
         lines.append(line + ".")
     else:
-        lines.append("- Fueling: no fuel logged for the longest run this week.")
+        lines.append("Fueling: no fuel logged for the longest run this week.")
     if summary["sleep_avg"]:
         lines.append(
-            f"- Sleep: 7-day average {summary['sleep_avg']} over "
+            f"Sleep: 7-day average {summary['sleep_avg']} over "
             f"{summary['sleep_nights']} night"
             f"{'s' if summary['sleep_nights'] != 1 else ''}."
         )
     else:
-        lines.append("- Sleep: no sleep data this week.")
-    lines += ["", "Tsukiyo - numbers only, no advice.",
-              "Turn the weekly email off in Settings any time."]
-    return subject, "\n".join(lines)
+        lines.append("Sleep: no sleep data this week.")
+    return name, subject, heading, lines
+
+
+def render_weekly_email(user, summary):
+    """(subject, plain-text body) for one user's weekly summary."""
+    name, subject, heading, lines = _weekly_email_content(user, summary)
+    body_lines = [f"Hi {name},", "", f"{heading}:", ""]
+    body_lines += [f"- {line}" for line in lines]
+    body_lines += ["", "Tsukiyo - numbers only, no advice.",
+                   "Turn the weekly email off in Settings any time."]
+    return subject, "\n".join(body_lines)
+
+
+def render_weekly_email_html(user, summary):
+    """HTML version of the weekly email: the same numbers, in the
+    same display units, as the plain-text body, in the same dark
+    card / volt style as the token emails (inline CSS and table
+    layout only - email clients strip <style> blocks and external
+    stylesheets). The moon is the numeric character reference
+    &#26376; so the file stays pure ASCII."""
+    name, _subject, heading, lines = _weekly_email_content(user, summary)
+    # Stat circles: the headline numbers, one per circle. The
+    # distance reuses the formatted value _weekly_email_content
+    # already computed (lines[0] opens with it, e.g. "42.3 km"), so
+    # the circle is in the recipient's display units by construction.
+    # Three 80px circles fit a phone-width email (3 x 80 + gaps =
+    # 264px inside ~280px of content width on a 375px phone); four
+    # would not fit cleanly at this size, so hours on feet stays in
+    # the detail lines below. CTL with no data shows a dash, never
+    # a made-up number. Table layout + inline CSS only, like the
+    # rest of this email; old Outlook desktop renders the circles
+    # as squares, which is acceptable - the plain-text body is the
+    # fallback.
+    distance_str = lines[0].split(" in ", 1)[0]
+    distance_num, distance_unit = distance_str.rsplit(" ", 1)
+    ctl = summary["ctl"]
+    stats = [(distance_num, distance_unit.upper()),
+             (str(summary["runs"]),
+              "RUN" if summary["runs"] == 1 else "RUNS"),
+             (f"{ctl:.0f}" if ctl is not None else "-", "CTL")]
+    font = ("font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',"
+            "Helvetica,Arial,sans-serif;")
+    cells = "".join(
+        '<td align="center" style="padding:0 6px;">'
+        '<table role="presentation" cellpadding="0" cellspacing="0">'
+        '<tr><td align="center" valign="middle" width="80" height="80" '
+        'style="width:80px;height:80px;border:1px solid #BEF264;'
+        'border-radius:50%;">'
+        f'<div style="color:#BEF264;{font}font-size:20px;font-weight:700;'
+        f'line-height:1.2;">{number}</div>'
+        f'<div style="color:#A3A3A3;{font}font-size:10px;font-weight:700;'
+        f'letter-spacing:2px;line-height:1.4;padding-top:2px;">{label}</div>'
+        '</td></tr></table></td>'
+        for number, label in stats)
+    circles = (
+        '<div style="padding:24px 0 8px 0;">'
+        '<table role="presentation" align="center" cellpadding="0" '
+        'cellspacing="0"><tr>'
+        f'{cells}'
+        '</tr></table></div>')
+    items = "".join(
+        '<p style="color:#D4D4D4;font-family:-apple-system,'
+        'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        'font-size:16px;line-height:1.6;margin:12px 0 0 0;">'
+        f'{line}</p>'
+        for line in lines)
+    return (
+        '<!DOCTYPE html>'
+        '<html><body style="margin:0;padding:0;background-color:#0A0A0A;">'
+        '<table role="presentation" width="100%" cellpadding="0" '
+        'cellspacing="0" style="background-color:#0A0A0A;">'
+        '<tr><td align="center" style="padding:32px 16px;">'
+        '<table role="presentation" width="600" cellpadding="0" '
+        'cellspacing="0" style="width:100%;max-width:600px;'
+        'background-color:#161616;border:1px solid #262626;'
+        'border-radius:12px;">'
+        # Header: moon mark + wordmark.
+        '<tr><td align="center" style="padding:32px 24px 0 24px;">'
+        '<div style="color:#BEF264;font-size:40px;line-height:1;">'
+        '&#26376;</div>'
+        '<div style="color:#F5F5F5;font-family:-apple-system,'
+        'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        'font-size:15px;font-weight:700;letter-spacing:6px;'
+        'padding-top:12px;">TSUKIYO</div>'
+        '</td></tr>'
+        # Body: greeting, heading, the week's numbers.
+        '<tr><td style="padding:24px 32px 8px 32px;">'
+        f'<div style="color:#F5F5F5;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:22px;font-weight:700;line-height:1.3;">{heading}</div>'
+        f'<p style="color:#D4D4D4;font-family:-apple-system,'
+        f'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        f'font-size:16px;line-height:1.6;margin:16px 0 0 0;">'
+        f'Hi {name},</p>'
+        f'{circles}'
+        f'{items}'
+        '</td></tr>'
+        # Footer: brand line + opt-out note.
+        '<tr><td align="center" style="padding:32px 24px 24px 24px;">'
+        '<div style="border-top:1px solid #262626;padding-top:16px;'
+        'color:#737373;font-family:-apple-system,BlinkMacSystemFont,'
+        '\'Segoe UI\',Helvetica,Arial,sans-serif;font-size:12px;'
+        'line-height:1.6;">Tsukiyo - numbers only, no advice.<br>'
+        'Turn the weekly email off in Settings any time.</div>'
+        '<div style="color:#737373;font-family:-apple-system,'
+        'BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;'
+        'font-size:12px;letter-spacing:4px;padding-top:16px;">'
+        'TSUKIYO &#26376;</div>'
+        '</td></tr>'
+        '</table></td></tr></table></body></html>'
+    )
 
 
 def send_email(api_key, to_email, subject, body, http_client=None,
@@ -260,7 +382,9 @@ def send_weekly_email_for_user(user_id, api_key=None, http_client=None,
             "Email is not configured (RESEND_API_KEY is missing).")
     summary = weekly_summary(user_id, today=today)
     subject, body = render_weekly_email(user, summary)
-    send_email(key, user["email"], subject, body, http_client=http_client)
+    html_body = render_weekly_email_html(user, summary)
+    send_email(key, user["email"], subject, body, http_client=http_client,
+               html_body=html_body)
     return subject, body
 
 

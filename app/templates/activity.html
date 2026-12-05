@@ -141,6 +141,18 @@
   {% endif %}
   <p class="muted">Short coach-style feedback from an AI model, based only on this run's summary numbers — distance, pace, NGP, rTSS, fade, and vert. No GPS or raw watch data is sent.</p>
 </div>
+<div class="card danger-zone">
+  <h2>Delete this run</h2>
+  <p>Permanently remove this run, its fuel log, and the uploaded file. This cannot be undone.</p>
+  <p><button type="button" class="btn-danger" id="delete-run-btn">Delete this run</button></p>
+  <div id="delete-run-confirm" hidden>
+    <p><strong>Are you sure?</strong> This run and its fuel log will be gone for good.</p>
+    <form action="/activities/{{ activity.id }}/delete" method="post">
+      <p><button type="submit" class="btn-danger">Yes, delete this run permanently</button>
+      <button type="button" id="delete-run-cancel">Cancel - keep this run</button></p>
+    </form>
+  </div>
+</div>
 <script>
 // Preset buttons add to the hour's inputs. Delegated (not bound per
 // button) so it keeps working after the fuel card is swapped in place
@@ -159,5 +171,22 @@ document.addEventListener('click', function (e) {
   add('sodium', parseFloat(btn.dataset.sodium));
   add('fluid', parseFloat(btn.dataset.fluid));
 });
+// Delete is two-step: the first click only reveals the confirm form,
+// the run is deleted only by submitting that form.
+var deleteBtn = document.getElementById('delete-run-btn');
+var deleteConfirm = document.getElementById('delete-run-confirm');
+var deleteCancel = document.getElementById('delete-run-cancel');
+if (deleteBtn && deleteConfirm) {
+  deleteBtn.addEventListener('click', function () {
+    deleteConfirm.hidden = false;
+    deleteBtn.hidden = true;
+  });
+}
+if (deleteCancel && deleteConfirm && deleteBtn) {
+  deleteCancel.addEventListener('click', function () {
+    deleteConfirm.hidden = true;
+    deleteBtn.hidden = false;
+  });
+}
 </script>
 {% endblock %}

@@ -109,7 +109,7 @@ def test_build_run_summary_contains_the_numbers(client):
     run_id = _seed_run(user["id"])
     a = get_activity_by_id(run_id)
     summary = build_run_summary(a, threshold_pace_s_per_km=282.0)
-    assert summary["distance_km"] == 50.0
+    assert summary["distance"] == 50.0
     assert summary["duration_h"] == 5.5
     assert summary["avg_pace"] == "6:36"
     assert summary["ngp"] == "6:20"

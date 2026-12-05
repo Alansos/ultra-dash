@@ -29,7 +29,7 @@ from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary
@@ -1185,6 +1185,21 @@ def save_activity_notes(request: Request, activity_id: int, feel: str = Form("")
 
 
 
+@app.post("/activities/{activity_id}/delete")
+def delete_activity_route(request: Request, activity_id: int):
+    """Delete one run: its activity row, its fuel logs, and the
+    uploaded file. Login required and owner-only; a missing run or
+    someone else's run just redirects to the Activities list with
+    nothing deleted. On success, back to the Activities list."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    filename = delete_activity(user["id"], activity_id)
+    if filename:
+        (UPLOAD_DIR / Path(filename).name).unlink(missing_ok=True)
+    return RedirectResponse("/activities", status_code=303)
+
+
 @app.post("/activities/{activity_id}/ai-feedback")
 def request_activity_ai_feedback(request: Request, activity_id: int):
     """Get AI coach feedback for a run. Login required. Sends only a
@@ -1200,7 +1215,7 @@ def request_activity_ai_feedback(request: Request, activity_id: int):
         raise HTTPException(status_code=404, detail="Activity not found")
     fitness = get_fitness_assessment(user["id"])
     threshold = user.get("threshold_pace_s_per_km") or (fitness or {}).get("threshold_pace_s_per_km")
-    summary = build_run_summary(a, threshold)
+    summary = build_run_summary(a, threshold, units=units_for(user))
     try:
         text = request_ai_feedback(summary)
     except AIFeedbackNotConfigured:

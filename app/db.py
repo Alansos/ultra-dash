@@ -1158,6 +1158,31 @@ def get_fuel_logs(activity_id):
     return [dict(r) for r in rows]
 
 
+def delete_activity(user_id, activity_id):
+    """Delete one activity and its fuel logs. Scoped to the owner, so
+    deleting someone else's run is a no-op. Returns the deleted
+    activity's stored filename (so the caller can remove the
+    uploaded file too), or None when nothing was deleted."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT filename FROM activities WHERE id = ? AND user_id = ?",
+        (activity_id, user_id),
+    ).fetchone()
+    if row is None:
+        conn.close()
+        return None
+    filename = row["filename"]
+    conn.execute(
+        "DELETE FROM fuel_logs WHERE activity_id = ?", (activity_id,))
+    conn.execute(
+        "DELETE FROM activities WHERE id = ? AND user_id = ?",
+        (activity_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return filename
+
+
 def get_all_activities():
     conn = get_connection()
     rows = conn.execute("SELECT * FROM activities ORDER BY start_time").fetchall()
