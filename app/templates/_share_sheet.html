@@ -7,13 +7,40 @@
    system share sheet (Web Share API) for anything else; it is
    hidden by JS when the browser has no Web Share at all, and a
    failed system share just shows a status message - the sheet
-   itself never breaks. #}
+   itself never breaks. The format picker at the top lists every
+   card format (Route, Stats, Minimal, Fade, Fuel, Story): picking
+   one retargets every action in the sheet - Save, Copy Link,
+   Copy to Clipboard, Instagram Stories, Snapchat, More options -
+   at that format's PNG, so the shared file always matches the
+   format the runner picked. #}
+<style>
+.share-format-picker { margin-bottom: 8px; }
+.share-format-label { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--silver); margin-bottom: 8px; }
+.share-format-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.share-format { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; text-align: left; font-size: 1rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.share-format:hover { background: var(--elevated); color: var(--moonlight); }
+.share-format-name { font-weight: 600; }
+.share-format-sub { font-size: .78rem; color: var(--silver); }
+.share-format.selected { border-color: var(--volt); background: var(--elevated); }
+.share-format.selected .share-format-name { color: var(--volt); }
+</style>
 <div id="share-backdrop" class="share-backdrop" hidden></div>
 <section id="share-sheet" class="share-sheet" role="dialog" aria-modal="true" aria-label="Share options" hidden>
   <div class="share-grab" aria-hidden="true"></div>
   <div class="share-sheet-head">
     <strong>Share</strong>
     <button type="button" id="share-close" class="share-close" aria-label="Close share options">&times;</button>
+  </div>
+  <div id="share-format-picker" class="share-format-picker" data-activity-id="{{ activity.id }}" data-style="{{ style | default('dark') }}" data-current-template="{{ template | default('route') }}">
+    <div class="share-format-label">Format</div>
+    <div class="share-format-grid">
+      <button type="button" class="share-format{% if (template | default('route')) == 'route' %} selected{% endif %}" data-template="route" aria-pressed="{% if (template | default('route')) == 'route' %}true{% else %}false{% endif %}"><span class="share-format-name">Route</span><span class="share-format-sub">GPS trace</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'stats' %} selected{% endif %}" data-template="stats" aria-pressed="{% if (template | default('route')) == 'stats' %}true{% else %}false{% endif %}"><span class="share-format-name">Stats</span><span class="share-format-sub">Big numbers</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'minimal' %} selected{% endif %}" data-template="minimal" aria-pressed="{% if (template | default('route')) == 'minimal' %}true{% else %}false{% endif %}"><span class="share-format-name">Minimal</span><span class="share-format-sub">Route + stats</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'fade' %} selected{% endif %}" data-template="fade" aria-pressed="{% if (template | default('route')) == 'fade' %}true{% else %}false{% endif %}"><span class="share-format-name">Fade</span><span class="share-format-sub">Fade by quarter</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'fuel' %} selected{% endif %}" data-template="fuel" aria-pressed="{% if (template | default('route')) == 'fuel' %}true{% else %}false{% endif %}"><span class="share-format-name">Fuel</span><span class="share-format-sub">Fuel vs target</span></button>
+      <button type="button" class="share-format{% if (template | default('route')) == 'story' %} selected{% endif %}" data-template="story" aria-pressed="{% if (template | default('route')) == 'story' %}true{% else %}false{% endif %}"><span class="share-format-name">Story</span><span class="share-format-sub">9:16 for Stories</span></button>
+    </div>
   </div>
   <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template | default('route') }}&amp;style={{ style | default('dark') }}&amp;download=1" download><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label">Save</span><span class="share-option-sub">Download the PNG</span></span></a>
   <button type="button" id="share-copy-link" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11.5 5.5"/><path d="M14 10a5 5 0 0 0-7.07 0L4.1 12.83a5 5 0 0 0 7.07 7.07L12.5 18.5"/></svg><span class="share-option-text"><span class="share-option-label">Copy Link</span><span class="share-option-sub">Copy the link to this image</span></span></button>
@@ -36,6 +63,11 @@
 // Clipboard copies the image itself, and Instagram Stories /
 // Snapchat copy the image with a note to paste it in the app -
 // the web cannot hand an image to those apps directly.
+// The format picker at the top retargets every action at the
+// picked format's PNG: pngUrl and fileName are the single source
+// of truth, and setFormat rewrites them both (plus the Save link
+// and the share-image page's card and template picker), so no
+// action can ever use a stale format.
 (function () {
   var btn = document.getElementById('share-btn');
   var sheet = document.getElementById('share-sheet');
@@ -46,11 +78,94 @@
   var pngUrl = btn.getAttribute('data-png-url');
   var fileName = btn.getAttribute('data-file-name');
   var shareUrl = btn.getAttribute('data-share-url');
+  var picker = document.getElementById('share-format-picker');
+  var saveLink = document.getElementById('share-save');
 
   function setStatus(text, ok) {
     if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.className = 'ajax-msg ' + (ok ? 'good' : 'flag');
+  }
+
+  function pngUrlFor(template) {
+    return '/activities/' + picker.getAttribute('data-activity-id')
+      + '/share-image.png?template=' + template
+      + '&style=' + picker.getAttribute('data-style');
+  }
+
+  function fileNameFor(template) {
+    var name = 'tsukiyo-run-' + picker.getAttribute('data-activity-id');
+    if (template !== 'route') name += '-' + template;
+    if (picker.getAttribute('data-style') === 'transparent') {
+      name += '-transparent';
+    }
+    return name + '.png';
+  }
+
+  // Keep the share-image page in sync when it is the page showing
+  // the sheet: the card image swaps to the picked format, and the
+  // page's own template picker marks the same format current.
+  // On the activity detail page there is no card or page picker,
+  // so each lookup guards and the sheet still works.
+  function syncPagePicker(template) {
+    var cardImg = document.getElementById('share-card-img');
+    if (cardImg) cardImg.setAttribute('src', pngUrl);
+    var pagePicker = document.getElementById('share-template-picker');
+    if (pagePicker) {
+      var names = { route: 'Route', stats: 'Stats', minimal: 'Minimal',
+                    fade: 'Fade', fuel: 'Fuel', story: 'Story' };
+      var id = pagePicker.getAttribute('data-activity-id');
+      var style = pagePicker.getAttribute('data-style');
+      var spans = pagePicker.querySelectorAll('[data-template]');
+      for (var i = 0; i < spans.length; i++) {
+        var span = spans[i];
+        var t = span.getAttribute('data-template');
+        if (t === template) {
+          span.innerHTML = '<strong>' + names[t] + '</strong>';
+        } else {
+          span.innerHTML = '<a href="/activities/' + id
+            + '/share-image?template=' + t + '&style=' + style + '">'
+            + names[t] + '</a>';
+        }
+      }
+    }
+    var styleToggle = document.getElementById('share-style-toggle');
+    if (styleToggle) {
+      styleToggle.setAttribute(
+        'href',
+        styleToggle.getAttribute('href')
+          .replace(/template=[^&]*/, 'template=' + template));
+    }
+  }
+
+  function setFormat(template) {
+    if (!picker) return;
+    pngUrl = pngUrlFor(template);
+    fileName = fileNameFor(template);
+    if (saveLink) saveLink.setAttribute('href', pngUrl + '&download=1');
+    btn.setAttribute('data-png-url', pngUrl);
+    btn.setAttribute('data-file-name', fileName);
+    var buttons = picker.querySelectorAll('.share-format');
+    for (var i = 0; i < buttons.length; i++) {
+      var isCurrent = buttons[i].getAttribute('data-template') === template;
+      if (isCurrent) {
+        buttons[i].classList.add('selected');
+      } else {
+        buttons[i].classList.remove('selected');
+      }
+      buttons[i].setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+    }
+    picker.setAttribute('data-current-template', template);
+    syncPagePicker(template);
+  }
+
+  if (picker) {
+    var formatButtons = picker.querySelectorAll('.share-format');
+    for (var i = 0; i < formatButtons.length; i++) {
+      formatButtons[i].addEventListener('click', function () {
+        setFormat(this.getAttribute('data-template'));
+      });
+    }
   }
 
   function openSheet() {

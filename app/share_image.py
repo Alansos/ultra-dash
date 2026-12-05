@@ -1,6 +1,6 @@
 """Shareable race-recap image: one run as a 1080x1350 PNG card.
 
-Three templates, each in a dark style (default) or a transparent
+Six templates, each in a dark style (default) or a transparent
 style (style=transparent) with no background, for overlaying on
 photos or video:
 
@@ -11,6 +11,19 @@ photos or video:
   a grid underneath - no route, so it works for runs with no GPS.
 - minimal: the route as the hero with the stats as a dotted list
   underneath, Strava-card style.
+- fade: Tsukiyo's signature card - the fade % as the big anchor
+  number, the four quarter paces as bars, first vs second half,
+  and rTSS with rTSS per hour, so a hard negative split reads
+  differently from an easy jog. A run with no fade data says so
+  plainly instead of showing a number.
+- fuel: carbs per hour against the coach-set target as the big
+  anchor number, a gut score (the share of hours that hit the
+  carb target), and one bar per hour against the target line. A
+  run with no fuel logged says so plainly instead of showing
+  numbers.
+- story: a 9:16 portrait card (1080x1920) built for Instagram
+  Stories - big distance and fade, the moon mark, and the route
+  when the run has GPS, readable at phone-story size.
 
 The transparent card is the product's calling card - it has to
 read as Coros/Strava standard on any photo - so it is kept simpler
@@ -95,6 +108,14 @@ ROUTE_BOX = (MARGIN, 440, W - MARGIN, 980)
 ROUTE_PAD = 36
 # Band the fade row lives in (tests use it to tell fade from no-fade).
 FADE_BAND = (0, 1140, W, 1280)
+# The story card is 9:16 portrait, built for Instagram Stories.
+STORY_W, STORY_H = 1080, 1920
+# Bands the big anchor value lives in on the fade and fuel cards
+# (tests use them to tell a real number from an empty state).
+FADE_VALUE_BAND = (0, 230, W, 470)
+FUEL_VALUE_BAND = (0, 230, W, 470)
+# Band the honest empty-state text lives in on the fade/fuel cards.
+EMPTY_STATE_BAND = (0, 550, W, 800)
 
 # The missing-value dash, spelled out so this file stays pure ASCII.
 MISSING = chr(8212)
@@ -531,24 +552,27 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
     return _finish_png(img)
 
 
-def _finish_png(img):
+def _finish_png(img, size=(W, H)):
     """Downscale to the shipped size and return PNG bytes: the
     downscale is what smooths every edge."""
-    img = img.resize((W, H), Image.LANCZOS)
+    img = img.resize(size, Image.LANCZOS)
     out = io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
 
 
-def _draw_header(draw, m, S, activity, text_fill, label_fill, _c):
+def _draw_header(draw, m, S, activity, text_fill, label_fill, _c,
+                 width=W):
     """Moon mark + wordmark at the left, date at the right. Shared
-    by every template so the brand reads the same on all three."""
+    by every template so the brand reads the same on all of them.
+    width is the card width (the story card is narrower than the
+    landscape cards are tall - it is 1080 wide and 1920 tall)."""
     _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "TSUKIYO", _font(40 * S, "Bold"),
                   text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))
     if date_text:
-        _draw_tracked(draw, (W - MARGIN) * S, 96 * S, date_text,
+        _draw_tracked(draw, (width - MARGIN) * S, 96 * S, date_text,
                       _font(28 * S, "Medium"), label_fill, tracking=4 * S,
                       anchor="rm")
 
@@ -738,19 +762,421 @@ def _render_minimal_card(activity, units, route_points=None, style="dark"):
     return _finish_png(img)
 
 
-TEMPLATES = ("route", "stats", "minimal")
+def _rtss_number(activity):
+    """rTSS as a number, from the stored value or the display
+    string. None when the run has no rTSS."""
+    rtss = activity.get("rtss")
+    if isinstance(rtss, (int, float)):
+        return float(rtss)
+    display = activity.get("rtss_display") or ""
+    if display and display != MISSING:
+        try:
+            return float(display)
+        except ValueError:
+            return None
+    return None
+
+
+def _fade_direction(fade_pct):
+    """Plain words for the sign of a fade: a negative fade is a
+    faster second half, not a mistake."""
+    if fade_pct is None:
+        return ""
+    if fade_pct > 0:
+        return "SLOWER IN THE SECOND HALF"
+    if fade_pct < 0:
+        return "FASTER IN THE SECOND HALF"
+    return "EVEN SPLIT"
+
+
+def _render_fade_card(activity, units, style="dark"):
+    """The fade template: Tsukiyo's signature card. The fade % is
+    the big anchor number, the four quarter paces are bars (taller
+    is slower), first vs second half sit underneath, and rTSS with
+    rTSS per hour sits beside them - so a hard negative split
+    reads differently from an easy jog. A run with no fade data
+    (below the 50K/6h gate, or no quarters) says so plainly:
+    the card never shows a fade number the run does not have."""
+    transparent = style == "transparent"
+    S = SS
+    W2, H2 = W * S, H * S
+    m = MARGIN * S
+    if transparent:
+        img = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    else:
+        img = Image.new("RGB", (W2, H2), BG)
+    draw = ImageDraw.Draw(img)
+
+    def _c(rgb):
+        return rgb + (255,) if transparent else rgb
+
+    text_fill = (WHITE + (255,)) if transparent else WHITE
+    label_fill = (WHITE + (255,)) if transparent else MUTED
+    fade_pct = activity.get("fade_pct")
+
+    if transparent:
+        boxes = [(MARGIN - PANEL_PAD, 40, W - MARGIN + PANEL_PAD, 540),
+                 (MARGIN - PANEL_PAD, 560, W - MARGIN + PANEL_PAD, 1290)]
+        _draw_panels(draw, boxes, S)
+
+    _draw_header(draw, m, S, activity, text_fill, label_fill, _c)
+
+    if fade_pct is None:
+        # Honest empty state: no number is drawn anywhere on the
+        # card, so a short run can never be mistaken for a fade.
+        msg_font = _font(64 * S, "Bold")
+        _draw_tracked(draw, W2 // 2, 620 * S, "NO FADE DATA", msg_font,
+                      text_fill, anchor="mm")
+        sub_font = _font(28 * S, "Regular")
+        _draw_tracked(draw, W2 // 2, 700 * S,
+                      "FADE NEEDS A 50K+ OR 6H+ RUN", sub_font,
+                      label_fill, tracking=2 * S, anchor="mm")
+        _draw_tracked(draw, W2 // 2, 750 * S,
+                      "Quarters show on runs over 50 km or 6 hours.",
+                      _font(24 * S, "Regular"), label_fill, anchor="mm")
+        return _finish_png(img)
+
+    if not transparent:
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+    _draw_tracked(draw, m, 210 * S, _fade_label(activity),
+                  _font(28 * S, "Regular"), label_fill, tracking=4 * S,
+                  anchor="la")
+    value_font = _fit_font(f"{fade_pct:.1f}%", 900 * S, 190 * S, "Bold",
+                           step=2 * S, min_size=12 * S)
+    _draw_tracked(draw, m, 470 * S, f"{fade_pct:.1f}%", value_font,
+                  _c(VOLT), anchor="ls")
+    direction = _fade_direction(fade_pct)
+    if direction:
+        _draw_tracked(draw, m, 500 * S, direction, _font(26 * S, "Regular"),
+                      label_fill, tracking=2 * S, anchor="la")
+
+    # Quarter bars: taller is slower, so fade reads as rising bars.
+    quarters = activity.get("quarters") or []
+    ngps = [activity.get(f"ngp_q{i}_s_per_km") for i in range(1, 5)]
+    present = [n for n in ngps if n]
+    if present:
+        slowest = max(present)
+        base_y = 880
+        max_h = 280
+        col_w = (W2 - 2 * m) // 4
+        for i, n in enumerate(ngps):
+            x = m + i * col_w
+            if n:
+                bar_h = int(n / slowest * max_h) * S
+                draw.rectangle(
+                    [x + 20 * S, (base_y * S) - bar_h,
+                     x + col_w - 20 * S, base_y * S],
+                    fill=_c(VOLT))
+            q = quarters[i] if i < len(quarters) else {}
+            _draw_tracked(draw, x + col_w // 2, 905 * S, f"Q{i + 1}",
+                          _font(24 * S, "Regular"), label_fill,
+                          tracking=2 * S, anchor="ma")
+            pace = (q or {}).get("ngp_display") or MISSING
+            _draw_tracked(draw, x + col_w // 2, 940 * S, pace,
+                          _font(30 * S, "Bold"), text_fill, anchor="ma")
+
+    # First half vs second half, as dotted rows.
+    first = activity.get("first_half_display") or MISSING
+    second = activity.get("second_half_display") or MISSING
+    _draw_dotted_row(draw, m, W2 - m, 1010 * S, "FIRST HALF",
+                     f"{first} {pace_label(units).upper()}", label_fill,
+                     text_fill, S)
+    _draw_dotted_row(draw, m, W2 - m, 1060 * S, "SECOND HALF",
+                     f"{second} {pace_label(units).upper()}", label_fill,
+                     text_fill, S)
+
+    # rTSS and rTSS per hour: the intensity that disambiguates
+    # the fade. rTSS per hour is exact arithmetic (rTSS / hours).
+    rtss_num = _rtss_number(activity)
+    duration_s = activity.get("duration_s") or 0
+    rtss_per_hour = (f"{rtss_num / (duration_s / 3600):.0f}"
+                     if rtss_num is not None and duration_s else MISSING)
+    rtss_text = (f"{rtss_num:.0f}" if rtss_num is not None else MISSING)
+    col_w = (W2 - 2 * m) // 2
+    for i, (label, value) in enumerate(
+            (("rTSS", rtss_text), ("rTSS / HOUR", rtss_per_hour))):
+        x = m + i * col_w
+        _draw_tracked(draw, x, 1140 * S, label, _font(24 * S, "Regular"),
+                      label_fill, tracking=4 * S, anchor="la")
+        _draw_tracked(draw, x, 1172 * S, value, _font(56 * S, "Bold"),
+                      text_fill, anchor="la")
+
+    if not transparent:
+        _draw_tracked(draw, m, 1300 * S, "tsukiyo.app",
+                      _font(24 * S, "Regular"), label_fill, anchor="la")
+
+    return _finish_png(img)
+
+
+def _fuel_summary(activity):
+    """The fuel numbers for a card, from the activity's fuel rows
+    (attached by the PNG route) and targets. None when no fuel was
+    logged for the run: an empty log is a state, never a zero.
+    Gut score is the share of hours that hit the carb target -
+    exact arithmetic on the logged hours, nothing guessed."""
+    rows = activity.get("fuel_rows") or []
+    targets = activity.get("fuel_targets") or {}
+    logged = [r for r in rows if r.get("has_log")]
+    if not logged:
+        return None
+    target_carbs = targets.get("carbs_g")
+    hours = len(rows) or len(logged)
+    total_carbs = sum((r.get("carbs_g") or 0) for r in rows)
+    total_sodium = sum((r.get("sodium_mg") or 0) for r in rows)
+    total_fluid = sum((r.get("fluid_ml") or 0) for r in rows)
+    hits = 0
+    for r in rows:
+        pct = r.get("carbs_pct")
+        if pct is None and target_carbs:
+            pct = (r.get("carbs_g") or 0) / target_carbs * 100
+        if pct is not None and pct >= 100:
+            hits += 1
+    return {
+        "avg_carbs": total_carbs / hours if hours else 0,
+        "target_carbs": target_carbs,
+        "avg_sodium": total_sodium / hours if hours else 0,
+        "avg_fluid": total_fluid / hours if hours else 0,
+        "hit_hours": hits,
+        "total_hours": hours,
+        "gut_pct": round(hits / hours * 100) if hours else 0,
+        "per_hour_carbs": [(r.get("carbs_g") or 0) for r in rows],
+    }
+
+
+def _render_fuel_card(activity, units, style="dark"):
+    """The fuel card: carbs per hour against the coach-set target
+    as the big anchor number, the gut score beside it, one bar
+    per hour against the target line, and sodium/fluid per hour
+    underneath. A run with no fuel logged says so plainly."""
+    transparent = style == "transparent"
+    S = SS
+    W2, H2 = W * S, H * S
+    m = MARGIN * S
+    if transparent:
+        img = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    else:
+        img = Image.new("RGB", (W2, H2), BG)
+    draw = ImageDraw.Draw(img)
+
+    def _c(rgb):
+        return rgb + (255,) if transparent else rgb
+
+    text_fill = (WHITE + (255,)) if transparent else WHITE
+    label_fill = (WHITE + (255,)) if transparent else MUTED
+    summary = _fuel_summary(activity)
+
+    if transparent:
+        boxes = [(MARGIN - PANEL_PAD, 40, W - MARGIN + PANEL_PAD, 580),
+                 (MARGIN - PANEL_PAD, 600, W - MARGIN + PANEL_PAD, 1290)]
+        _draw_panels(draw, boxes, S)
+
+    _draw_header(draw, m, S, activity, text_fill, label_fill, _c)
+
+    if summary is None:
+        msg_font = _font(64 * S, "Bold")
+        _draw_tracked(draw, W2 // 2, 620 * S, "NO FUEL LOGGED", msg_font,
+                      text_fill, anchor="mm")
+        _draw_tracked(draw, W2 // 2, 700 * S, "NO FUEL LOGGED FOR THIS RUN",
+                      _font(28 * S, "Regular"), label_fill,
+                      tracking=2 * S, anchor="mm")
+        _draw_tracked(draw, W2 // 2, 750 * S,
+                      "Log fuel on the activity page to see it here.",
+                      _font(24 * S, "Regular"), label_fill, anchor="mm")
+        return _finish_png(img)
+
+    if not transparent:
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+
+    # Two big numbers: carbs per hour vs target, and the gut score.
+    col_w = (W2 - 2 * m) // 2
+    _draw_tracked(draw, m, 210 * S, "CARBS / HOUR", _font(28 * S, "Regular"),
+                  label_fill, tracking=4 * S, anchor="la")
+    carbs_font = _fit_font(f"{summary['avg_carbs']:.0f} g",
+                           col_w - 12 * S, 150 * S, "Bold",
+                           step=2 * S, min_size=12 * S)
+    _draw_tracked(draw, m, 420 * S, f"{summary['avg_carbs']:.0f} g",
+                  carbs_font, _c(VOLT), anchor="ls")
+    target = summary["target_carbs"]
+    target_text = (f"TARGET {target:g} g / HOUR" if target
+                   else "NO TARGET SET")
+    _draw_tracked(draw, m, 450 * S, target_text, _font(26 * S, "Regular"),
+                  label_fill, tracking=2 * S, anchor="la")
+    gx = m + col_w
+    _draw_tracked(draw, gx, 210 * S, "GUT SCORE", _font(28 * S, "Regular"),
+                  label_fill, tracking=4 * S, anchor="la")
+    gut_font = _fit_font(f"{summary['gut_pct']}%", col_w - 12 * S,
+                         150 * S, "Bold", step=2 * S, min_size=12 * S)
+    _draw_tracked(draw, gx, 420 * S, f"{summary['gut_pct']}%", gut_font,
+                  _c(VOLT), anchor="ls")
+    _draw_tracked(draw, gx, 450 * S, "HOURS HITTING THE CARB TARGET",
+                  _font(26 * S, "Regular"), label_fill, tracking=2 * S,
+                  anchor="la")
+
+    # One bar per hour, against the target line. The scale tops
+    # out at the target or the biggest hour, whichever is larger.
+    per_hour = summary["per_hour_carbs"]
+    n = len(per_hour)
+    base_y = 900
+    max_h = 260
+    top = max([target or 0] + per_hour) or 1
+    chart_x0, chart_x1 = m, W2 - m
+    slot_w = (chart_x1 - chart_x0) // max(n, 1)
+    bar_w = max(8 * S, slot_w - 12 * S)
+    for i, carbs in enumerate(per_hour):
+        bar_h = int(carbs / top * max_h) * S
+        x0 = chart_x0 + i * slot_w + (slot_w - bar_w) // 2
+        fill = _c(VOLT) if target and carbs >= target else MUTED
+        draw.rectangle([x0, base_y * S - bar_h, x0 + bar_w, base_y * S],
+                       fill=fill)
+        if n <= 12:
+            _draw_tracked(draw, chart_x0 + i * slot_w + slot_w // 2,
+                          920 * S, f"H{i + 1}", _font(20 * S, "Regular"),
+                          label_fill, anchor="ma")
+    if target:
+        target_y = base_y * S - int(target / top * max_h) * S
+        draw.line([(chart_x0, target_y), (chart_x1, target_y)],
+                  fill=_c(VOLT), width=3 * S)
+        _draw_tracked(draw, chart_x1, (base_y - int(target / top * max_h) - 8) * S,
+                      "TARGET", _font(20 * S, "Regular"), _c(VOLT),
+                      anchor="ra")
+
+    _draw_dotted_row(draw, m, W2 - m, 1000 * S, "SODIUM / HOUR",
+                     f"{summary['avg_sodium']:.0f} mg", label_fill,
+                     text_fill, S)
+    _draw_dotted_row(draw, m, W2 - m, 1050 * S, "FLUID / HOUR",
+                     f"{summary['avg_fluid']:.0f} ml", label_fill,
+                     text_fill, S)
+    _draw_tracked(draw, m, 1140 * S,
+                  f"{summary['hit_hours']} OF {summary['total_hours']} "
+                  "HOURS HIT THE CARB TARGET",
+                  _font(26 * S, "Regular"), label_fill, tracking=2 * S,
+                  anchor="la")
+
+    if not transparent:
+        _draw_tracked(draw, m, 1300 * S, "tsukiyo.app",
+                      _font(24 * S, "Regular"), label_fill, anchor="la")
+
+    return _finish_png(img)
+
+
+def _render_story_card(activity, units, route_points=None, style="dark"):
+    """The story template: a 9:16 portrait card (1080x1920) for
+    Instagram Stories. Big distance and fade, the moon mark, the
+    route when the run has GPS, and time + rTSS at the foot -
+    readable at phone-story size, with nothing small enough to
+    need a pinch-zoom."""
+    transparent = style == "transparent"
+    S = SS
+    W2, H2 = STORY_W * S, STORY_H * S
+    m = MARGIN * S
+    if transparent:
+        img = Image.new("RGBA", (W2, H2), (0, 0, 0, 0))
+    else:
+        img = Image.new("RGB", (W2, H2), BG)
+    draw = ImageDraw.Draw(img)
+
+    def _c(rgb):
+        return rgb + (255,) if transparent else rgb
+
+    text_fill = (WHITE + (255,)) if transparent else WHITE
+    label_fill = (WHITE + (255,)) if transparent else MUTED
+
+    if transparent:
+        boxes = [(MARGIN - PANEL_PAD, 40, STORY_W - MARGIN + PANEL_PAD, 1010),
+                 (MARGIN - PANEL_PAD, 1560, STORY_W - MARGIN + PANEL_PAD, 1730)]
+        _draw_panels(draw, boxes, S)
+
+    _draw_header(draw, m, S, activity, text_fill, label_fill, _c,
+                 width=STORY_W)
+
+    if not transparent:
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+
+    # Big distance, then fade: the two numbers a story is for.
+    _draw_tracked(draw, m, 260 * S, "DISTANCE", _font(28 * S, "Regular"),
+                  label_fill, tracking=4 * S, anchor="la")
+    dist = (activity.get("distance_display") or "").split()
+    number = dist[0] if dist else MISSING
+    unit = dist[1] if len(dist) > 1 else ""
+    num_font = _fit_font(number, 900 * S, 260 * S, "Bold",
+                         step=2 * S, min_size=12 * S)
+    num_w = _tracked_width(num_font, number)
+    _draw_tracked(draw, m, 560 * S, number, num_font, text_fill,
+                  anchor="ls")
+    if unit:
+        _draw_tracked(draw, m + num_w + 24 * S, 560 * S, unit,
+                      _font(72 * S, "Bold"), text_fill, anchor="ls")
+
+    fade_pct = activity.get("fade_pct")
+    _draw_tracked(draw, m, 640 * S, _fade_label(activity),
+                  _font(28 * S, "Regular"), label_fill, tracking=4 * S,
+                  anchor="la")
+    fade_text = f"{fade_pct:.1f}%" if fade_pct is not None else MISSING
+    _draw_tracked(draw, m, 820 * S, fade_text,
+                  _fit_font(fade_text, 900 * S, 150 * S, "Bold",
+                            step=2 * S, min_size=12 * S),
+                  _c(VOLT), anchor="ls")
+
+    # The route fills the middle of the story when the run has GPS.
+    rbox = (m, 900 * S, W2 - m, 1500 * S)
+    box = (rbox[0] + ROUTE_PAD * S, rbox[1] + ROUTE_PAD * S,
+           rbox[2] - ROUTE_PAD * S, rbox[3] - ROUTE_PAD * S)
+    projected = _project_route(route_points, box)
+    projected = _clean_route(projected, S)
+    if projected:
+        draw.line(projected, fill=_c(VOLT), width=12 * S, joint="curve")
+        r = 13 * S
+        sx, sy = projected[0]
+        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(VOLT))
+        ex, ey = projected[-1]
+        draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
+    else:
+        _draw_tracked(draw, W2 // 2, 1200 * S, "NO GPS TRACK",
+                      _font(28 * S, "Regular"), label_fill, tracking=6 * S,
+                      anchor="mm")
+
+    # Time and rTSS at the foot, then the moon mark and URL.
+    items = _stats_items(activity, units)
+    by_label = dict(items)
+    foot = [("TIME", by_label.get("TIME", MISSING)),
+            ("rTSS", by_label.get("rTSS", MISSING))]
+    col_w = (W2 - 2 * m) // 2
+    for i, (label, value) in enumerate(foot):
+        x = m + i * col_w
+        _draw_tracked(draw, x, 1600 * S, label, _font(24 * S, "Regular"),
+                      label_fill, tracking=4 * S, anchor="la")
+        _draw_tracked(draw, x, 1632 * S, value,
+                      _fit_font(value, col_w - 12 * S, 64 * S, "Bold",
+                                step=2 * S, min_size=12 * S),
+                      text_fill, anchor="la")
+    _draw_moon_mark(draw, m, 1780 * S, 56 * S, _c(VOLT))
+    _draw_tracked(draw, m + 76 * S, 1808 * S, "tsukiyo.app",
+                  _font(28 * S, "Regular"), label_fill, anchor="lm")
+
+    return _finish_png(img, size=(STORY_W, STORY_H))
+
+
+TEMPLATES = ("route", "stats", "minimal", "fade", "fuel", "story")
 
 
 def render_share_image(activity, units, route_points=None, style="dark",
                        template="route"):
     """PNG bytes for one activity's share card. activity is a row
     already through main._activity_display (distance_display,
-    ngp_display, rtss_display, fade_pct). template picks the
-    layout - route, stats, or minimal - and any unknown value
-    falls back to route. style 'transparent' gives the same card
-    as RGBA with no background; any other value is the dark card."""
+    ngp_display, rtss_display, fade_pct, quarters, and - for the
+    fuel card - fuel_rows and fuel_targets, attached by the PNG
+    route). template picks the layout - route, stats, minimal,
+    fade, fuel, or story - and any unknown value falls back to
+    route. style 'transparent' gives the same card as RGBA with
+    no background; any other value is the dark card."""
     if template == "stats":
         return _render_stats_card(activity, units, style)
     if template == "minimal":
         return _render_minimal_card(activity, units, route_points, style)
+    if template == "fade":
+        return _render_fade_card(activity, units, style)
+    if template == "fuel":
+        return _render_fuel_card(activity, units, style)
+    if template == "story":
+        return _render_story_card(activity, units, route_points, style)
     return _render_route_card(activity, units, route_points, style)

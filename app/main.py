@@ -34,7 +34,7 @@ from app.push import (PushNotConfigured, notify_sync_imported,
 from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race, personal_records
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
-from app.share_image import extract_route_points, render_share_image
+from app.share_image import TEMPLATES, extract_route_points, render_share_image
 from app.ultrasignup import get_ultrasignup_results
 from app.units import (UNITS_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
@@ -945,9 +945,11 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
     """A shareable PNG recap of one run: the GPS route as a volt line
     on dark, with distance, time, NGP, vert, rTSS, and night fade for
     long runs. template picks the layout - route (the trace as the
-    hero), stats (big distance + stat grid, no route), or minimal
-    (route + dotted stat list); any unknown value falls back to
-    route. style=transparent gives the same card with no background,
+    hero), stats (big distance + stat grid, no route), minimal
+    (route + dotted stat list), fade (fade % by quarter), fuel
+    (carbs per hour vs target), or story (9:16 portrait for
+    Instagram Stories); any unknown value falls back to route.
+    style=transparent gives the same card with no background,
     for overlaying on photos or video; any other style value falls
     back to the dark card. Login required; 404 for unknown runs or
     runs that belong to someone else. ?download=1 serves it as a
@@ -961,10 +963,16 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
         raise HTTPException(status_code=404, detail="Activity not found")
     units = units_for(user)
     _activity_display(a, units=units)
+    # The fuel card needs the run's fuel log and targets: attach
+    # them to the display row so the renderer can draw the card
+    # (or its honest "no fuel logged" state) from the same dict.
+    fuel = _fuel_rows(a, user)
+    a["fuel_rows"] = fuel["fuel_rows"]
+    a["fuel_targets"] = fuel["fuel_targets"]
     points = []
     if a.get("filename"):
         points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
-    t = template if template in ("route", "stats", "minimal") else "route"
+    t = template if template in TEMPLATES else "route"
     png = render_share_image(a, units, route_points=points, style=style,
                              template=t)
     headers = {}
@@ -996,7 +1004,7 @@ def activity_share_image_page(request: Request, activity_id: int,
     a = get_activity_by_id(activity_id)
     if a is None or a.get("user_id") != user["id"]:
         raise HTTPException(status_code=404, detail="Activity not found")
-    t = template if template in ("route", "stats", "minimal") else "route"
+    t = template if template in TEMPLATES else "route"
     return templates.TemplateResponse(request, "share_image.html", {
         "user": user,
         "activity": a,
