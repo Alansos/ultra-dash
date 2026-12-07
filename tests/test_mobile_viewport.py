@@ -59,3 +59,13 @@ def test_share_page_has_viewport_meta(client):
     r = client.get(f"/share/{token}")
     assert r.status_code == 200
     assert VIEWPORT_META in r.text
+
+def test_landing_grids_stack_on_mobile(client):
+    # The fade section and the race-results row were inline two/three-column
+    # grids with no breakpoint: on a phone the fade copy squeezed to half
+    # the screen. Both now carry a class with a 640px stacking rule.
+    r = client.get("/")
+    assert r.status_code == 200
+    assert 'class="fade-grid"' in r.text
+    assert 'class="race-grid"' in r.text
+    assert "grid-template-columns:1fr" in r.text

@@ -1,6 +1,19 @@
 {% extends "base.html" %}
 {% block body_class %} class="landing"{% endblock %}
 {% block content %}
+<style>
+  /* Landing mobile fix: the fade section and the race-results row are
+     inline two/three-column grids with no breakpoint, so on a phone the
+     fade copy squeezes to half the screen and the race cards to a third.
+     Stack both to one column under the same 640px breakpoint base.html
+     uses everywhere else. */
+  .fade-grid { display:grid; grid-template-columns:1fr 1fr; gap:64px; align-items:center; }
+  .race-grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:40px; }
+  @media (max-width:640px) {
+    .fade-grid { grid-template-columns:1fr; gap:28px; }
+    .race-grid { grid-template-columns:1fr; }
+  }
+</style>
 {# Hero video: "Trail Running in Fontainebleau Forest at Dawn" by
    Florian Delée, Pexels (free license, no attribution required).
    Source: https://www.pexels.com/video/trail-running-in-fontainebleau-forest-at-dawn-31990880/
@@ -39,16 +52,16 @@
 </div>
 
 <section id="fade" style="padding:84px 0; border-top:1px solid var(--border);">
-  <div style="display:grid; grid-template-columns:1fr 1fr; gap:64px; align-items:center;">
+  <div class="fade-grid">
     <div>
       <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0;">The fade</p>
       <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0; margin-top:14px;">The fade is the race.</h2>
-      <p class="muted" style="font-size:16px; margin-top:12px;">Your last quarter against your first, with the hills stripped out. It&rsquo;s the number that decides a 100-miler — and the one no other app puts front and center.</p>
+      <p class="muted" style="font-size:16px; margin-top:12px;">Your second half against your first, with the hills stripped out. It&rsquo;s the number that decides a 100-miler — and the one no other app puts front and center.</p>
       <p class="muted" style="font-size:16px;">When the number is negative, you finished stronger than you started. That&rsquo;s the goal.</p>
     </div>
     <div>
-      <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:76px; font-weight:600; color:var(--volt); line-height:1;">18.0%</div>
-      <p class="muted" style="font-size:14px; margin-top:8px;">Miami 100 &middot; Sep 27, 2026 &middot; last quarter vs first, grade-adjusted</p>
+      <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:76px; font-weight:600; color:var(--volt); line-height:1;">12.7%</div>
+      <p class="muted" style="font-size:14px; margin-top:8px;">Miami 100 &middot; Sep 27, 2026 &middot; second half vs first, grade-adjusted</p>
       <div style="display:flex; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px 10px 18px; margin-top:26px;">
         <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="none" stroke="#BEF264" stroke-width="1.5"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q1</div><div style="font-size:17px; font-weight:600;">5:58</div></div>
         <div style="flex:1; text-align:center;"><svg width="40" height="40" viewBox="0 0 34 34"><path d="M22 3 A14 14 0 1 0 22 31 A11 11 0 1 1 22 3 Z" fill="#BEF264"/></svg><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.1em; margin-top:8px;">Q2</div><div style="font-size:17px; font-weight:600;">6:12</div></div>
@@ -87,7 +100,7 @@
   <p style="font-size:11px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0;">Built by a finisher</p>
   <h2 style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; color:var(--moonlight); text-transform:uppercase; letter-spacing:0; margin-top:14px;">Made by someone who runs the races it measures.</h2>
   <p class="muted" style="font-size:16px; margin-top:12px; max-width:560px;">Tsukiyo is built by Alan Lopez, a 21-year-old ultrarunner. Every feature in it comes from a race he ran.</p>
-  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:40px;">
+  <div class="race-grid">
     <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">28:35</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Badger 100</div><div class="muted" style="font-size:13px;">August 2026 &middot; 100 miles</div></div>
     <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">30:45</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Miami 100</div><div class="muted" style="font-size:13px;">September 2026 &middot; 100 miles, no aid</div></div>
     <div class="card"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:28px; font-weight:600;">9:54</div><div style="font-size:13px; font-weight:600; margin-top:4px;">Lakefront 50</div><div class="muted" style="font-size:13px;">October 2026 &middot; 50 miles</div></div>
