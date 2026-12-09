@@ -47,9 +47,10 @@ def test_activities_table_has_mobile_compact_markup(client):
     assert '<span class="date-full">2026-12-04</span>' in r.text
     # Pace, rTSS and Elev gain are the columns phones drop.
     assert '<th class="col-mobile-hide">Pace</th>' in r.text
-    assert '<th class="col-mobile-hide">rTSS</th>' in r.text
+    assert ('<th class="col-mobile-hide" title="Running Training Stress'
+            ' Score — how hard the run was on your body">rTSS</th>') in r.text
     assert '<th class="col-mobile-hide">Elev gain</th>' in r.text
-    assert r.text.count('<th class="col-mobile-hide">') == 3
+    assert r.text.count('<th class="col-mobile-hide') == 3
     assert r.text.count('<td class="col-mobile-hide">') == 3
     assert '<td class="col-mobile-hide">100.0 m</td>' in r.text
 
@@ -67,18 +68,24 @@ def test_activities_desktop_seven_column_table_still_renders(client):
     _seed_run(client)
     r = client.get("/activities")
     assert r.status_code == 200
-    # All seven desktop headers, in order.
+    # All seven desktop headers, in order. NGP and rTSS carry a
+    # plain-language title tooltip (cleaner slice).
+    ngp_th = ('<th title="Normalized Graded Pace — your pace if the'
+              ' course were flat">NGP</th>')
+    rtss_th = ('<th class="col-mobile-hide" title="Running Training'
+               ' Stress Score — how hard the run was on your body">'
+               'rTSS</th>')
     for header in ("<th>Date</th>", "<th>Distance</th>", "<th>Time</th>",
-                   '<th class="col-mobile-hide">Pace</th>', "<th>NGP</th>",
-                   '<th class="col-mobile-hide">rTSS</th>',
+                   '<th class="col-mobile-hide">Pace</th>', ngp_th,
+                   rtss_th,
                    '<th class="col-mobile-hide">Elev gain</th>'):
         assert header in r.text
     assert r.text.index("<th>Date</th>") < r.text.index("<th>Distance</th>")
     assert (r.text.index("<th>Distance</th>")
             < r.text.index('<th class="col-mobile-hide">Pace</th>'))
     assert (r.text.index('<th class="col-mobile-hide">Pace</th>')
-            < r.text.index("<th>NGP</th>"))
-    assert (r.text.index("<th>NGP</th>")
+            < r.text.index(ngp_th))
+    assert (r.text.index(ngp_th)
             < r.text.index('<th class="col-mobile-hide">Elev gain</th>'))
     # Full ISO date still in the markup (desktop shows it).
     assert '<span class="date-full">2026-12-04</span>' in r.text

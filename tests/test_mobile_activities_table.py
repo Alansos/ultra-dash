@@ -43,7 +43,8 @@ def test_dashboard_table_has_mobile_compact_markup(client):
     assert '<span class="date-short">Nov 26</span>' in r.text
     # Elev gain and rTSS are the columns phones drop.
     assert '<th class="col-mobile-hide">Elev gain</th>' in r.text
-    assert '<th class="col-mobile-hide">rTSS</th>' in r.text
+    assert ('<th class="col-mobile-hide" title="Running Training Stress'
+            ' Score — how hard the run was on your body">rTSS</th>') in r.text
     assert '<td class="col-mobile-hide">100.0 m</td>' in r.text
 
 
@@ -65,9 +66,12 @@ def test_desktop_six_column_table_still_renders(client):
     _seed_run(client)
     r = client.get("/")
     assert r.status_code == 200
-    # All six desktop headers, in order.
+    # All six desktop headers, in order. NGP carries a plain-language
+    # title tooltip (cleaner slice).
     for header in ("<th>Date</th>", "<th>Distance</th>", "<th>Time</th>",
-                   "Elev gain", "<th>NGP</th>", "rTSS"):
+                   "Elev gain",
+                   ('<th title="Normalized Graded Pace — your pace if'
+                    ' the course were flat">NGP</th>'), "rTSS"):
         assert header in r.text
     # Full ISO date still in the markup (desktop shows it).
     assert '<span class="date-full">2026-11-26</span>' in r.text

@@ -74,7 +74,10 @@ def test_sleep_score_shows_on_profile_and_no_timing_leaks(client):
     _seed_sleep(user["id"])
     r = client.get("/u/alan")
     assert r.status_code == 200
-    assert "Sleep score 82" in r.text
+    # The score renders as the dashboard's coloured bar, not plain text.
+    assert 'class="score-fill score-good"' in r.text
+    assert 'style="width: 82%"' in r.text
+    assert ">82<" in r.text
     assert "good" in r.text
     assert "Last night" in r.text
     # Nothing about the night's timing reaches the page.
@@ -90,8 +93,9 @@ def test_sleep_score_uses_latest_night(client):
     _seed_sleep(user["id"], date="2026-12-03", score=70)
     _seed_sleep(user["id"], date="2026-12-04", score=91)
     r = client.get("/u/alan")
-    assert "Sleep score 91" in r.text
-    assert "Sleep score 70" not in r.text
+    assert 'style="width: 91%"' in r.text
+    assert ">91<" in r.text
+    assert ">70<" not in r.text
 
 
 def test_sleep_score_band_follows_score(client):
@@ -99,7 +103,8 @@ def test_sleep_score_band_follows_score(client):
     set_username(user["id"], "alan")
     _seed_sleep(user["id"], score=55)
     r = client.get("/u/alan")
-    assert "Sleep score 55" in r.text
+    assert 'class="score-fill score-poor"' in r.text
+    assert 'style="width: 55%"' in r.text
     assert "poor" in r.text
 
 
@@ -129,7 +134,8 @@ def test_sleep_score_visible_to_other_viewers(client):
     _register(client, email="bob@test.com")
     # Bob (logged in) views Alan's profile: the score is public.
     r = client.get("/u/alan")
-    assert "Sleep score 82" in r.text
+    assert 'class="score-fill score-good"' in r.text
+    assert ">82<" in r.text
 
 
 # --- Feature B: upcoming races, db helpers ---

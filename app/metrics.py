@@ -724,6 +724,147 @@ def fade_trend(activities, units=UNITS_KM):
         })
     return sorted(out, key=lambda r: r["date"])
 
+
+def latest_fade_activity(activities):
+    """The most recent run with quarter NGP data - the fade hero's
+    run - or None. Quarters are what the hero chart and the night
+    timeline are drawn from."""
+    best = None
+    for a in _dated(activities):
+        if all(a.get(f"ngp_q{i}_s_per_km") for i in range(1, 5)):
+            if best is None or a["start_time"] > best["start_time"]:
+                best = a
+    return best
+
+
+# SVG geometry for the night timeline (viewBox 0 0 335 190, like the
+# mockup): the chart sits inside an 8px left margin and a 14px top
+# margin, with the hour axis below it.
+_TIMELINE_W = 335
+_TIMELINE_X0 = 8
+_TIMELINE_WID = 319
+_TIMELINE_Y0 = 18
+_TIMELINE_H = 118
+
+
+def _clock_hhmm(dt):
+    return f"{dt.hour:02d}:{dt.minute:02d}"
+
+
+def night_timeline(activity, units=UNITS_KM):
+    """Fade-first hero data for one long run: its quarter paces plus a
+    day/night timeline, both from data the app already stores.
+
+    Quarters are the four stored NGP values (grade-adjusted pace);
+    the timeline plots them at their elapsed midpoints and shades
+    the night hours (22:00-05:00) the run actually passed through,
+    from the run's recorded start clock time. Returns None when the
+    run has no quarter data, no start time, or no duration.
+
+    The returned dict is template-ready: quarter bar heights and
+    SVG coordinates are computed here, so the template only renders
+    numbers. "bar_pct" is pace relative to the slowest quarter
+    (taller bar = slower quarter - the fade, drawn). Night bands
+    are exact hour-boundary intervals, merged across midnight.
+    """
+    quarters_ngp = [activity.get(f"ngp_q{i}_s_per_km") for i in range(1, 5)]
+    if not all(quarters_ngp):
+        return None
+    start_time = activity.get("start_time")
+    duration = activity.get("duration_s") or 0
+    if not start_time or duration <= 0:
+        return None
+    try:
+        start = datetime.fromisoformat(start_time)
+    except ValueError:
+        return None
+    # Stored times carry a "Z" from GPX but the app reads them as the
+    # run's local clock time everywhere else; drop the tzinfo so the
+    # night-window comparison stays naive like the rest of the app.
+    if start.tzinfo is not None:
+        start = start.replace(tzinfo=None)
+    end = start + timedelta(seconds=duration)
+    paces = [format_pace(pace_s_per_unit(q, units), 1)
+             for q in quarters_ngp]
+    fastest, slowest = min(quarters_ngp), max(quarters_ngp)
+    quarters = []
+    for i, (q, pace) in enumerate(zip(quarters_ngp, paces)):
+        mid = start + timedelta(seconds=duration * (i + 0.5) / 4)
+        x_pct = (i + 0.5) / 4 * 100
+        if slowest > fastest:
+            y_pct = (slowest - q) / (slowest - fastest) * 70 + 10
+        else:
+            y_pct = 45.0
+        quarters.append({
+            "label": f"Q{i + 1}",
+            "pace": pace,
+            "bar_pct": round(q / slowest * 100),
+            "x_pct": round(x_pct, 1),
+            "clock": _clock_hhmm(mid),
+            "svg_x": round(_TIMELINE_X0 + x_pct / 100 * _TIMELINE_WID, 1),
+            "svg_y": round(_TIMELINE_Y0 + y_pct / 100 * _TIMELINE_H, 1),
+        })
+    # Night bands: walk the run hour by hour; an hour is night when
+    # its clock hour is 22, 23, 0, 1, 2, 3 or 4.
+    night_hours = set(range(NIGHT_START_HOUR, 24)) | set(
+        range(0, NIGHT_END_HOUR))
+    spans = []
+    hour = start.replace(minute=0, second=0, microsecond=0)
+    while hour < end:
+        nxt = hour + timedelta(hours=1)
+        seg_start = max(start, hour)
+        seg_end = min(end, nxt)
+        if seg_start < seg_end and hour.hour in night_hours:
+            spans.append((seg_start, seg_end))
+        hour = nxt
+    merged = []
+    for s, e in spans:
+        if merged and merged[-1][1] == s:
+            merged[-1] = (merged[-1][0], e)
+        else:
+            merged.append((s, e))
+    night_bands = []
+    for s, e in merged:
+        x0 = (s - start).total_seconds() / duration * 100
+        x1 = (e - start).total_seconds() / duration * 100
+        night_bands.append({
+            "x0_pct": round(x0, 1),
+            "x1_pct": round(x1, 1),
+            "label": f"{_clock_hhmm(s)} – {_clock_hhmm(e)}",
+            "svg_x": round(_TIMELINE_X0 + x0 / 100 * _TIMELINE_WID, 1),
+            "svg_width": round((x1 - x0) / 100 * _TIMELINE_WID, 1),
+        })
+    # Axis: start clock, end clock, and each night band's edges.
+    axis = [{"x_pct": 0.0, "label": _clock_hhmm(start),
+             "svg_x": _TIMELINE_X0},
+            {"x_pct": 100.0, "label": _clock_hhmm(end),
+             "svg_x": _TIMELINE_X0 + _TIMELINE_WID}]
+    for b in night_bands:
+        axis.append({"x_pct": b["x0_pct"],
+                     "label": b["label"].split(" – ")[0],
+                     "svg_x": b["svg_x"]})
+        axis.append({"x_pct": b["x1_pct"],
+                     "label": b["label"].split(" – ")[1],
+                     "svg_x": round(b["svg_x"] + b["svg_width"], 1)})
+    axis = sorted(axis, key=lambda a: a["x_pct"])
+    seen = set()
+    deduped = []
+    for a in axis:
+        if a["label"] in seen:
+            continue
+        seen.add(a["label"])
+        deduped.append(a)
+    return {
+        "date": start_time[:10],
+        "km": round(convert_distance(activity.get("distance_km") or 0.0,
+                                     units), 1),
+        "duration_display": format_duration(duration),
+        "is_night_fade": is_night_fade(start_time, duration),
+        "quarters": quarters,
+        "night_bands": night_bands,
+        "axis": deduped[:5],
+    }
+
 # --- Descent load (slice 23) ---
 
 DESCENT_MIN_GRADE = 0.01  # 1% downhill: gentler segments do not count

@@ -38,8 +38,8 @@
 {% if sleep_score is not none %}
 <div class="card">
   <h2>Sleep</h2>
-  <p>Sleep score {{ sleep_score }} · {{ sleep_score_band }}</p>
-  <p class="muted">Last night</p>
+  <div class="score-row"><span class="score-label">Sleep score</span><div class="score-bar"><div class="score-fill score-{{ sleep_score_band }}" style="width: {{ sleep_score }}%"></div></div><strong>{{ sleep_score }}</strong></div>
+  <p class="muted">Last night · {{ sleep_score_band }}</p>
 </div>
 {% endif %}
 <div class="card">

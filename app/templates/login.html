@@ -20,6 +20,8 @@
   button:hover { background:#BEF264; }
   button:focus-visible { outline:2px solid #BEF264; outline-offset:2px; }
   .flag { color:#FF8787; } .muted { color:#9A9A9A; }
+  .google-btn { display:block; text-align:center; box-sizing:border-box; background:#1A1A1A; border:1px solid #2A2A2A; color:#F2F2F2; padding:.6rem 1.25rem; border-radius:8px; font-size:1rem; font-weight:700; margin-top:1rem; }
+  .google-btn:hover { border-color:#BEF264; text-decoration:none; }
 </style>
 </head>
 <body>
@@ -27,6 +29,7 @@
 <div class="card">
   <h2>Login</h2>
   {% if error %}<p class="flag">{{ error }}</p>{% endif %}
+  {% if login_message %}<p class="muted">{{ login_message }}</p>{% endif %}
   <form action="/login" method="post">
     <label for="email">Email</label>
     <input id="email" name="email" type="email" required>
@@ -34,6 +37,7 @@
     <input id="password" name="password" type="password" required minlength="8">
     <button type="submit">Login</button>
   </form>
+  <a class="google-btn" href="/auth/google/login">Continue with Google</a>
   <p class="muted">Don't have an account? <a href="/register">Register</a></p>
   <p class="muted"><a href="/forgot-password">Forgot password?</a></p>
 </div>

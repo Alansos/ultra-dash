@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+/* Settings: stacked buttons must not touch. Two shared helpers, both
+   with a 10px vertical gap (row-gap) so buttons that wrap onto their
+   own line on a phone never sit flush against each other. The column
+   gap stays .25rem, the whitespace-sized gap side-by-side buttons
+   already had, so nothing that sits side by side moves. */
+.settings-btn-stack { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+.settings-btn-row, #photo-card form { display:flex; flex-wrap:wrap; align-items:center; gap:10px .25rem; }
+</style>
 <h1>Settings</h1>
 {% if settings_message %}<p class="muted">{{ settings_message }}</p>{% endif %}
 <div class="card">
@@ -79,7 +88,7 @@
   <h2>Push notifications</h2>
   {% if push_configured %}
   <p class="muted">Get a notification on this device when a run syncs from COROS.</p>
-  <p><button type="button" class="btn" id="push-toggle-btn">{% if push_subscribed %}Turn off notifications{% else %}Turn on notifications{% endif %}</button>
+  <p class="settings-btn-row"><button type="button" class="btn" id="push-toggle-btn">{% if push_subscribed %}Turn off notifications{% else %}Turn on notifications{% endif %}</button>
   <button type="button" class="btn btn-secondary" id="push-test-btn"{% if not push_subscribed %} hidden{% endif %}>Send a test notification</button></p>
   <p class="muted" id="push-status">{% if push_subscribed %}Notifications are on for this device.{% else %}Notifications are off.{% endif %}</p>
   {% else %}
@@ -107,12 +116,14 @@
     <p class="good">Connected to your COROS account.</p>
     {% if coros_last_sync %}<p class="muted">Last sync: <span class="local-date" data-utc="{{ coros_last_sync }}">{{ coros_last_sync[:10] }}</span></p>{% endif %}
     {% if coros_auto_sync_enabled %}<p class="muted">Auto-sync on{% if coros_last_auto_sync %} · last run <span class="local-date" data-utc="{{ coros_last_auto_sync }}">{{ coros_last_auto_sync[:10] }}</span>{% endif %}</p>{% else %}<p class="muted">Auto-sync off — turn it on above.</p>{% endif %}
+    <div class="settings-btn-stack">
     <form action="/coros/sync" method="post">
       <button type="submit">Sync now</button>
     </form>
     <form action="/coros/disconnect" method="post">
       <button type="submit" class="btn-secondary">Disconnect</button>
     </form>
+    </div>
   {% else %}
     <p class="muted">Link your COROS account and your runs will import automatically — no more exporting files by hand. You'll sign in on COROS's own page; Tsukiyo never sees your password.</p>
     <p><a class="btn" href="/coros/connect">Connect COROS</a></p>
@@ -133,10 +144,25 @@
   {% endif %}
 </div>
 
+<div class="card" id="google-signin">
+  <h2>Google sign-in</h2>
+  {% if google_message %}<p class="muted">{{ google_message }}</p>{% endif %}
+  {% if google_connected %}
+    <p class="good">Signed in with Google.</p>
+    <form action="/google/disconnect" method="post">
+      <button type="submit" class="btn-secondary">Disconnect Google</button>
+    </form>
+    <p class="muted">Your account still works with email and password — use Forgot password if you never set one.</p>
+  {% else %}
+    <p class="muted">Link your Google account to sign in with one tap. Tsukiyo only sees your Google email address.</p>
+    <p><a class="btn" href="/auth/google/login">Continue with Google</a></p>
+  {% endif %}
+</div>
+
 <div class="card" id="upload">
   <h2>Upload a run</h2>
   {% if upload_error %}<p class="flag">{{ upload_error }}</p>{% endif %}
-  <form action="/upload" method="post" enctype="multipart/form-data">
+  <form action="/upload" method="post" enctype="multipart/form-data" class="settings-btn-row">
     <label class="btn" for="file">Choose a run file</label>
     <input type="file" id="file" name="file" accept=".gpx,.fit" required>
     <span id="fileName" class="muted file-name">No file chosen</span>
@@ -191,6 +217,11 @@
   <h2>Delete account</h2>
   <p class="muted">Permanently delete your account and all of your data — runs, fuel logs, sleep, race plans, your COROS connection, and your profile. This cannot be undone.</p>
   <p><a class="btn btn-secondary" href="/settings/delete-account">Delete my account</a></p>
+</div>
+<div class="card">
+  <h2>Log out</h2>
+  <p class="muted">Sign out of Tsukiyo on this device.</p>
+  <p><a class="btn btn-secondary" href="/logout">Log out</a></p>
 </div>
 <script>
 // COROS sync dates are stored as UTC ISO timestamps. Show them in the

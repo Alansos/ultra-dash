@@ -64,9 +64,9 @@ def _seed_populated(client, user):
 def _order(html):
     """Positions of the five Home sections, in page order."""
     return (
+        html.index("Night fade trend"),
         html.index("Next race"),
         html.index("Fitness"),
-        html.index("Night fade trend"),
         html.index("Sleep"),
         html.index("Recent activities"),
     )
@@ -76,8 +76,9 @@ def test_home_has_five_sections_in_spec_order(client):
     _register(client)
     r = client.get("/")
     assert r.status_code == 200
-    nxt, fit, fade, sleep, recent = _order(r.text)
-    assert nxt < fit < fade < sleep < recent
+    fade, nxt, fit, sleep, recent = _order(r.text)
+    # Fade-first home: the fade hero leads, the rest drop below it.
+    assert fade < nxt < fit < sleep < recent
 
 
 def test_home_sections_in_order_with_data(client):

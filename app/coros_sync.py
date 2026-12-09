@@ -35,8 +35,8 @@ anomalies detected" error (seen for both 30-day and 7-day ranges,
 2026-11-27). The list-then-download-by-labelId flow is the only
 download path that works live.
 
-Token storage is plaintext SQLite (see app/db.py) - a known limitation,
-not production-hardened. Tokens are never rendered in templates or logs.
+Token storage is Fernet-encrypted in SQLite (see
+app/token_crypto.py). Tokens are never rendered in templates or logs.
 """
 
 import secrets
@@ -47,6 +47,7 @@ from pathlib import Path
 from app import db
 from app.coros_mcp import MAX_FILES_PER_SYNC, CorosMcpClient, CorosMcpError
 from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
+from app.token_crypto import TokenCryptoError
 from app.fit_parser import parse_fit
 from app.metrics import day_chunks_json, descent_columns, fade_columns, normalized_graded_pace, rtss
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
@@ -86,8 +87,13 @@ def _ensure_access_token(connection, http_client=None):
         raise CorosSyncError(
             f"Could not refresh your COROS login ({exc}) - please reconnect "
             "your account.") from exc
-    db.save_coros_connection(connection["user_id"], fresh,
-                             connection["client_id"], connection.get("redirect_uri"))
+    try:
+        db.save_coros_connection(connection["user_id"], fresh,
+                                 connection["client_id"], connection.get("redirect_uri"))
+    except TokenCryptoError as exc:
+        raise CorosSyncError(
+            "Could not save your refreshed COROS login - token encryption "
+            "is not set up (set TOKEN_ENCRYPTION_KEY on the server first).") from exc
     return fresh["access_token"]
 
 
@@ -344,6 +350,9 @@ def sync_recent_activities(user_id, client_factory=None, http_client=None,
 
     if not summary["errors"]:
         db.set_coros_last_synced(user_id, datetime.now(timezone.utc).isoformat())
+    # First-party analytics: one row per completed sync, whether it
+    # was started by the Sync button, sync-on-open, or the schedule.
+    db.log_event(user_id, "coros_sync")
     return summary
 
 

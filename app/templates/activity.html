@@ -25,8 +25,8 @@
 </div>
 <div class="stats stats-secondary">
   <div class="stat"><div class="stat-label">Elev gain</div><div class="stat-num">{{ activity.elev_gain_m }} m</div></div>
-  <div class="stat"><div class="stat-label">NGP</div><div class="stat-num">{{ activity.ngp_display }} {{ pace_label }}</div></div>
-  <div class="stat"><div class="stat-label">rTSS</div><div class="stat-num">{{ activity.rtss_display }}</div></div>
+  <div class="stat" title="Normalized Graded Pace — your pace if the course were flat"><div class="stat-label">NGP</div><div class="stat-num">{{ activity.ngp_display }} {{ pace_label }}</div></div>
+  <div class="stat" title="Running Training Stress Score — how hard the run was on your body"><div class="stat-label">rTSS</div><div class="stat-num">{{ activity.rtss_display }}</div></div>
 </div>
 <p class="muted">NGP is your pace adjusted for hills — your flat-ground pace. rTSS is how hard the run was for you, relative to your threshold pace — higher means a bigger dose.</p>
 
@@ -62,7 +62,7 @@
     {% endfor %}
   </div>
   <p>First half <strong>{{ activity.first_half_display }} {{ pace_label }}</strong> · Second half <strong>{{ activity.second_half_display }} {{ pace_label }}</strong></p>
-  <p>Fade: <strong>{{ activity.fade_pct }}%</strong> &middot; rTSS {{ activity.rtss_display }} (second-half NGP vs first-half NGP)</p>
+  <p>Fade: <strong>{{ activity.fade_pct }}%</strong> — your second half was {{ activity.fade_pct | abs }}% {% if activity.fade_pct >= 0 %}slower{% else %}faster{% endif %} than your first half &middot; rTSS {{ activity.rtss_display }}</p>
   {% if activity.fade_start_hour %}<p>Fade starts: hour {{ activity.fade_start_hour }} of the run — the first quarter more than 10% slower than your fastest quarter.</p>{% endif %}
   <p class="muted">Quarter paces are grade-adjusted (Minetti 2002): a slow quarter on a climb is terrain, not fade. Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
   {% else %}

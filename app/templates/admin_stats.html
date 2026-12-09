@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Admin stats</h1>
+<p class="muted">First-party only — every number below comes from our own database. No third-party analytics, no tracking cookies.</p>
+<div class="card">
+  <h2>Users</h2>
+  <p>Total users: <strong>{{ stats.total_users }}</strong></p>
+  <p>Signups last 7 days: <strong>{{ stats.signups_7d }}</strong></p>
+  <p>Signups last 30 days: <strong>{{ stats.signups_30d }}</strong></p>
+  <p>Users who logged in, last 7 days: <strong>{{ stats.logins_7d }}</strong></p>
+  <p>Users who logged in, last 30 days: <strong>{{ stats.logins_30d }}</strong></p>
+</div>
+<div class="card">
+  <h2>Activity</h2>
+  <p>COROS syncs last 7 days: <strong>{{ stats.syncs_7d }}</strong></p>
+  <p>Run uploads last 7 days: <strong>{{ stats.uploads_7d }}</strong></p>
+  <p>Total activities: <strong>{{ stats.total_activities }}</strong></p>
+</div>
+<div class="card">
+  <h2>Connections</h2>
+  <p>COROS connected: <strong>{{ stats.coros_connections }}</strong></p>
+  <p>Garmin connected: <strong>{{ stats.garmin_connections }}</strong></p>
+</div>
+{% endblock %}

@@ -57,6 +57,71 @@ h2 .card-icon { vertical-align: -5px; }
 </div>
 {% endif %}
 
+<!-- Fade hero: the Night fade trend section, moved first on the page
+     and kept bare (mockup C) - no card chrome, no image, no
+     watermark, no edge bar. Just the number, the quarter bars, and
+     the trend chart on midnight, like a results sheet. The hero
+     supersedes card C's in-grid position, not its treatment. -->
+<section id="fade-hero" style="padding:6px 4px 0; margin-bottom:28px;">
+  <div style="font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--volt); font-weight:600;"><svg class="card-icon" data-card="night-fade" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 0 1 10.5 4 8.5 8.5 0 1 0 20 13.5z"/><path d="M18.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#A78BFA" stroke="none"/></svg> Night fade trend <span style="color:var(--silver);">&nbsp;&middot;&nbsp; Long runs</span></div>
+  {% if fade_trend %}
+  <div style="font-family:'Oswald', 'Inter', sans-serif; font-size:56px; font-weight:700; line-height:1.05; color:var(--volt); margin:6px 0 2px;" title="Fade — how much slower your second half was than your first half">{{ fade_trend[-1].fade_pct }}%</div>
+  <p style="font-size:13px; color:var(--silver); line-height:1.5;">{% if fade_trend[-1].fade_pct >= 0 %}Second half {{ fade_trend[-1].fade_pct }}% slower than the first half{% else %}Second half {{ fade_trend[-1].fade_pct | abs }}% faster than the first half{% endif %} &middot; Last long run {{ fade_trend[-1].date }} &middot; {{ fade_trend[-1].km }} {{ unit_label }}</p>
+  {% if night_timeline %}
+  <div style="display:flex; gap:8px; align-items:flex-end; margin-top:16px; height:118px;">
+    {% for q in night_timeline.quarters %}
+    <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%;">
+      <div style="font-size:11px; font-weight:600; color:var(--moonlight); margin-bottom:4px;">{{ q.pace }}</div>
+      <div style="width:100%; height:{{ q.bar_pct }}%; max-height:82px; background:var(--volt); border-radius:4px 4px 0 0; opacity:.85;"></div>
+      <div style="font-size:10px; color:var(--silver); margin-top:4px;">{{ q.label }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted">NGP pace by quarter, {{ pace_label }} — taller is slower. Last long run {{ night_timeline.date }}.</p>
+  {% endif %}
+  <canvas id="fadeChart"></canvas>
+  {% for r in fade_trend %}
+  <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · {% if r.is_night_fade %}night fade{% else %}fade{% endif %} {{ r.fade_pct }}%</p>
+  {% endfor %}
+  <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
+  {% else %}
+  <p class="muted">Upload a run over 50 km or 6 hours and your fade trend will show here.</p>
+  {% endif %}
+</section>
+
+<!-- Night timeline: where the fade happened. Night hours (22:00-05:00)
+     are shaded, pace is the volt line - drawn from the same run's
+     quarter NGP data, never invented. -->
+<section id="night-timeline" style="padding:6px 4px 0; margin-bottom:28px;">
+  <div style="font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--silver); font-weight:600;"><span style="color:var(--volt);">Night timeline</span>{% if night_timeline %} &nbsp;&middot;&nbsp; {{ night_timeline.date }} &middot; {{ night_timeline.km }} {{ unit_label }} &middot; {{ night_timeline.duration_display }}{% endif %}</div>
+  {% if night_timeline %}
+  <p style="font-size:13px; color:var(--silver); line-height:1.5; margin-top:6px;">Where the fade happened. Night hours are shaded, pace is the volt line.</p>
+  <svg viewBox="0 0 335 190" xmlns="http://www.w3.org/2000/svg" style="display:block; width:100%; height:auto; margin-top:10px;" role="img" aria-label="Night timeline for {{ night_timeline.date }}">
+    {% for b in night_timeline.night_bands %}
+    <rect x="{{ b.svg_x }}" y="18" width="{{ b.svg_width }}" height="118" fill="#1C2430" />
+    {% if b.svg_width > 40 %}
+    <text x="{{ b.svg_x + b.svg_width / 2 }}" y="32" fill="#BEF264" font-size="10" text-anchor="middle" letter-spacing="2">&#9790; NIGHT</text>
+    <text x="{{ b.svg_x + b.svg_width / 2 }}" y="46" fill="#8995A5" font-size="9" text-anchor="middle">{{ b.label }}</text>
+    {% endif %}
+    {% endfor %}
+    <polyline points="{% for q in night_timeline.quarters %}{{ q.svg_x }},{{ q.svg_y }} {% endfor %}" fill="none" stroke="#BEF264" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+    {% for q in night_timeline.quarters %}
+    <circle cx="{{ q.svg_x }}" cy="{{ q.svg_y }}" r="4" fill="#0B0E12" stroke="#BEF264" stroke-width="2" />
+    <text x="{{ q.svg_x }}" y="{{ q.svg_y - 10 }}" fill="#E8EDF5" font-size="10.5" text-anchor="middle" font-weight="600">{{ q.pace }}</text>
+    {% endfor %}
+    <line x1="8" y1="150" x2="327" y2="150" stroke="#232D3A" />
+    {% for a in night_timeline.axis %}
+    <text x="{{ a.svg_x }}" y="166" fill="#8995A5" font-size="9" text-anchor="{% if loop.first %}start{% elif loop.last %}end{% else %}middle{% endif %}">{{ a.label }}</text>
+    {% endfor %}
+  </svg>
+  {% if night_timeline.is_night_fade %}
+  <p style="font-size:13px; color:var(--silver); line-height:1.5; margin-top:10px;"><span style="color:var(--volt);">&#9790;</span> The second half ran at night. Pace falls off inside the shaded band — that is night fade, drawn instead of described.</p>
+  {% endif %}
+  {% else %}
+  <p class="muted">Run a long run over 50 km or 6 hours and the night timeline will show here.</p>
+  {% endif %}
+</section>
+
 <div class="grid">
   <!-- Next race -->
   <section class="card span-8">
@@ -68,7 +133,7 @@ h2 .card-icon { vertical-align: -5px; }
       <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; line-height:1;">{% if guidance and guidance.days_to_race is not none %}{{ guidance.days_to_race }}{% else %}—{% endif %}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:6px;">Days to go</div></div>
       <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; line-height:1;">{{ race_plan.goal_display }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:6px;">Goal time</div></div>
       <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; line-height:1;">{{ race_plan.total_display }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:6px;">Projected</div></div>
-      <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; line-height:1; color:var(--volt);">{% if race_plan.fade_pct is not none %}{{ race_plan.fade_pct }}%{% else %}—{% endif %}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:6px;">Projected fade</div></div>
+      <div title="Projected fade — how much slower your second half is expected to be than your first half"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:34px; font-weight:600; line-height:1; color:var(--volt);">{% if race_plan.fade_pct is not none %}{{ race_plan.fade_pct }}%{% else %}—{% endif %}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:6px;">Projected fade</div></div>
     </div>
     <div class="muted" style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border); font-size:13px;">{% if race_plan.over_goal_display %}Projected {{ race_plan.over_goal_display }} over your goal with your fade applied &middot; {% endif %}Fuel target <strong style="color:var(--moonlight);">{{ fuel_targets.carbs_g | round(0) | int }} g carbs / hr</strong></div>
     {% elif race_date %}
@@ -85,10 +150,11 @@ h2 .card-icon { vertical-align: -5px; }
     <div class="label"><span><svg class="card-icon" data-card="fitness" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M7 20v-6M12 20V8M17 20v-9"/></svg> Fitness &middot; Performance management</span><span class="tag">90 days</span></div>
     {% if pmc %}
     <div style="display:flex; gap:32px; margin-bottom:8px; flex-wrap:wrap;">
-      <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.ctl }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">CTL &middot; Fitness</div></div>
-      <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.atl }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">ATL &middot; Fatigue</div></div>
-      <div><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.tsb }} {% if pmc.tsb > 0 %}<span style="color:var(--accent); font-size:15px;">&#9650;</span>{% endif %}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">TSB &middot; Form</div></div>
+      <div title="Chronic Training Load — your long-term fitness, built up over the last 6 weeks"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.ctl }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">CTL &middot; Fitness</div></div>
+      <div title="Acute Training Load — how tired you are right now, from the last 7 days"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.atl }}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">ATL &middot; Fatigue</div></div>
+      <div title="Training Stress Balance — your form; above zero means fresh, below zero means tired"><div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:26px; font-weight:600; line-height:1.05;">{{ pmc.tsb }} {% if pmc.tsb > 0 %}<span style="color:var(--accent); font-size:15px;">&#9650;</span>{% endif %}</div><div class="muted" style="font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; margin-top:4px;">TSB &middot; Form</div></div>
     </div>
+    <p class="muted">CTL is your long-term fitness, ATL is how tired you are right now, TSB is your form — above zero means fresh, below zero means tired.</p>
     <p class="muted">{% if pmc.tsb > 5 %}Fresh — a good day for a hard effort.{% elif pmc.tsb < -10 %}Deep in the hole — back off.{% else %}Neutral form — train as planned.{% endif %}</p>
     <canvas id="pmcChart"></canvas>
     {% else %}
@@ -108,22 +174,6 @@ h2 .card-icon { vertical-align: -5px; }
       {% for b in back_to_backs %}<p class="good">Back-to-back: {{ b.day1 }} ({{ b.day1_km }} {{ unit_label }}) + {{ b.day2 }} ({{ b.day2_km }} {{ unit_label }})</p>{% endfor %}
     {% endif %}
     {% if not alerts and not spikes and not back_to_backs %}<p class="good">Workload looks steady — no alerts.</p>{% endif %}
-  </section>
-
-  <!-- Night fade trend -->
-  <section class="card span-4">
-    <div class="label"><span><svg class="card-icon" data-card="night-fade" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 0 1 10.5 4 8.5 8.5 0 1 0 20 13.5z"/><path d="M18.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#A78BFA" stroke="none"/></svg> Night fade trend</span><span class="tag">Long runs</span></div>
-    {% if fade_trend %}
-    <div class="num" style="font-family:'Oswald', 'Inter', sans-serif; font-size:40px; font-weight:600; color:var(--volt); line-height:1;">{{ fade_trend[-1].fade_pct }}%</div>
-    <div class="muted" style="font-size:13px; margin-top:6px;">Last long run &middot; {{ fade_trend[-1].date }} &middot; {{ fade_trend[-1].km }} {{ unit_label }}</div>
-    <canvas id="fadeChart"></canvas>
-    {% for r in fade_trend %}
-    <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · {% if r.is_night_fade %}night fade{% else %}fade{% endif %} {{ r.fade_pct }}%</p>
-    {% endfor %}
-    <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
-    {% else %}
-    <p class="muted">Upload a run over 50 km or 6 hours and your fade trend will show here.</p>
-    {% endif %}
   </section>
 
   <!-- Sleep -->
@@ -178,7 +228,7 @@ h2 .card-icon { vertical-align: -5px; }
     {% if activities %}
     {% set month_short = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
     <table class="recent-activities">
-      <tr><th>Date</th><th>Distance</th><th>Time</th><th class="col-mobile-hide">Elev gain</th><th>NGP</th><th class="col-mobile-hide">rTSS</th></tr>
+      <tr><th>Date</th><th>Distance</th><th>Time</th><th class="col-mobile-hide">Elev gain</th><th title="Normalized Graded Pace — your pace if the course were flat">NGP</th><th class="col-mobile-hide" title="Running Training Stress Score — how hard the run was on your body">rTSS</th></tr>
       {% for a in activities %}
       <tr><td><a href="/activities/{{ a.id }}"><span class="date-full">{{ a.start_time[:10] if a.start_time else '—' }}</span><span class="date-short">{% if a.start_time %}{{ month_short[a.start_time[5:7]] }} {{ a.start_time[8:10] | int }}{% else %}—{% endif %}</span></a>{% if a.is_pr %} <span class="good">PR</span>{% endif %}</td><td>{{ a.distance_display }}</td><td>{{ a.hours_display }}</td><td class="col-mobile-hide">{{ a.elev_gain_m }} m</td><td>{{ a.ngp_display }} {{ pace_label }}</td><td class="col-mobile-hide">{{ a.rtss_display }}</td></tr>
       {% endfor %}

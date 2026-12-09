@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from app.token_crypto import TokenCryptoError, decrypt_token, encrypt_token
+
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "ultra.db"
 
 SCHEMA = """
@@ -75,7 +77,103 @@ def init_db():
     _migrate_users_bio()
     _migrate_push_subscriptions()
     _migrate_upcoming_races()
+    _migrate_events()
+    _migrate_users_google_id()
 
+
+
+def _migrate_users_google_id():
+    """Add the google_id column to a pre-existing users table.
+
+    google_id is the Google subject id for the account that signed
+    in with Google (NULL when the user never has). It is plain TEXT
+    with no UNIQUE constraint - uniqueness is enforced in code
+    (app/auth.py get_user_by_google_id / set_google_id), so a
+    pre-existing DB migrates without a table rebuild.
+    """
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "google_id" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN google_id TEXT")
+        conn.commit()
+    conn.close()
+
+
+def _migrate_events():
+    """Create the first-party analytics table: one row per event
+    (register, login, coros_sync, upload, ai_feedback). No third
+    party ever sees this table; it exists so the admin stats page
+    can answer "is anyone using this?" from our own database."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          event TEXT NOT NULL,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def log_event(user_id, event):
+    """Record one analytics event for a user. Never raises: analytics
+    must not break the request that triggered it."""
+    try:
+        conn = get_connection()
+        conn.execute(
+            "INSERT INTO events (user_id, event) VALUES (?, ?)",
+            (user_id, event),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def get_admin_stats():
+    """Counts for the admin stats page, all from our own tables.
+    Logins count distinct users (a rough daily/weekly active user
+    number); everything else counts rows. Windows use SQLite's
+    datetime('now'), which is UTC like CURRENT_TIMESTAMP."""
+    conn = get_connection()
+
+    def one(sql, params=()):
+        return conn.execute(sql, params).fetchone()[0]
+
+    stats = {
+        "total_users": one("SELECT COUNT(*) FROM users"),
+        "signups_7d": one(
+            "SELECT COUNT(*) FROM users"
+            " WHERE created_at >= datetime('now', '-7 days')"),
+        "signups_30d": one(
+            "SELECT COUNT(*) FROM users"
+            " WHERE created_at >= datetime('now', '-30 days')"),
+        "logins_7d": one(
+            "SELECT COUNT(DISTINCT user_id) FROM events"
+            " WHERE event = 'login'"
+            " AND created_at >= datetime('now', '-7 days')"),
+        "logins_30d": one(
+            "SELECT COUNT(DISTINCT user_id) FROM events"
+            " WHERE event = 'login'"
+            " AND created_at >= datetime('now', '-30 days')"),
+        "syncs_7d": one(
+            "SELECT COUNT(*) FROM events"
+            " WHERE event = 'coros_sync'"
+            " AND created_at >= datetime('now', '-7 days')"),
+        "uploads_7d": one(
+            "SELECT COUNT(*) FROM events"
+            " WHERE event = 'upload'"
+            " AND created_at >= datetime('now', '-7 days')"),
+        "total_activities": one("SELECT COUNT(*) FROM activities"),
+        "coros_connections": one(
+            "SELECT COUNT(*) FROM coros_connections"),
+        "garmin_connections": one(
+            "SELECT COUNT(*) FROM garmin_connections"),
+    }
+    conn.close()
+    return stats
 
 
 def _migrate_users_display_name():
@@ -326,9 +424,9 @@ def _migrate_users_fuel_targets():
 def _migrate_coros_connections():
     """Create the COROS link table (one row per user).
 
-    NOTE: tokens are stored in plaintext SQLite. That is fine for a
-    single-user app on his own machine, but it is NOT production-hardened
-    — a real multi-user deployment should encrypt these at rest.
+    NOTE: tokens are Fernet-encrypted at rest (see
+    app/token_crypto.py) - the values in this table are ciphertext,
+    and only decrypt with TOKEN_ENCRYPTION_KEY.
     """
     conn = get_connection()
     conn.execute("""
@@ -349,18 +447,32 @@ def _migrate_coros_connections():
 
 
 def get_coros_connection(user_id):
-    """The user's stored COROS tokens, or None when not connected."""
+    """The user's stored COROS tokens, or None when not connected.
+    Tokens are decrypted on read. A stored Fernet token with no (or
+    a wrong) key reads as "not connected" - the tokens stay stored,
+    nothing is lost, and the user can reconnect once the key is set.
+    Plaintext legacy tokens read back unchanged."""
     conn = get_connection()
     row = conn.execute(
         "SELECT * FROM coros_connections WHERE user_id = ?", (user_id,)
     ).fetchone()
     conn.close()
-    return dict(row) if row else None
+    if row is None:
+        return None
+    data = dict(row)
+    try:
+        data["access_token"] = decrypt_token(data.get("access_token"))
+        data["refresh_token"] = decrypt_token(data.get("refresh_token"))
+    except TokenCryptoError:
+        return None
+    return data
 
 
 def save_coros_connection(user_id, tokens, client_id, redirect_uri):
     """Insert or replace the user's COROS tokens (e.g. after a refresh,
-    which rotates the refresh token)."""
+    which rotates the refresh token). Tokens are encrypted before
+    they are stored; without TOKEN_ENCRYPTION_KEY this raises
+    TokenCryptoError (a plain error) instead of saving plaintext."""
     conn = get_connection()
     conn.execute(
         """INSERT INTO coros_connections
@@ -374,7 +486,8 @@ def save_coros_connection(user_id, tokens, client_id, redirect_uri):
              client_id = excluded.client_id,
              redirect_uri = excluded.redirect_uri,
              updated_at = CURRENT_TIMESTAMP""",
-        (user_id, tokens["access_token"], tokens.get("refresh_token"),
+        (user_id, encrypt_token(tokens["access_token"]),
+         encrypt_token(tokens.get("refresh_token")),
          tokens.get("expires_at"), client_id, redirect_uri),
     )
     conn.commit()
@@ -391,10 +504,10 @@ def delete_coros_connection(user_id):
 def _migrate_garmin_connections():
     """Create the Garmin link table (one row per user).
 
-    NOTE: tokens are stored in plaintext SQLite, like the COROS
-    tokens in coros_connections. That is fine for a single-user app
-    on his own machine, but it is NOT production-hardened - a real
-    multi-user deployment should encrypt these at rest.
+    NOTE: tokens are Fernet-encrypted at rest (see
+    app/token_crypto.py), like the COROS tokens in coros_connections.
+    The values in this table are ciphertext, and only decrypt with
+    TOKEN_ENCRYPTION_KEY.
     """
     conn = get_connection()
     conn.execute("""
@@ -411,17 +524,32 @@ def _migrate_garmin_connections():
 
 
 def get_garmin_connection(user_id):
-    """The user's stored Garmin tokens, or None when not connected."""
+    """The user's stored Garmin tokens, or None when not connected.
+    Tokens are decrypted on read; a stored Fernet token with no (or
+    a wrong) key reads as "not connected", same as COROS. Plaintext
+    legacy tokens read back unchanged."""
     conn = get_connection()
     row = conn.execute(
         "SELECT * FROM garmin_connections WHERE user_id = ?", (user_id,)
     ).fetchone()
     conn.close()
-    return dict(row) if row else None
+    if row is None:
+        return None
+    data = dict(row)
+    try:
+        data["access_token"] = decrypt_token(data.get("access_token"))
+        data["access_token_secret"] = decrypt_token(
+            data.get("access_token_secret"))
+    except TokenCryptoError:
+        return None
+    return data
 
 
 def save_garmin_connection(user_id, access_token, access_token_secret):
-    """Insert or replace the user's Garmin access token + secret."""
+    """Insert or replace the user's Garmin access token + secret.
+    Both are encrypted before they are stored; without
+    TOKEN_ENCRYPTION_KEY this raises TokenCryptoError (a plain
+    error) instead of saving plaintext."""
     conn = get_connection()
     conn.execute(
         """INSERT INTO garmin_connections
@@ -431,7 +559,8 @@ def save_garmin_connection(user_id, access_token, access_token_secret):
              access_token = excluded.access_token,
              access_token_secret = excluded.access_token_secret,
              updated_at = CURRENT_TIMESTAMP""",
-        (user_id, access_token, access_token_secret),
+        (user_id, encrypt_token(access_token),
+         encrypt_token(access_token_secret)),
     )
     conn.commit()
     conn.close()

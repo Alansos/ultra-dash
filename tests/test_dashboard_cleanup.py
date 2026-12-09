@@ -98,12 +98,13 @@ def test_home_has_five_blocks_in_order(client):
     r = client.get("/")
     assert r.status_code == 200
     html = r.text
+    fade = html.index("Night fade trend")
     nxt = html.index("Next race")
     fit = html.index("Fitness")
-    fade = html.index("Night fade trend")
     sleep = html.index("Sleep")
     recent = html.index("Recent activities")
-    assert nxt < fit < fade < sleep < recent
+    # Fade-first home: the fade hero leads, the rest drop below it.
+    assert fade < nxt < fit < sleep < recent
     # The moved cards are gone from Home.
     for heading in (
         "Training heatmap", "Weekly volume", "Workload gauge",

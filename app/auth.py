@@ -69,11 +69,46 @@ def get_user_by_email(email: str):
     conn.close()
     return dict(row) if row else None
 
-def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, username, email_opt_in, email_verified, race_date, share_token, units, created_at) or None."""
+
+def get_user_by_google_id(google_id: str):
+    """Return the user linked to this Google account, or None."""
     conn = get_connection()
     row = conn.execute(
-      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+        "SELECT * FROM users WHERE google_id = ?", (google_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def set_google_id(user_id: int, google_id: str):
+    """Link a Google account to a user. Re-linking replaces the old
+    id: a Google account is one person's, and an email is unique, so
+    a changed id can only mean the Google account was recreated."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET google_id = ? WHERE id = ?",
+        (google_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def clear_google_id(user_id: int):
+    """Unlink Google from a user. The account keeps working with its
+    email and password (or a password reset if it was created by a
+    Google sign-in and never had a password the user knows)."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET google_id = NULL WHERE id = ?", (user_id,),
+    )
+    conn.commit()
+    conn.close()
+
+def get_user_by_id(user_id: int):
+    """Return the user (id, email, display_name, username, email_opt_in, email_verified, google_id, race_date, share_token, units, created_at) or None."""
+    conn = get_connection()
+    row = conn.execute(
+      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, google_id, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()

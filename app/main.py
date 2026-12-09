@@ -13,26 +13,33 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_google_id, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo, set_google_id, clear_google_id
 from app.auto_sync import (finish_auto_sync, run_auto_sync_all,
                            should_auto_sync, try_begin_auto_sync)
 from app.coros_mcp import CorosMcpError
 from app.coros_oauth import (CorosOAuthError, authorization_url, code_challenge,
                              exchange_code, new_code_verifier, new_state,
                              register_client, revoke_token)
+from app.google_oauth import (GoogleNotConfigured, GoogleOAuthError,
+                              authorization_url as google_authorization_url,
+                              exchange_code as exchange_google_code,
+                              get_google_credentials, google_configured)
 from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
                               authorization_url as garmin_authorization_url,
                               exchange_access_token, garmin_configured,
                               request_token as garmin_request_token)
+from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
-from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary
+from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary, latest_fade_activity, night_timeline
 from app.push import (PushNotConfigured, notify_sync_imported,
                       notify_user, send_to_subscription, test_payload,
                       vapid_configured, vapid_public_key, welcome_payload)
@@ -80,6 +87,34 @@ def _secret_key():
 app = FastAPI(title="Tsukiyo", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=_secret_key())
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+# ---------------------------------------------------------------------------
+# Rate limiting (abuse brake: login guessing, email spam, AI cost)
+# ---------------------------------------------------------------------------
+def _rate_limit_key(request: Request) -> str:
+    """Client IP for rate limiting. Fly terminates TLS at the edge and
+    forwards the real client IP in X-Forwarded-For; the direct peer
+    (request.client.host) is always the Fly proxy, so keying on it
+    would lump every user into one bucket. A client can spoof the
+    first X-Forwarded-For entry to dodge a limit, so this is a flood
+    brake, not a security boundary - a correct password is still
+    needed to log in, and the real backstop for money is the OpenAI
+    spending limit, not this."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+limiter = Limiter(key_func=_rate_limit_key)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# The one admin user for the /admin/stats page: Alan's live user id
+# (user 7 on Fly). A beta placeholder until a real admin flag exists
+# on the users table - the check below is a plain id comparison, and
+# tests override this constant to exercise the gate.
+ADMIN_USER_ID = 7
 
 def current_user(request: Request):
     """Return the logged-in user, or None."""
@@ -424,6 +459,11 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     fitness = get_fitness_assessment(user["id"])
     plan_threshold = threshold_pace or (fitness or {}).get("threshold_pace_s_per_km")
     prs = personal_records(acts)
+    # Fade hero: the most recent run with quarter NGP data drives
+    # both the hero quarter bars and the night timeline below it.
+    hero_activity = latest_fade_activity(acts)
+    hero_timeline = (night_timeline(hero_activity, units=units)
+                     if hero_activity else None)
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
@@ -451,6 +491,7 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
     "pmc": pmc(acts),
     "fade_trend": fade_trend(acts, units=units),
+    "night_timeline": hero_timeline,
     "fuel_targets": get_fuel_targets(user["id"]),
     "sleep": sleep,
     "hrv": hrv,
@@ -471,6 +512,26 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     },
 
 })
+
+@app.get("/admin/stats")
+def admin_stats(request: Request):
+    """First-party usage stats, admin only. No third-party analytics
+    and no cookies beyond the login session: every number here comes
+    from our own database (users, events, activities, connections).
+    Logged-out visitors go to /login; logged-in non-admins go back
+    to the dashboard with a plain message."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if user["id"] != ADMIN_USER_ID:
+        request.session["dashboard_message"] = (
+            "Admin stats are only visible to the site admin.")
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "admin_stats.html", {
+        "user": user,
+        "stats": get_admin_stats(),
+    })
+
 
 @app.get("/privacy")
 def privacy_page(request: Request):
@@ -721,8 +782,8 @@ def coros_connect(request: Request):
 @app.get("/coros/callback")
 def coros_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     """COROS redirects here after sign-in. Verifies the state token, swaps
-    the code for access + refresh tokens, and stores them (plaintext
-    SQLite — see app/db.py)."""
+    the code for access + refresh tokens, and stores them (Fernet-
+    encrypted in SQLite - see app/token_crypto.py)."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -741,7 +802,13 @@ def coros_callback(request: Request, code: str = "", state: str = "", error: str
     except CorosOAuthError as exc:
         request.session["coros_message"] = f"COROS connection failed: {exc}"
         return RedirectResponse("/", status_code=303)
-    save_coros_connection(user["id"], tokens, client_id, redirect_uri)
+    try:
+        save_coros_connection(user["id"], tokens, client_id, redirect_uri)
+    except TokenCryptoError:
+        request.session["coros_message"] = (
+            "COROS connection failed: token encryption is not set up yet - "
+            "set TOKEN_ENCRYPTION_KEY on the server first.")
+        return RedirectResponse("/", status_code=303)
     request.session["coros_message"] = "COROS connected — hit Sync now to pull in your recent runs."
     return RedirectResponse("/", status_code=303)
 
@@ -827,8 +894,8 @@ def garmin_callback(request: Request, oauth_token: str = "",
                     error: str = ""):
     """Garmin redirects here after authorization. Verifies the request
     token against the one stored in the session, swaps it for an
-    access token + secret, and stores them (plaintext SQLite - see
-    app/db.py). A denial at Garmin lands here without a verifier and
+    access token + secret, and stores them (Fernet-encrypted in
+    SQLite - see app/token_crypto.py). A denial at Garmin lands here without a verifier and
     is shown as a plain message, never a crash."""
     user = current_user(request)
     if user is None:
@@ -853,8 +920,14 @@ def garmin_callback(request: Request, oauth_token: str = "",
     except (GarminOAuthError, GarminNotConfigured) as exc:
         request.session["garmin_message"] = f"Garmin connection failed: {exc}"
         return RedirectResponse("/settings", status_code=303)
-    save_garmin_connection(user["id"], tokens["access_token"],
-                           tokens["access_token_secret"])
+    try:
+        save_garmin_connection(user["id"], tokens["access_token"],
+                               tokens["access_token_secret"])
+    except TokenCryptoError:
+        request.session["garmin_message"] = (
+            "Garmin connection failed: token encryption is not set up yet - "
+            "set TOKEN_ENCRYPTION_KEY on the server first.")
+        return RedirectResponse("/settings", status_code=303)
     request.session["garmin_message"] = "Garmin connected."
     return RedirectResponse("/settings", status_code=303)
 
@@ -983,6 +1056,7 @@ def upload(request: Request, file: UploadFile):
     insert_activity(safe_name, parsed, user["id"])
     tmp.replace(dest)  # replace, not rename: on Windows rename() fails
     # when the target already exists; replace() overwrites on both.
+    log_event(user["id"], "upload")
     if not has_gps:
         request.session["dashboard_message"] = (
             "Saved, but this file has no GPS track - the share image will show stats only."
@@ -1201,6 +1275,7 @@ def delete_activity_route(request: Request, activity_id: int):
 
 
 @app.post("/activities/{activity_id}/ai-feedback")
+@limiter.limit("10/hour")
 def request_activity_ai_feedback(request: Request, activity_id: int):
     """Get AI coach feedback for a run. Login required. Sends only a
     summary of the run's metrics to OpenAI - never raw GPS points -
@@ -1225,6 +1300,7 @@ def request_activity_ai_feedback(request: Request, activity_id: int):
         request.session["ai_feedback_message"] = "Could not get AI feedback - try again in a bit."
         return RedirectResponse(f"/activities/{activity_id}", status_code=303)
     set_ai_feedback(activity_id, text)
+    log_event(user["id"], "ai_feedback")
     request.session["ai_feedback_message"] = "AI feedback ready."
     return RedirectResponse(f"/activities/{activity_id}", status_code=303)
 
@@ -1655,6 +1731,8 @@ def settings_page(request: Request):
         "coros_message": request.session.pop("coros_message", None),
         "garmin_connected": garmin_conn is not None,
         "garmin_message": request.session.pop("garmin_message", None),
+        "google_connected": bool(user.get("google_id")),
+        "google_message": request.session.pop("google_message", None),
         "upload_error": request.session.pop("upload_error", None),
         "threshold_pace_display": threshold_pace_display,
         "fuel_targets": get_fuel_targets(user["id"]),
@@ -1930,6 +2008,7 @@ def send_weekly_email_now(request: Request):
 
 
 @app.post("/settings/password")
+@limiter.limit("5/hour")
 def save_new_password(request: Request, current_password: str = Form(""), new_password: str = Form(""), confirm_password: str = Form("")):
     user = current_user(request)
     if user is None:
@@ -2000,6 +2079,7 @@ def register_page(request: Request):
 
 
 @app.post("/register")
+@limiter.limit("5/hour")
 def register(request: Request, email: str = Form(...), password: str = Form(...)):
     user = create_user(email, password)
     if user is None:
@@ -2007,6 +2087,7 @@ def register(request: Request, email: str = Form(...), password: str = Form(...)
             request, "register.html",
             {"error": "That email is already registered."}, status_code=400,
         )
+    log_event(user["id"], "register")
     request.session["user_id"] = user["id"]
     try:
         send_verification_email(user["id"], str(request.base_url))
@@ -2021,10 +2102,94 @@ def register(request: Request, email: str = Form(...), password: str = Form(...)
 
 @app.get("/login")
 def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", {})
+    return templates.TemplateResponse(request, "login.html", {
+        "login_message": request.session.pop("login_message", None),
+    })
+
+
+@app.get("/auth/google/login")
+def google_login(request: Request):
+    """Send the user to Google's sign-in page. The redirect URI is
+    derived from this request, so it is the live one on Fly and the
+    local one on a dev machine - no per-environment config."""
+    if not google_configured():
+        request.session["login_message"] = (
+            "Google sign-in is not set up yet - use your email and "
+            "password, or ask the site owner to add the Google keys.")
+        return RedirectResponse("/login", status_code=303)
+    client_id, _ = get_google_credentials()
+    state = secrets.token_urlsafe(24)
+    request.session["google_oauth_state"] = state
+    return RedirectResponse(
+        google_authorization_url(client_id, _google_redirect_uri(request),
+                                 state),
+        status_code=303)
+
+
+def _google_redirect_uri(request: Request):
+    return str(request.base_url).rstrip("/") + "/auth/google/callback"
+
+
+@app.get("/auth/google/callback")
+def google_callback(request: Request, code: str = "", state: str = "",
+                    error: str = ""):
+    """Google redirects here after sign-in. Verifies the state token,
+    swaps the code for the Google profile, then either links that
+    Google account to the matching email account or creates a new
+    account for it (Google has already verified the email, and the
+    new account gets a random password nobody knows)."""
+    saved_state = request.session.pop("google_oauth_state", None)
+    if error:
+        request.session["login_message"] = (
+            f"Google sign-in did not complete: {error}")
+        return RedirectResponse("/login", status_code=303)
+    if not code or not state or state != saved_state:
+        request.session["login_message"] = (
+            "Google sign-in failed (bad or expired sign-in attempt) - "
+            "try again.")
+        return RedirectResponse("/login", status_code=303)
+    if not google_configured():
+        request.session["login_message"] = (
+            "Google sign-in is not set up yet.")
+        return RedirectResponse("/login", status_code=303)
+    client_id, client_secret = get_google_credentials()
+    try:
+        profile = exchange_google_code(client_id, client_secret, code,
+                                       _google_redirect_uri(request))
+    except (GoogleOAuthError, GoogleNotConfigured) as exc:
+        request.session["login_message"] = f"Google sign-in failed: {exc}"
+        return RedirectResponse("/login", status_code=303)
+    user = get_user_by_google_id(profile["sub"])
+    if user is None:
+        user = get_user_by_email(profile["email"])
+        if user is None:
+            user = create_user(profile["email"], secrets.token_urlsafe(32))
+            if user is None:
+                # Email taken between the check and the insert - re-read it.
+                user = get_user_by_email(profile["email"])
+            set_email_verified(user["id"])
+        set_google_id(user["id"], profile["sub"])
+    request.session["user_id"] = user["id"]
+    return RedirectResponse("/", status_code=303)
+
+
+@app.post("/google/disconnect")
+def google_disconnect(request: Request):
+    """Unlink Google from the account. The account still works with
+    its email and password - use Forgot password if it was created by
+    a Google sign-in and never had a password the user knows."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    clear_google_id(user["id"])
+    request.session["google_message"] = (
+        "Google disconnected. You can still log in with your email and "
+        "password - use Forgot password if you never set one.")
+    return RedirectResponse("/settings", status_code=303)
 
 
 @app.post("/login")
+@limiter.limit("5/minute")
 def login(request: Request, email: str = Form(...), password: str = Form(...)):
     user = get_user_by_email(email)
     if user is None or not verify_password(password, user["password_hash"]):
@@ -2032,6 +2197,7 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
             request, "login.html",
             {"error": "Invalid email or password."}, status_code=400,
         )
+    log_event(user["id"], "login")
     request.session["user_id"] = user["id"]
     return RedirectResponse("/", status_code=303)
 
@@ -2055,6 +2221,7 @@ def forgot_password_page(request: Request):
 
 
 @app.post("/forgot-password")
+@limiter.limit("5/hour")
 def forgot_password(request: Request, email: str = Form("")):
     """Email a reset link when the address has an account. The reply
     is identical either way: the form never says whether the email
@@ -2085,6 +2252,7 @@ def reset_password_page(request: Request, token: str):
 
 
 @app.post("/reset-password/{token}")
+@limiter.limit("5/hour")
 def reset_password(request: Request, token: str, new_password: str = Form(""), confirm_password: str = Form("")):
     """Set a new password from a reset link. A bad token shows the
     error without the form; a password mistake keeps the link usable
@@ -2123,6 +2291,7 @@ def verify_email(request: Request, token: str):
 
 
 @app.post("/verify/resend")
+@limiter.limit("5/hour")
 def resend_verification_email(request: Request):
     """Send the verification email again (logged-in users only)."""
     user = current_user(request)

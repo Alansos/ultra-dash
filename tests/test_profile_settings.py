@@ -207,3 +207,13 @@ def test_change_password_empty_new_rejected(client):
         change_password(user["id"], "password123", "   ", "   ")
     stored = get_user_by_email("alan@test.com")
     assert verify_password("password123", stored["password_hash"])
+
+def test_settings_page_has_log_out_link(client):
+    # The sidebar (with the only Log out link) is hidden on phones, so
+    # Settings carries a Log out button reachable from the mobile tab bar
+    # via Profile -> Edit profile.
+    _register(client)
+    r = client.get("/settings")
+    assert r.status_code == 200
+    assert 'href="/logout"' in r.text
+    assert "Log out" in r.text
