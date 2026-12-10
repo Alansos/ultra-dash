@@ -28,14 +28,11 @@ No new dependency: plain httpx (already in the freeze) + stdlib json.
 
 import base64
 import json
-import logging
 import re
 
 import httpx
 
 from app.coros_oauth import MCP_URL
-
-logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-03-26"
 
@@ -134,6 +131,10 @@ _SLEEP_DATE_RE = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})")
 _SLEEP_HM_RE = re.compile(r"(\d+)\s*h(?:ours?)?\s*(\d+)?\s*m(?:in(?:utes?)?)?", re.I)
 _SLEEP_MIN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*min(?:utes?)?", re.I)
 _SLEEP_OVERVIEW_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+# Real querySleepHrv day lines end with a colon ("2026-12-09:"),
+# unlike the sleep overview's bare dates above. The colon is optional
+# so the older bare-date text still parses.
+_HRV_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2}):?$")
 _SLEEP_RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _HRV_MS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*ms", re.I)
 _HRV_RANGE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[-\u2013]\s*(\d+(?:\.\d+)?)\s*ms", re.I)
@@ -600,10 +601,24 @@ def _hrv_from_dict(d):
 
 def _hrv_from_text(text):
     """Text summary to HRV dicts: one block per day dated by wake-up
-    day (same shape as the sleep overview), with lines like
-    'Average HRV: 62 ms', 'Normal Range: 45-78 ms', and
-    'Evaluation: Within normal range'. Blocks with no HRV reading
-    are dropped."""
+    day, in the real layout COROS returns (seen live 2026-12-10):
+
+        Sleep HRV - 2026-12-04 to 2026-12-10
+        ...
+        HRV Assessment - Last 7 days
+        ...
+        2026-12-09:
+          HRV Avg: 64 ms - Normal
+          Normal Range: 50 - 70 ms
+          Baseline: 60 ms
+
+    Date lines end with a colon - the old parser only matched a bare
+    date, so it found 0 rows. The status rides on the HRV Avg line
+    after an em dash (U+2014). Parsing stops at the "Sleep HRV Time
+    Series" section: its date blocks repeat the same dates with
+    per-reading timestamp/hrv lines, which are single readings, not
+    nightly averages, and must not overwrite the assessment rows.
+    Blocks with no HRV reading are dropped."""
     out = []
     current = None
 
@@ -615,7 +630,9 @@ def _hrv_from_text(text):
 
     for raw in text.splitlines():
         line = raw.strip()
-        date_m = _SLEEP_OVERVIEW_DATE_RE.match(line)
+        if line.lower().startswith("sleep hrv time series"):
+            break
+        date_m = _HRV_DATE_RE.match(line)
         if date_m:
             flush()
             current = {"date": f"{date_m.group(1)}-{date_m.group(2)}-{date_m.group(3)}",
@@ -641,6 +658,13 @@ def _hrv_from_text(text):
             value = _hrv_ms(line)
             if value is not None and current["hrv_ms"] is None:
                 current["hrv_ms"] = value
+            if current["evaluation"] is None:
+                for sep in ("\u2014", "\u2013"):
+                    if sep in line:
+                        status = line.split(sep, 1)[1].strip()
+                        if status:
+                            current["evaluation"] = status
+                        break
     flush()
     return out
 
@@ -653,50 +677,17 @@ def _dedupe_hrv(rows):
     return [seen[d] for d in sorted(seen)]
 
 
-def _hrv_result_has_content(result):
-    """True when a querySleepHrv result carried anything to parse:
-    a structuredContent dict, or non-blank text.
-
-    TEMPORARY diagnostic (remove once the HRV parser is fixed).
-    """
-    if _structured(result) is not None:
-        return True
-    return bool(_text_blocks(result).strip())
-
-
-def _hrv_result_shape(result):
-    """One-line description of a querySleepHrv result's top-level shape.
-
-    TEMPORARY diagnostic (remove once the HRV parser is fixed): this
-    is the note Alan reads back from the sync summary, and the full
-    raw result goes to the log. It holds only shape info (type, keys,
-    a short text preview) - never credentials, and an HRV response
-    holds only HRV data.
-    """
-    structured = _structured(result)
-    if isinstance(structured, dict):
-        keys = ", ".join(sorted(structured)[:10])
-        note = f"structuredContent dict, keys: {keys}"
-        records = _find_records(structured)
-        if records and isinstance(records[0], dict):
-            first_keys = ", ".join(sorted(records[0])[:10])
-            note += f"; first record keys: {first_keys}"
-        return note
-    text = _text_blocks(result)
-    if text.strip():
-        preview = " ".join(text.strip().split())[:200]
-        return f"text, first 200 chars: {preview}"
-    return "empty result"
-
-
 def parse_hrv_data(result):
     """Parse a querySleepHrv tools/call result into HRV dicts.
 
     COROS publishes no result shape for this tool, so this is
     defensive in the same way as parse_sleep_data: structuredContent
     first, JSON text next, a line-based text summary last. The text
-    path parses day blocks dated by wake-up day with an HRV reading
-    in ms, a normal range, and COROS's evaluation. A miss here shows
+    path parses the real layout COROS returns (seen live 2026-12-10):
+    day blocks dated by wake-up day with a colon-suffixed date line,
+    an "HRV Avg: N ms - Status" line, a normal range, and a baseline.
+    Parsing stops at the "Sleep HRV Time Series" section, whose
+    per-reading lines are not nightly averages. A miss here shows
     up as an empty list, never a crash - and never a fabricated
     number: rows only exist when COROS returned a reading.
     """
@@ -959,11 +950,6 @@ class CorosMcpClient:
         self._request_id = 0
         self._session_id = None
         self._initialized = False
-        # TEMPORARY diagnostic (remove once the HRV parser is fixed):
-        # query_hrv_data sets this to a one-line shape note when COROS
-        # returns HRV data the parser cannot read; None otherwise. The
-        # sync reads it to put the note in the sync summary.
-        self.hrv_debug_note = None
 
     def close(self):
         if self._owns_http:
@@ -1093,24 +1079,7 @@ class CorosMcpClient:
         if not start_date and not end_date:
             args["days"] = days
         result = self.call_tool("querySleepHrv", args)
-        rows = parse_hrv_data(result)
-        # TEMPORARY diagnostic (remove once the HRV parser is fixed):
-        # COROS returns HRV in the app but the parser finds zero rows,
-        # so capture the raw shape here. The log line carries the full
-        # raw result (truncated to 1500 chars) and hrv_debug_note
-        # carries the one-line shape for the sync summary. The note is
-        # cleared on every call so a later chunk that parses fine does
-        # not leave a stale note behind.
-        self.hrv_debug_note = None
-        if not rows and _hrv_result_has_content(result):
-            self.hrv_debug_note = _hrv_result_shape(result)
-            logger.warning(
-                "TEMPORARY HRV diagnostic: querySleepHrv returned data "
-                "but parse_hrv_data found 0 rows. Shape: %s. Raw result "
-                "(truncated to 1500 chars): %s",
-                self.hrv_debug_note,
-                json.dumps(result, default=str)[:1500])
-        return rows
+        return parse_hrv_data(result)
 
     def download_fit_files(self, start_date=None, end_date=None,
                            label_id=None, sport_type=None, limit=5):

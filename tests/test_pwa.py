@@ -53,8 +53,8 @@ def test_manifest_returns_valid_json(client):
     assert manifest["short_name"] == "Tsukiyo"
     assert manifest["start_url"] == "/"
     assert manifest["display"] == "standalone"
-    assert manifest["background_color"] == "#0B0E12"
-    assert manifest["theme_color"] == "#0B0E12"
+    assert manifest["background_color"] == "#060A13"
+    assert manifest["theme_color"] == "#060A13"
     assert "training dashboard for ultrarunners" in manifest["description"].lower()
     icons = {icon["sizes"]: icon for icon in manifest["icons"]}
     assert icons["192x192"]["src"] == "/static/icons/icon-192.png"
@@ -95,7 +95,7 @@ def test_landing_page_links_manifest_and_icons(client):
     assert r.status_code == 200
     assert r.headers["x-tsukiyo-page"] == "landing"
     assert '<link rel="manifest" href="/manifest.json">' in r.text
-    assert '<meta name="theme-color" content="#0B0E12">' in r.text
+    assert '<meta name="theme-color" content="#060A13">' in r.text
     assert '<link rel="apple-touch-icon" href="/static/icons/icon-180.png">' in r.text
     assert '<meta name="apple-mobile-web-app-capable" content="yes">' in r.text
     assert "serviceWorker" in r.text
@@ -122,9 +122,9 @@ def test_icons_are_valid_pngs(name, size):
     assert color == 2  # truecolor RGB
 
 
-VOLT = (190, 242, 100)        # #BEF264, the Tsukiyo brand mark
-MOONLIGHT = (232, 237, 245)   # #E8EDF5, the old near-white mark
-MIDNIGHT = (11, 14, 18)      # #0B0E12
+MOONLIGHT = (220, 231, 245)   # #DCE7F5, the Tsukiyo brand mark
+OLD_VOLT = (190, 242, 100)    # #BEF264, the retired volt mark
+MIDNIGHT = (6, 10, 19)        # #060A13
 
 
 def _png_pixels(path):
@@ -165,32 +165,32 @@ def _closest_pixel(width, height, rows, target):
     return best, best_dist
 
 
-def _assert_mark_is_volt(name, width, height, rows):
-    """The glyph's full-coverage pixels are volt (#BEF264), not the
-    old near-white moonlight. A corner is the midnight background."""
+def _assert_mark_is_moonlight(name, width, height, rows):
+    """The glyph's full-coverage pixels are moonlight silver (#DCE7F5),
+    not the old volt. A corner is the midnight background."""
     assert tuple(rows[0][:3]) == MIDNIGHT, f"{name} background is not midnight"
-    best, _ = _closest_pixel(width, height, rows, VOLT)
+    best, _ = _closest_pixel(width, height, rows, MOONLIGHT)
     assert best is not None
-    assert all(abs(c - v) <= 15 for c, v in zip(best, VOLT)), (
-        f"{name} mark pixel {best} is not volt {VOLT}")
-    assert not all(abs(c - v) <= 15 for c, v in zip(best, MOONLIGHT)), (
-        f"{name} mark is still the old near-white moonlight {MOONLIGHT}")
+    assert all(abs(c - v) <= 15 for c, v in zip(best, MOONLIGHT)), (
+        f"{name} mark pixel {best} is not moonlight {MOONLIGHT}")
+    assert not all(abs(c - v) <= 15 for c, v in zip(best, OLD_VOLT)), (
+        f"{name} mark is still the old volt {OLD_VOLT}")
 
 
 @pytest.mark.parametrize("name,size", ICONS)
-def test_icon_mark_is_volt(name, size):
-    """The moon mark is volt (#BEF264), not the old near-white moonlight."""
+def test_icon_mark_is_moonlight(name, size):
+    """The moon mark is moonlight silver (#DCE7F5), not the old volt."""
     path = STATIC_DIR / "icons" / name
     width, height, rows = _png_pixels(path)
     assert (width, height) == (size, size)
-    _assert_mark_is_volt(name, width, height, rows)
+    _assert_mark_is_moonlight(name, width, height, rows)
 
 
 def test_icon_mask_is_high_resolution():
     """The moon mask is 256x256, not the old coarse 64x64.
 
     A 64x64 mask upscaled to 180/192/512px leaves faceted, jaggy edges
-    on the moon's curves (the volt-on-black contrast makes every rough
+    on the moon's curves (the moonlight-on-black contrast makes every rough
     edge pop). The 256x256 mask keeps the same glyph, weight and
     centering, just with smooth edges.
     """
@@ -253,13 +253,13 @@ def test_icon_glyph_clears_the_edges(name, size):
                 f"{name} has glyph ink {margin}px from the left/right edge")
 
 
-def test_favicon_file_is_valid_volt_png():
-    """The browser-tab favicon exists, is a 32x32 PNG, volt mark."""
+def test_favicon_file_is_valid_moonlight_png():
+    """The browser-tab favicon exists, is a 32x32 PNG, moonlight mark."""
     path = STATIC_DIR / "favicon.png"
     assert path.is_file(), f"missing favicon: {path}"
     width, height, rows = _png_pixels(path)
     assert (width, height) == (32, 32)
-    _assert_mark_is_volt("favicon.png", width, height, rows)
+    _assert_mark_is_moonlight("favicon.png", width, height, rows)
 
 
 def test_landing_page_links_favicon(client):

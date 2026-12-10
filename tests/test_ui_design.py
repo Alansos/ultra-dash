@@ -1,5 +1,5 @@
 """Tests for the Tsukiyo makeover: every page carries the 月 mark +
-TSUKIYO wordmark, and volt stays the data accent. (Slice 20's
+TSUKIYO wordmark, and ice-blue stays the data accent. (Slice 20's
 fade-mark identity is superseded - the mark is now the kanji.)"""
 
 import pytest
@@ -72,12 +72,13 @@ def test_dashboard_profile_link_with_and_without_username(client):
     assert "/u/alan" in r.text
 
 
-def test_volt_still_the_data_accent(client):
+def test_ice_blue_is_the_data_accent(client):
     _register(client)
     r = client.get("/")
     assert r.status_code == 200
     assert "月" in r.text
-    assert "#BEF264" in r.text
+    assert "#8FB6E4" in r.text
+    assert "#BEF264" not in r.text
 
 
 def test_dashboard_sleep_score_bars(client):

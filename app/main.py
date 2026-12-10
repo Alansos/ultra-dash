@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 import json
-import shutil
 
 import os
 import secrets
@@ -16,7 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_google_id, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo, set_google_id, clear_google_id
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_google_id, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo, set_google_id, clear_google_id, MAX_PHOTO_BYTES
 from app.auto_sync import (finish_auto_sync, run_auto_sync_all,
                            should_auto_sync, try_begin_auto_sync)
 from app.coros_mcp import CorosMcpError
@@ -29,8 +28,12 @@ from app.google_oauth import (GoogleNotConfigured, GoogleOAuthError,
                               get_google_credentials, google_configured)
 from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
                               authorization_url as garmin_authorization_url,
-                              exchange_access_token, garmin_configured,
-                              request_token as garmin_request_token)
+                              code_challenge as garmin_code_challenge,
+                              exchange_code as garmin_exchange_code,
+                              garmin_configured,
+                              get_client_credentials as garmin_client_credentials,
+                              new_code_verifier as garmin_new_code_verifier,
+                              new_state as garmin_new_state)
 from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
@@ -52,6 +55,13 @@ from app.units import (UNITS_KM, MI_TO_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
                        units_for)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
+# Run files (GPX/FIT) are a few MB at most - a bigger upload is a
+# mistake or an abuse attempt, and it is rejected before it is read
+# or written (see _check_upload_size / _copy_upload_capped below).
+MAX_RUN_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+RUN_UPLOAD_TOO_BIG_MESSAGE = (
+    "That file is over 10 MB - run files are usually a few MB. "
+    "Check you picked the right file and try again.")
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Created at import so the /static mount never fails on a fresh
@@ -149,6 +159,70 @@ def _json_ok(message: str, **data):
 def _json_error(message: str, status: int = 400):
     """A failed background save: {"ok": false, "message": ...}."""
     return JSONResponse({"ok": False, "message": message}, status_code=status)
+
+
+class UploadTooBig(ValueError):
+    """An upload over its size cap. A ValueError subclass so the
+    existing error paths (which catch ValueError and show the
+    message) handle it with no extra plumbing."""
+
+
+def _upload_size(upload):
+    """The file's byte size as counted by the multipart parser while
+    the request was received, or None when the framework did not
+    report one. By the time a route runs, parsing is finished, so
+    this is the exact size - checking it rejects an oversized upload
+    before our code reads a byte of it or writes a byte to disk."""
+    size = getattr(upload, "size", None)
+    return size if isinstance(size, int) else None
+
+
+def _check_upload_size(upload, limit, message):
+    """Fast-path size cap: raise UploadTooBig when the parser already
+    knows the file is over the limit. Callers that also stream the
+    file must still enforce the cap while reading (see below), in
+    case the size was not reported."""
+    size = _upload_size(upload)
+    if size is not None and size > limit:
+        raise UploadTooBig(message)
+
+
+async def _read_upload_capped(upload, limit, message):
+    """Read an upload into memory in chunks, stopping as soon as it
+    exceeds limit - never holding more than limit + one chunk. The
+    size check is the fast path; the running total is the guard for
+    uploads whose size the parser did not report."""
+    _check_upload_size(upload, limit, message)
+    chunks = []
+    total = 0
+    while True:
+        chunk = await upload.read(256 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise UploadTooBig(message)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _copy_upload_capped(upload, dest, limit, message):
+    """Stream an upload to disk in chunks, stopping as soon as it
+    exceeds limit - never writing more than limit + one chunk. The
+    caller deletes dest on UploadTooBig, so no partial file is left
+    behind."""
+    _check_upload_size(upload, limit, message)
+    total = 0
+    with open(dest, "wb") as f:
+        while True:
+            chunk = upload.file.read(256 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise UploadTooBig(message)
+            f.write(chunk)
+    return total
 
 
 def _render_fragment(name: str, **ctx) -> str:
@@ -865,65 +939,71 @@ def _garmin_redirect_uri(request: Request):
 
 @app.get("/garmin/connect")
 def garmin_connect(request: Request):
-    """Start the Garmin OAuth 1.0a flow: get a request token, stash it
-    in the session, and send the user to Garmin to authorize it."""
+    """Start the Garmin OAuth 2.0 + PKCE flow: generate a code
+    verifier + state, stash them in the session, and send the user to
+    Garmin to authorize. No server round-trip happens here - the
+    authorize URL is built locally from the client id."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     if not garmin_configured():
         request.session["garmin_message"] = (
             "Garmin is not set up yet - the app needs its "
-            "GARMIN_CONSUMER_KEY and GARMIN_CONSUMER_SECRET first.")
+            "GARMIN_CLIENT_ID and GARMIN_CLIENT_SECRET first.")
         return RedirectResponse("/settings", status_code=303)
     redirect_uri = _garmin_redirect_uri(request)
-    try:
-        token = garmin_request_token(redirect_uri)
-    except (GarminOAuthError, GarminNotConfigured) as exc:
-        request.session["garmin_message"] = f"Could not start the Garmin connection: {exc}"
-        return RedirectResponse("/settings", status_code=303)
-    request.session["garmin_oauth_token"] = token["oauth_token"]
-    request.session["garmin_oauth_token_secret"] = token["oauth_token_secret"]
+    client_id, _secret = garmin_client_credentials()
+    verifier = garmin_new_code_verifier()
+    state = garmin_new_state()
+    request.session["garmin_code_verifier"] = verifier
+    request.session["garmin_oauth_state"] = state
     return RedirectResponse(
-        garmin_authorization_url(token["oauth_token"], redirect_uri),
+        garmin_authorization_url(
+            client_id, redirect_uri, state,
+            garmin_code_challenge(verifier)),
         status_code=303,
     )
 
 
 @app.get("/garmin/callback")
-def garmin_callback(request: Request, oauth_token: str = "",
-                    oauth_verifier: str = "", denied: str = "",
-                    error: str = ""):
-    """Garmin redirects here after authorization. Verifies the request
-    token against the one stored in the session, swaps it for an
-    access token + secret, and stores them (Fernet-encrypted in
-    SQLite - see app/token_crypto.py). A denial at Garmin lands here without a verifier and
-    is shown as a plain message, never a crash."""
+def garmin_callback(request: Request, code: str = "", state: str = "",
+                    error: str = "", error_description: str = ""):
+    """Garmin redirects here after authorization with ?code=<code>
+    &state=<state>. Verifies the state against the one stored in the
+    session (the PKCE code verifier is what proves this callback
+    belongs to the connect attempt that started it), swaps the code
+    for an access token + refresh token, and stores them
+    (Fernet-encrypted in SQLite - see app/token_crypto.py). A denial
+    at Garmin lands here with an error and is shown as a plain
+    message, never a crash."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    saved_token = request.session.pop("garmin_oauth_token", None)
-    saved_secret = request.session.pop("garmin_oauth_token_secret", None)
-    if denied or error:
+    saved_verifier = request.session.pop("garmin_code_verifier", None)
+    saved_state = request.session.pop("garmin_oauth_state", None)
+    if error:
         request.session["garmin_message"] = (
             "Garmin connection cancelled - you did not authorize Tsukiyo.")
         return RedirectResponse("/settings", status_code=303)
-    if not oauth_verifier:
+    if not code:
         request.session["garmin_message"] = (
             "Garmin connection cancelled - Garmin did not authorize this "
             "connection. Try again.")
         return RedirectResponse("/settings", status_code=303)
-    if not oauth_token or oauth_token != saved_token or not saved_secret:
+    if not state or state != saved_state or not saved_verifier:
         request.session["garmin_message"] = (
             "Garmin connection failed (bad or expired sign-in attempt) - try again.")
         return RedirectResponse("/settings", status_code=303)
     try:
-        tokens = exchange_access_token(oauth_token, saved_secret, oauth_verifier)
+        tokens = garmin_exchange_code(
+            code, _garmin_redirect_uri(request), saved_verifier)
     except (GarminOAuthError, GarminNotConfigured) as exc:
         request.session["garmin_message"] = f"Garmin connection failed: {exc}"
         return RedirectResponse("/settings", status_code=303)
     try:
         save_garmin_connection(user["id"], tokens["access_token"],
-                               tokens["access_token_secret"])
+                               tokens.get("refresh_token"),
+                               tokens.get("expires_at"))
     except TokenCryptoError:
         request.session["garmin_message"] = (
             "Garmin connection failed: token encryption is not set up yet - "
@@ -1007,6 +1087,12 @@ def upload(request: Request, file: UploadFile):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        _check_upload_size(file, MAX_RUN_UPLOAD_BYTES,
+                           RUN_UPLOAD_TOO_BIG_MESSAGE)
+    except UploadTooBig as exc:
+        request.session["upload_error"] = str(exc)
+        return RedirectResponse("/settings", status_code=303)
     safe_name = Path(file.filename).name
     dest = UPLOAD_DIR / safe_name
     # Filename collision: the filename column is UNIQUE, so a second
@@ -1028,8 +1114,13 @@ def upload(request: Request, file: UploadFile):
     # reads it the same way it reads a stored file.
     suffix = ".fit" if file.filename.lower().endswith(".fit") else ".gpx"
     tmp = UPLOAD_DIR / f".upload-tmp-{secrets.token_hex(8)}{suffix}"
-    with open(tmp, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+    try:
+        _copy_upload_capped(file, tmp, MAX_RUN_UPLOAD_BYTES,
+                            RUN_UPLOAD_TOO_BIG_MESSAGE)
+    except UploadTooBig as exc:
+        tmp.unlink(missing_ok=True)
+        request.session["upload_error"] = str(exc)
+        return RedirectResponse("/settings", status_code=303)
     try:
         if file.filename.lower().endswith(".fit"):
             parsed = parse_fit(str(tmp))
@@ -1104,7 +1195,7 @@ def activity_detail(request: Request, activity_id: int):
 @app.get("/activities/{activity_id}/share-image.png")
 def activity_share_image(request: Request, activity_id: int, style: str = "dark",
                          template: str = "route", download: bool = False):
-    """A shareable PNG recap of one run: the GPS route as a volt line
+    """A shareable PNG recap of one run: the GPS route as a moonlight-silver line
     on dark, with distance, time, NGP, vert, rTSS, and night fade for
     long runs. template picks the layout - route (the trace as the
     hero), stats (big distance + stat grid, no route), minimal
@@ -1892,7 +1983,9 @@ async def save_profile_photo_route(request: Request, photo: UploadFile = File(No
     if user is None:
         return _login_response(request)
     try:
-        data = await photo.read() if photo is not None else b""
+        data = (await _read_upload_capped(
+            photo, MAX_PHOTO_BYTES, "Photo must be 2 MB or smaller.")
+            if photo is not None else b"")
         set_profile_photo(user["id"], data)
         message = "Profile photo saved."
     except ValueError as exc:

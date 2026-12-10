@@ -41,7 +41,7 @@ def _raw_coros_tokens(user_id):
 def _raw_garmin_tokens(user_id):
     conn = db.get_connection()
     row = conn.execute(
-        "SELECT access_token, access_token_secret FROM garmin_connections"
+        "SELECT access_token, refresh_token FROM garmin_connections"
         " WHERE user_id = ?", (user_id,)).fetchone()
     conn.close()
     return dict(row) if row else None
@@ -125,13 +125,15 @@ def test_coros_save_stores_ciphertext_and_get_returns_plaintext(client):
 def test_garmin_save_stores_ciphertext_and_get_returns_plaintext(client):
     _register(client)
     user_id = _user_id(client)
-    db.save_garmin_connection(user_id, "acc-1", "sec-1")
+    db.save_garmin_connection(user_id, "acc-1", "ref-1", 1700000000)
     raw = _raw_garmin_tokens(user_id)
     assert raw["access_token"].startswith("gAAAAA")
-    assert raw["access_token_secret"].startswith("gAAAAA")
+    assert raw["access_token"] != "acc-1"
+    assert raw["refresh_token"].startswith("gAAAAA")
     conn = db.get_garmin_connection(user_id)
     assert conn["access_token"] == "acc-1"
-    assert conn["access_token_secret"] == "sec-1"
+    assert conn["refresh_token"] == "ref-1"
+    assert conn["expires_at"] == 1700000000
 
 
 def test_plaintext_legacy_rows_read_without_key_and_reencrypt_on_save(
@@ -149,8 +151,8 @@ def test_plaintext_legacy_rows_read_without_key_and_reencrypt_on_save(
         (user_id,))
     conn.execute(
         "INSERT INTO garmin_connections"
-        " (user_id, access_token, access_token_secret, updated_at)"
-        " VALUES (?, 'acc-1', 'sec-1', CURRENT_TIMESTAMP)", (user_id,))
+        " (user_id, access_token, refresh_token, expires_at, updated_at)"
+        " VALUES (?, 'acc-1', 'ref-1', 0, CURRENT_TIMESTAMP)", (user_id,))
     conn.commit()
     conn.close()
     monkeypatch.delenv("TOKEN_ENCRYPTION_KEY", raising=False)
@@ -188,7 +190,7 @@ def test_missing_key_save_raises_instead_of_saving_plaintext(
             "access_token": "tok-access", "refresh_token": "tok-refresh",
             "expires_at": 0}, "cid-1", "http://testserver/coros/callback")
     with pytest.raises(TokenCryptoError):
-        db.save_garmin_connection(user_id, "acc-1", "sec-1")
+        db.save_garmin_connection(user_id, "acc-1", "ref-1", 1700000000)
     assert _raw_coros_tokens(user_id) is None
     assert _raw_garmin_tokens(user_id) is None
 

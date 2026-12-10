@@ -26,7 +26,7 @@ import app.main as main_module
 from app.main import app
 from app.share_image import ROUTE_BOX
 from test_fit_upload import _crc, _data_msg, _def_msg, EPOCH
-from test_share_image import _count_volt_pixels, _gpx_text, _loop_points, _png
+from test_share_image import _count_moonlight_pixels, _gpx_text, _loop_points, _png
 
 VALID_GPX = _gpx_text(_loop_points(long_run=False)).encode("utf-8")
 NO_TIME_GPX = (
@@ -102,7 +102,7 @@ def test_garbage_reupload_same_name_keeps_original_file_and_route(client):
     uploads = main_module.UPLOAD_DIR
     assert (uploads / "loop.gpx").read_bytes() == VALID_GPX
     r = client.get(f"/activities/{run_id}/share-image.png")
-    assert _count_volt_pixels(_png(r), ROUTE_BOX) > 1000
+    assert _count_moonlight_pixels(_png(r), ROUTE_BOX) > 1000
 
     r = _upload(client, "loop.gpx", b"this is not a gpx file", "text/plain")
     assert r.status_code == 303
@@ -115,7 +115,7 @@ def test_garbage_reupload_same_name_keeps_original_file_and_route(client):
     assert (uploads / "loop.gpx").read_bytes() == VALID_GPX
     assert [p.name for p in uploads.iterdir()] == ["loop.gpx"]
     r = client.get(f"/activities/{run_id}/share-image.png")
-    assert _count_volt_pixels(_png(r), ROUTE_BOX) > 1000
+    assert _count_moonlight_pixels(_png(r), ROUTE_BOX) > 1000
 
 
 def test_bad_upload_new_name_leaves_no_orphan_file(client):
@@ -173,7 +173,7 @@ def test_gpx_without_timestamps_still_draws_route(client):
     run_id = _activity_id(client)
     r = client.get(f"/activities/{run_id}/share-image.png")
     assert r.status_code == 200
-    assert _count_volt_pixels(_png(r), ROUTE_BOX) > 0
+    assert _count_moonlight_pixels(_png(r), ROUTE_BOX) > 0
     # And no warning: the file does have GPS.
     r = client.get("/")
     assert "has no GPS track" not in r.text

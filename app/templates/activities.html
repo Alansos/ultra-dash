@@ -96,10 +96,10 @@ function showDay(dateStr) {
 new Chart(document.getElementById('weeklyChart'), {
   type: 'bar',
   data: { labels: weekly.map(w => w.week),
-    datasets: [{ data: weekly.map(w => w.km), backgroundColor: weekly.map((w, i) => i === weekly.length - 1 ? '#BEF264' : '#A8C7FA') }] },
+    datasets: [{ data: weekly.map(w => w.km), backgroundColor: weekly.map((w, i) => i === weekly.length - 1 ? '#DCE7F5' : '#8FB6E4') }] },
   options: { onClick: (e, elements) => { if (elements.length) showWeek(elements[0].index); },
     plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#8995A5' } }, y: { ticks: { color: '#8995A5' } } } }
+    scales: { x: { ticks: { color: '#8A97AC' } }, y: { ticks: { color: '#8A97AC' } } } }
 });
 
 // On a phone 90+ daily points smoosh into a blob of overlapping markers,
@@ -108,9 +108,9 @@ var isMobileChart = window.matchMedia('(max-width: 640px)').matches;
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#A8C7FA', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 }] },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#8FB6E4', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 }] },
   options: { plugins: { legend: { display: false } },
-    scales: { x: { ticks: { color: '#8995A5', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8995A5' } } } }
+    scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8A97AC' } } } }
 });
 </script>
 {% endblock %}

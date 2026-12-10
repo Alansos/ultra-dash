@@ -2,7 +2,7 @@
 
 Run: python scripts/generate_pwa_icons.py
 Writes app/static/icons/icon-192.png, icon-512.png, icon-180.png,
-and app/static/favicon.png (32x32, same volt mark).
+and app/static/favicon.png (32x32, same moonlight mark).
 
 Stdlib only (a small zlib PNG writer) so the icons can be regenerated
 on any machine without new dependencies. The mark is the real 月
@@ -15,7 +15,7 @@ and resized to 224x224 with 16px margins.) All three icons inset
 the mark to the central ~76% (inset 0.12) so the glyph has breathing
 room and iOS's rounded corners never clip it; the 512 icon is
 maskable, so the same inset also keeps it inside the maskable safe
-zone (the OS mask crops the outer 10%). Volt moon mark on a
+zone (the OS mask crops the outer 10%). Moonlight-silver moon mark on a
 midnight background.
 """
 
@@ -25,8 +25,8 @@ import sys
 import zlib
 from pathlib import Path
 
-BG = (11, 14, 18)      # #0B0E12
-MARK = (190, 242, 100)  # #BEF264 volt
+BG = (6, 10, 19)      # #060A13
+MARK = (220, 231, 245)  # #DCE7F5 moonlight
 
 MASK_N = 256
 MOON_MASK_HEX = (
@@ -57,7 +57,7 @@ ICONS = [
     ("icon-180.png", 180, 0.12),
 ]
 
-# Browser-tab favicon: same volt mark, full-bleed at 32x32.
+# Browser-tab favicon: same moonlight mark, full-bleed at 32x32.
 FAVICON = ("favicon.png", 32, 0.0)
 
 
@@ -84,7 +84,7 @@ def _chunk(kind, data):
 
 def _png_bytes(size, inset):
     """Minimal truecolor RGB PNG: one filter byte (none) per scanline.
-    Each output pixel blends the volt moon mark over the midnight
+    Each output pixel blends the moonlight moon mark over the midnight
     background by the mask coverage at that point."""
     raw = bytearray()
     mark = size * (1 - 2 * inset)

@@ -24,10 +24,10 @@ from app.share_image import (EMPTY_STATE_BAND, FADE_VALUE_BAND,
                              FUEL_VALUE_BAND, _fuel_summary,
                              render_share_image)
 from test_share_image import (_card_activity, _count_non_bg_pixels,
-                              _count_volt_pixels, _loop_points, _png,
+                              _count_moonlight_pixels, _loop_points, _png,
                               _register, _seed_run)
 
-BG = (14, 14, 14)
+BG = (6, 10, 19)
 
 
 @pytest.fixture
@@ -87,8 +87,8 @@ def test_fade_template_renders_long_run(client):
     img = _png(r)
     assert img.size == (1080, 1350)
     assert img.mode == "RGB"
-    # The fade % is the big anchor number, drawn in volt.
-    assert _count_volt_pixels(img, FADE_VALUE_BAND) > 1000
+    # The fade % is the big anchor number, drawn in moonlight.
+    assert _count_moonlight_pixels(img, FADE_VALUE_BAND) > 1000
 
 
 def test_fade_template_empty_state_on_short_run(client):
@@ -100,7 +100,7 @@ def test_fade_template_empty_state_on_short_run(client):
     assert img.size == (1080, 1350)
     # No fade number anywhere on the card, and the honest empty
     # state is drawn instead.
-    assert _count_volt_pixels(img, FADE_VALUE_BAND) == 0
+    assert _count_moonlight_pixels(img, FADE_VALUE_BAND) == 0
     assert _count_non_bg_pixels(img, EMPTY_STATE_BAND) > 100
 
 
@@ -113,8 +113,8 @@ def test_fuel_template_renders_with_fuel_logged(client):
     img = _png(r)
     assert img.size == (1080, 1350)
     assert img.mode == "RGB"
-    # Carbs per hour and the gut score are the big volt numbers.
-    assert _count_volt_pixels(img, FUEL_VALUE_BAND) > 1000
+    # Carbs per hour and the gut score are the big moonlight numbers.
+    assert _count_moonlight_pixels(img, FUEL_VALUE_BAND) > 1000
 
 
 def test_fuel_template_empty_state_when_nothing_logged(client):
@@ -126,7 +126,7 @@ def test_fuel_template_empty_state_when_nothing_logged(client):
     assert img.size == (1080, 1350)
     # No fuel number anywhere on the card, and the honest empty
     # state is drawn instead.
-    assert _count_volt_pixels(img, FUEL_VALUE_BAND) == 0
+    assert _count_moonlight_pixels(img, FUEL_VALUE_BAND) == 0
     assert _count_non_bg_pixels(img, EMPTY_STATE_BAND) > 100
 
 
@@ -138,8 +138,8 @@ def test_story_template_is_9_16_portrait(client):
     img = _png(r)
     assert img.size == (1080, 1920)
     assert img.mode == "RGB"
-    # The fade % is drawn big in volt (band 640-830 on the story).
-    assert _count_volt_pixels(img, (0, 640, 1080, 830)) > 100
+    # The fade % is drawn big in moonlight (band 640-830 on the story).
+    assert _count_moonlight_pixels(img, (0, 640, 1080, 830)) > 100
 
 
 def test_fuel_summary_numbers_are_exact_arithmetic():
@@ -175,17 +175,17 @@ def test_fade_card_with_data_direct_render():
                     ngp_q1_s_per_km=300, ngp_q2_s_per_km=310,
                     ngp_q3_s_per_km=350, ngp_q4_s_per_km=360)
     assert img.size == (1080, 1350)
-    assert _count_volt_pixels(img, FADE_VALUE_BAND) > 1000
-    # The quarter bars are drawn: volt pixels below the value.
-    assert _count_volt_pixels(img, (0, 600, 1080, 880)) > 100
+    assert _count_moonlight_pixels(img, FADE_VALUE_BAND) > 1000
+    # The quarter bars are drawn: moonlight pixels below the value.
+    assert _count_moonlight_pixels(img, (0, 600, 1080, 880)) > 100
 
 
 def test_fuel_card_with_data_direct_render():
     img = _rendered("fuel")
     assert img.size == (1080, 1350)
-    assert _count_volt_pixels(img, FUEL_VALUE_BAND) > 1000
+    assert _count_moonlight_pixels(img, FUEL_VALUE_BAND) > 1000
     # The hourly bars are drawn below the big numbers.
-    assert _count_volt_pixels(img, (0, 620, 1080, 900)) > 0
+    assert _count_moonlight_pixels(img, (0, 620, 1080, 900)) > 0
 
 
 def test_transparent_fade_fuel_story_render():

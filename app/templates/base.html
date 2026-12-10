@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tsukiyo</title>
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#0B0E12">
+<meta name="theme-color" content="#060A13">
 <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
 <link rel="icon" href="/static/favicon.png" type="image/png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -19,14 +19,14 @@
 <style>
   :root {
     color-scheme: dark;
-    --midnight: #0B0E12;
-    --surface: #141922;
-    --elevated: #1C2430;
-    --border: #232D3A;
-    --moonlight: #E8EDF5;
-    --silver: #8995A5;
-    --accent: #A8C7FA;
-    --volt: #BEF264;
+    --midnight: #060A13;
+    --surface: #0D1524;
+    --elevated: #152032;
+    --border: #1D2B42;
+    --moonlight: #E9EEF6;
+    --silver: #8A97AC;
+    --accent: #8FB6E4;
+    --hero: #DCE7F5;
   }
   * { box-sizing: border-box; }
   body { background:var(--midnight); color:var(--moonlight); font-family:'Inter', system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; margin:0; padding:0; line-height:1.55; display:flex; min-height:100vh; -webkit-font-smoothing:antialiased; }
@@ -164,11 +164,11 @@
   .heatmap { display:flex; gap:3px; overflow-x:auto; padding-bottom:.25rem; }
   .heat-col { display:flex; flex-direction:column; gap:3px; }
   .heat { width:14px; height:14px; border-radius:3px; display:inline-block; vertical-align:middle; }
-  .heat-0 { background:#1C2430; }
-  .heat-1 { background:rgba(168,199,250,.35); }
-  .heat-2 { background:rgba(168,199,250,.7); }
-  .heat-3 { background:#A8C7FA; }
-  .heat-4 { background:#BEF264; }
+  .heat-0 { background:#152032; }
+  .heat-1 { background:rgba(143,182,228,.35); }
+  .heat-2 { background:rgba(143,182,228,.7); }
+  .heat-3 { background:#8FB6E4; }
+  .heat-4 { background:#DCE7F5; }
   .heatmap .heat { cursor:pointer; }
   input[type="text"], input[type="password"], input[type="date"], input[type="number"], input[type="email"], select, textarea { background:var(--midnight); color:var(--moonlight); border:1px solid var(--border); border-radius:8px; padding:.6rem .75rem; font-size:1rem; font-family:inherit; }
   input[type="text"]:focus, input[type="password"]:focus, input[type="date"]:focus, input[type="number"]:focus, input[type="email"]:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:2px; border-color:var(--accent); }
@@ -183,7 +183,7 @@
   .fade-strip { display:grid; grid-template-columns:repeat(4, 1fr); gap:.75rem; align-items:end; margin:.75rem 0; }
   .fade-col { text-align:center; }
   .fade-bar-wrap { height:120px; display:flex; align-items:flex-end; justify-content:center; }
-  .fade-bar { width:64%; border-radius:6px 6px 0 0; background:var(--volt); min-height:4px; }
+  .fade-bar { width:64%; border-radius:6px 6px 0 0; background:var(--hero); min-height:4px; }
   .fade-bar.slow { background:#FFA94D; }
   .fade-bar.slowest { background:#FF8787; }
   .fade-q { color:var(--silver); font-size:.85rem; margin-top:.35rem; }
@@ -196,10 +196,10 @@
   .fuel-strip-label { color:var(--silver); font-size:.85rem; }
   .preset { padding:.25rem .6rem; font-size:.85rem; margin-right:.25rem; }
   .profile-photo { width:96px; height:96px; border-radius:50%; object-fit:cover; border:1px solid var(--border); display:block; margin-bottom:.75rem; }
-  .profile-initials { width:96px; height:96px; border-radius:50%; background:var(--surface); border:1px solid var(--border); color:var(--volt); font-size:2rem; font-weight:700; display:flex; align-items:center; justify-content:center; margin-bottom:.75rem; }
+  .profile-initials { width:96px; height:96px; border-radius:50%; background:var(--surface); border:1px solid var(--border); color:var(--hero); font-size:2rem; font-weight:700; display:flex; align-items:center; justify-content:center; margin-bottom:.75rem; }
   .profile-photo-sm { width:64px; height:64px; border-radius:50%; object-fit:cover; border:1px solid var(--border); display:block; margin:.5rem 0; }
   .avatar-sm { width:36px; height:36px; border-radius:50%; object-fit:cover; border:1px solid var(--border); flex:none; }
-  .avatar-initials-sm { width:36px; height:36px; border-radius:50%; background:var(--surface); border:1px solid var(--border); color:var(--volt); font-size:1rem; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+  .avatar-initials-sm { width:36px; height:36px; border-radius:50%; background:var(--surface); border:1px solid var(--border); color:var(--hero); font-size:1rem; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex:none; }
   .follow-row { display:flex; align-items:center; gap:.6rem; }
 /* Landing page: full-bleed video hero, Vertix-style. The body
   drops its app shell on the landing page; the hero video
@@ -211,7 +211,7 @@
   body.landing main { max-width:none; }
   body.landing .main-inner { max-width:none; padding:0 0 2rem; }
   body.landing .site-header { position:absolute; top:0; left:0; right:0; z-index:3; background:transparent; border-bottom:none; padding:1.25rem 2rem; }
-  .hero { position:relative; width:100%; height:100vh; min-height:560px; overflow:hidden; background:#0B0E12 url("/static/video/hero-poster.jpg") center/cover no-repeat; }
+  .hero { position:relative; width:100%; height:100vh; min-height:560px; overflow:hidden; background:#060A13 url("/static/video/hero-poster.jpg") center/cover no-repeat; }
   .hero video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
   .hero-overlay { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; justify-content:flex-end; width:100%; max-width:1120px; margin:0 auto; padding:0 2rem 4rem; box-sizing:border-box; }
   .hero h1 { font-family:'Oswald', 'Inter', sans-serif; font-size:clamp(2rem, 6vw, 3.75rem); text-transform:uppercase; letter-spacing:-.01em; line-height:1.05; margin:0 0 .75rem; }
@@ -230,13 +230,13 @@
   content. Rendered only when a user is logged in. */
   .tab-bar { display:none; }
   @media (max-width:640px) {
-    .tab-bar { display:flex; position:fixed; left:0; right:0; bottom:0; z-index:10; background:#1A1A1A; border-top:1px solid var(--border); padding-bottom:env(safe-area-inset-bottom); }
+    .tab-bar { display:flex; position:fixed; left:0; right:0; bottom:0; z-index:10; background:var(--surface); border-top:1px solid var(--border); padding-bottom:env(safe-area-inset-bottom); }
     body:has(.tab-bar) main { padding-bottom:4.75rem; }
   }
   .tab-bar a { flex:1; display:flex; flex-direction:column; align-items:center; gap:.2rem; padding:.6rem 0 .55rem; color:var(--silver); font-size:.68rem; letter-spacing:.08em; text-transform:uppercase; font-weight:700; text-decoration:none; font-family:'Oswald', 'Inter', sans-serif; }
   .tab-bar a:hover { color:var(--moonlight); text-decoration:none; }
-  .tab-bar a.active { color:var(--volt); }
-  .tab-bar a:focus-visible { outline:2px solid var(--volt); outline-offset:-2px; }
+  .tab-bar a.active { color:var(--hero); }
+  .tab-bar a:focus-visible { outline:2px solid var(--hero); outline-offset:-2px; }
   .tab-bar svg { display:block; }
   /* ---------- Share sheet (activity share-image view) ----------
      The share button is an icon button in the page header; tapping
@@ -260,8 +260,8 @@
   /* Share CTA: a full-width labeled button under the card, so
      sharing is an obvious tap target, not an icon in a corner. */
   .share-cta-wrap { margin:1rem 0; }
-  .share-cta { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:52px; background:var(--volt); color:#111111; border:none; border-radius:12px; font-size:1rem; font-weight:700; text-transform:none; letter-spacing:0; padding:.8rem 1rem; cursor:pointer; }
-  .share-cta:hover { background:#D4F77E; color:#111111; }
+  .share-cta { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; min-height:52px; background:var(--hero); color:#111111; border:none; border-radius:12px; font-size:1rem; font-weight:700; text-transform:none; letter-spacing:0; padding:.8rem 1rem; cursor:pointer; }
+  .share-cta:hover { background:#E9EEF6; color:#111111; }
   .share-cta:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   /* Sheet polish: grab handle, icon + label + sublabel rows with
      big tap targets, and a divider before the More options row. */

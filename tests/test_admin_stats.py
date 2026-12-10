@@ -118,7 +118,7 @@ def test_stats_page_counts(client, monkeypatch):
     )
     from test_coros_sync import _save_connection
     _save_connection(alan_id)
-    db.save_garmin_connection(bob_id, "tok", "sec")
+    db.save_garmin_connection(bob_id, "tok", "ref", 1999999999)
     monkeypatch.setattr(main_module, "ADMIN_USER_ID", alan_id)
     r = client.get("/admin/stats")
     assert r.status_code == 200

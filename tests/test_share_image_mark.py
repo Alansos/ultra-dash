@@ -17,16 +17,24 @@ from app.share_image import (
     render_share_image,
 )
 
-VOLT = (190, 242, 100)
-BG = (14, 14, 14)
+MOONLIGHT = (220, 231, 245)
+BG = (6, 10, 19)
 
 
-def _count_volt_pixels(img, box):
-    """Pixels close to volt lime inside box."""
+def _is_moonlight(r, g, b):
+    """Near moonlight silver (220, 231, 245), excluding white text -
+    same discriminator as test_share_image: white's red is higher
+    and its blue-minus-red gap is only 13."""
+    return (180 <= r <= 228 and 190 <= g <= 245 and 200 <= b <= 255
+            and (b - r) >= 18)
+
+
+def _count_moonlight_pixels(img, box):
+    """Pixels close to moonlight silver inside box."""
     region = img.convert("RGB").crop(box)
     count = 0
     for r, g, b in region.get_flattened_data():
-        if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120:
+        if _is_moonlight(r, g, b):
             count += 1
     return count
 
@@ -46,7 +54,7 @@ def test_moon_font_loads_and_renders_moon():
     font = ImageFont.truetype(str(MOON_FONT_PATH), 64)
     img = Image.new("RGB", (80, 80), BG)
     draw = ImageDraw.Draw(img)
-    draw.text((40, 40), MOON_CHAR, font=font, fill=VOLT, anchor="mm")
+    draw.text((40, 40), MOON_CHAR, font=font, fill=MOONLIGHT, anchor="mm")
     px = img.load()
     xs = [x for y in range(80) for x in range(80) if px[x, y] != BG]
     ys = [y for y in range(80) for x in range(80) if px[x, y] != BG]
@@ -55,12 +63,12 @@ def test_moon_font_loads_and_renders_moon():
     assert max(ys) - min(ys) + 1 >= 40
 
 
-def test_draw_moon_mark_draws_volt_pixels():
-    """_draw_moon_mark fills the size box with volt pixels."""
+def test_draw_moon_mark_draws_moonlight_pixels():
+    """_draw_moon_mark fills the size box with moonlight pixels."""
     img = Image.new("RGB", (64, 64), BG)
     draw = ImageDraw.Draw(img)
-    _draw_moon_mark(draw, 0, 0, 64, VOLT)
-    assert _count_volt_pixels(img, (0, 0, 64, 64)) > 50
+    _draw_moon_mark(draw, 0, 0, 64, MOONLIGHT)
+    assert _count_moonlight_pixels(img, (0, 0, 64, 64)) > 50
 
 
 def _card_activity(**overrides):
@@ -80,7 +88,7 @@ def _card_activity(**overrides):
 
 
 def test_rendered_card_header_has_moon_mark():
-    """The rendered card's header shows the moon mark: volt pixels
+    """The rendered card's header shows the moon mark: moonlight pixels
     in the mark box (MARGIN, 64) to (MARGIN + 64, 128) at final
     1080x1350 size."""
     points = [(41.75 + i * 0.001, -88.25 + i * 0.001) for i in range(10)]
@@ -89,4 +97,4 @@ def test_rendered_card_header_has_moon_mark():
     img = Image.open(io.BytesIO(png))
     img.load()
     assert img.size == (1080, 1350)
-    assert _count_volt_pixels(img, (72, 64, 136, 128)) > 20
+    assert _count_moonlight_pixels(img, (72, 64, 136, 128)) > 20

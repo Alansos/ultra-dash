@@ -3,7 +3,7 @@
 The dashboard leads with the fade hero (the Night fade trend
 section, moved first and kept bare - mockup C, no card chrome, no
 image, no watermark, no edge bar) and a night timeline right under
-it: night hours (22:00-05:00) shaded, pace as a volt line, drawn
+it: night hours (22:00-05:00) shaded, pace as an ice-blue line, drawn
 from the same run's quarter NGP data. The existing cards (Next
 race, Fitness, Sleep, Recent activities) stay, only re-ordered
 below the hero.
@@ -187,7 +187,7 @@ def test_timeline_renders_night_shading(client):
     assert "NIGHT" in section
     assert "22:00 – 05:00" in section
     assert "<rect" in section  # the shaded night band
-    assert "<polyline" in section  # the volt pace line
+    assert "<polyline" in section  # the ice-blue pace line
     assert "06:00" in section and "12:45" in section
     assert "The second half ran at night" in section
 

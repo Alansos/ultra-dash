@@ -508,17 +508,30 @@ def _migrate_garmin_connections():
     app/token_crypto.py), like the COROS tokens in coros_connections.
     The values in this table are ciphertext, and only decrypt with
     TOKEN_ENCRYPTION_KEY.
+
+    OAuth 2.0 shape (2026-12-10, replacing the OAuth 1.0a
+    access_token_secret): access_token + refresh_token + expires_at
+    (unix time the access token stops being usable). Tables created
+    before that still carry the old access_token_secret column; it
+    is ignored on read and never written again.
     """
     conn = get_connection()
     conn.execute("""
         CREATE TABLE IF NOT EXISTS garmin_connections (
           user_id INTEGER PRIMARY KEY,
           access_token TEXT NOT NULL,
-          access_token_secret TEXT NOT NULL,
+          refresh_token TEXT,
+          expires_at INTEGER,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP,
           updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    cols = [r[1] for r in conn.execute(
+        "PRAGMA table_info(garmin_connections)").fetchall()]
+    if "refresh_token" not in cols:
+        conn.execute("ALTER TABLE garmin_connections ADD COLUMN refresh_token TEXT")
+    if "expires_at" not in cols:
+        conn.execute("ALTER TABLE garmin_connections ADD COLUMN expires_at INTEGER")
     conn.commit()
     conn.close()
 
@@ -527,7 +540,9 @@ def get_garmin_connection(user_id):
     """The user's stored Garmin tokens, or None when not connected.
     Tokens are decrypted on read; a stored Fernet token with no (or
     a wrong) key reads as "not connected", same as COROS. Plaintext
-    legacy tokens read back unchanged."""
+    legacy tokens read back unchanged. Rows saved by the old OAuth
+    1.0a flow have no refresh token or expiry and read back with
+    both as None."""
     conn = get_connection()
     row = conn.execute(
         "SELECT * FROM garmin_connections WHERE user_id = ?", (user_id,)
@@ -537,30 +552,38 @@ def get_garmin_connection(user_id):
         return None
     data = dict(row)
     try:
-        data["access_token"] = decrypt_token(data.get("access_token"))
-        data["access_token_secret"] = decrypt_token(
-            data.get("access_token_secret"))
+        access_token = decrypt_token(data.get("access_token"))
+        refresh_token = decrypt_token(data.get("refresh_token"))
     except TokenCryptoError:
         return None
-    return data
+    return {
+        "user_id": data["user_id"],
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": data.get("expires_at"),
+        "created_at": data.get("created_at"),
+        "updated_at": data.get("updated_at"),
+    }
 
 
-def save_garmin_connection(user_id, access_token, access_token_secret):
-    """Insert or replace the user's Garmin access token + secret.
-    Both are encrypted before they are stored; without
-    TOKEN_ENCRYPTION_KEY this raises TokenCryptoError (a plain
-    error) instead of saving plaintext."""
+def save_garmin_connection(user_id, access_token, refresh_token=None,
+                           expires_at=None):
+    """Insert or replace the user's Garmin access token + refresh
+    token + expiry. Both tokens are encrypted before they are
+    stored; without TOKEN_ENCRYPTION_KEY this raises TokenCryptoError
+    (a plain error) instead of saving plaintext."""
     conn = get_connection()
     conn.execute(
         """INSERT INTO garmin_connections
-           (user_id, access_token, access_token_secret, updated_at)
-           VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+           (user_id, access_token, refresh_token, expires_at, updated_at)
+           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
            ON CONFLICT(user_id) DO UPDATE SET
              access_token = excluded.access_token,
-             access_token_secret = excluded.access_token_secret,
+             refresh_token = excluded.refresh_token,
+             expires_at = excluded.expires_at,
              updated_at = CURRENT_TIMESTAMP""",
         (user_id, encrypt_token(access_token),
-         encrypt_token(access_token_secret)),
+         encrypt_token(refresh_token), expires_at),
     )
     conn.commit()
     conn.close()

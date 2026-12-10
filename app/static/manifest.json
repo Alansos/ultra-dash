@@ -1,5 +1,5 @@
 {
-  "background_color": "#0B0E12",
+  "background_color": "#060A13",
   "description": "A training dashboard for ultrarunners.",
   "display": "standalone",
   "icons": [
@@ -18,5 +18,5 @@
   "name": "Tsukiyo",
   "short_name": "Tsukiyo",
   "start_url": "/",
-  "theme_color": "#0B0E12"
+  "theme_color": "#060A13"
 }

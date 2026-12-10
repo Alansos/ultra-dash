@@ -1,7 +1,7 @@
 """Tests for slice 34: shareable race-recap image.
 
 One tap on an activity page produces a 1080x1350 PNG: the run's own
-GPS trace as a volt-lime route, the distance as the big anchor number,
+GPS trace as a moonlight-silver route, the distance as the big anchor number,
 and the quiet stats (time, NGP, vert, rTSS, night fade on long runs).
 A transparent variant (style=transparent) has no background at all,
 for overlaying on photos or video.
@@ -26,8 +26,8 @@ from app.share_image import (FADE_BAND, MISSING, ROUTE_BOX,
                              _clean_route, _despike_route, _simplify_route,
                              _smooth_route, _stats_items, render_share_image)
 
-VOLT = (190, 242, 100)
-BG = (14, 14, 14)
+MOONLIGHT = (220, 231, 245)
+BG = (6, 10, 19)
 
 
 @pytest.fixture
@@ -123,12 +123,24 @@ def _png(response):
     return img
 
 
-def _count_volt_pixels(img, box):
-    """Pixels close to volt lime inside box (the drawn route)."""
+def _is_moonlight(r, g, b):
+    """Near moonlight silver (220, 231, 245), excluding white text.
+
+    White (233, 238, 246) sits 13 red-levels above moonlight, so the
+    red cap keeps white glyphs out; the blue-minus-red gap (>= 18)
+    keeps white's anti-aliased fringes out at any blend, while the
+    route's own blends toward the dark background keep a gap of 19+.
+    """
+    return (180 <= r <= 228 and 190 <= g <= 245 and 200 <= b <= 255
+            and (b - r) >= 18)
+
+
+def _count_moonlight_pixels(img, box):
+    """Pixels close to moonlight silver inside box (the drawn route)."""
     region = img.convert("RGB").crop(box)
     count = 0
     for r, g, b in region.get_flattened_data():
-        if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120:
+        if _is_moonlight(r, g, b):
             count += 1
     return count
 
@@ -157,7 +169,7 @@ def test_dark_card_draws_route(client):
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
     r = client.get(f"/activities/{run['id']}/share-image.png")
     img = _png(r)
-    assert _count_volt_pixels(img, ROUTE_BOX) > 1000
+    assert _count_moonlight_pixels(img, ROUTE_BOX) > 1000
 
 
 def test_stats_only_card_when_file_missing(client):
@@ -168,7 +180,7 @@ def test_stats_only_card_when_file_missing(client):
     assert r.status_code == 200
     img = _png(r)
     assert img.size == (1080, 1350)
-    assert _count_volt_pixels(img, ROUTE_BOX) == 0
+    assert _count_moonlight_pixels(img, ROUTE_BOX) == 0
 
 
 def test_transparent_variant(client):
@@ -183,13 +195,13 @@ def test_transparent_variant(client):
     assert img.mode == "RGBA"
     for corner in [(0, 0), (1079, 0), (0, 1349), (1079, 1349)]:
         assert img.getpixel(corner)[3] == 0
-    # The route is still drawn (opaque volt pixels in the route box).
+    # The route is still drawn (opaque moonlight pixels in the route box).
     region = img.crop(ROUTE_BOX)
-    volt = 0
+    moonlight = 0
     for px in region.get_flattened_data():
-        if px[3] > 0 and 170 <= px[0] <= 210 and px[1] >= 220:
-            volt += 1
-    assert volt > 1000
+        if px[3] > 0 and _is_moonlight(px[0], px[1], px[2]):
+            moonlight += 1
+    assert moonlight > 1000
     # And the header text is drawn (opaque pixels in the header band).
     header = img.crop((0, 0, 1080, 150))
     assert sum(1 for px in header.get_flattened_data() if px[3] > 0) > 100
@@ -324,7 +336,7 @@ def test_rendered_card_draws_no_dash_for_missing_rtss():
 def test_supersampled_render_has_blended_edges(client):
     """The card is drawn at 2x and downscaled with LANCZOS: route
     edges are blends, not hard steps. At 1x the route box holds 3
-    flat colors (volt, background, finish dot); supersampled it
+    flat colors (moonlight, background, finish dot); supersampled it
     holds hundreds."""
     user = _register(client)
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
@@ -347,7 +359,7 @@ def _transparent_png():
 def test_transparent_card_has_no_stroke():
     """Slice 37: the outline is gone. The stroke was the only source
     of fully-opaque near-black pixels on the transparent card: the
-    panel fill is translucent, the text is white, the route is volt.
+    panel fill is translucent, the text is white, the route is moonlight.
     If a stroke ever comes back, (10, 10, 10, 255) pixels reappear
     around the glyphs and this fails."""
     img = _transparent_png()
@@ -368,13 +380,13 @@ def test_transparent_card_has_panels():
 
 def test_transparent_card_has_no_footer_or_rule():
     """Simpler card: no divider rule, no footer URL. The band where
-    the rule sat holds no volt pixels, and the foot of the card -
+    the rule sat holds no moonlight pixels, and the foot of the card -
     below even the fade panel - is fully transparent."""
     img = _transparent_png()
     rule_band = img.crop((0, 388, 1080, 408)).convert("RGB")
-    volt = sum(1 for r, g, b in rule_band.get_flattened_data()
-               if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120)
-    assert volt == 0
+    moonlight = sum(1 for r, g, b in rule_band.get_flattened_data()
+                    if _is_moonlight(r, g, b))
+    assert moonlight == 0
     foot = img.crop((0, 1310, 1080, 1350))
     assert sum(1 for px in foot.get_flattened_data() if px[3] > 0) == 0
 
@@ -390,9 +402,9 @@ def test_transparent_card_fade_panel():
     img = Image.open(io.BytesIO(png))
     img.load()
     fade_band = img.crop(FADE_BAND).convert("RGB")
-    volt = sum(1 for r, g, b in fade_band.get_flattened_data()
-               if 170 <= r <= 210 and g >= 220 and 80 <= b <= 120)
-    assert volt > 100
+    moonlight = sum(1 for r, g, b in fade_band.get_flattened_data()
+                    if _is_moonlight(r, g, b))
+    assert moonlight > 100
     foot = img.crop((0, 1310, 1080, 1350))
     assert sum(1 for px in foot.get_flattened_data() if px[3] > 0) == 0
 
@@ -453,16 +465,16 @@ def test_stats_template_is_png_1080x1350():
 
 
 def test_stats_template_has_no_route():
-    # Below the volt rule the stats card holds text only; the
+    # Below the moonlight rule the stats card holds text only; the
     # route card's trace runs through the same band.
-    assert _count_volt_pixels(_rendered("stats"), (100, 600, 980, 950)) == 0
-    assert _count_volt_pixels(_rendered("route"), (100, 600, 980, 950)) > 1000
+    assert _count_moonlight_pixels(_rendered("stats"), (100, 600, 980, 950)) == 0
+    assert _count_moonlight_pixels(_rendered("route"), (100, 600, 980, 950)) > 1000
 
 
 def test_minimal_template_draws_route():
     img = _rendered("minimal")
     assert img.size == (1080, 1350)
-    assert _count_volt_pixels(img, (100, 300, 980, 900)) > 1000
+    assert _count_moonlight_pixels(img, (100, 300, 980, 900)) > 1000
 
 
 def test_unknown_template_falls_back_to_route():

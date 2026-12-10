@@ -105,7 +105,7 @@ def test_rolling_chart_mobile_and_desktop_config(client):
     # still shows values on phones. Line style unchanged.
     assert "pointRadius: isMobileChart ? 0 : 3" in r.text
     assert "pointHoverRadius: isMobileChart ? 4 : 3" in r.text
-    assert "borderColor: '#A8C7FA', tension: 0.2" in r.text
+    assert "borderColor: '#8FB6E4', tension: 0.2" in r.text
     # Rolling x-axis: 4 flat ticks on phones, 8 angled on desktop.
     assert "maxTicksLimit: isMobileChart ? 4 : 8" in r.text
     assert "maxRotation: isMobileChart ? 0 : 50" in r.text

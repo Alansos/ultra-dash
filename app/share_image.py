@@ -4,7 +4,7 @@ Six templates, each in a dark style (default) or a transparent
 style (style=transparent) with no background, for overlaying on
 photos or video:
 
-- route: the run's own GPS trace as a volt-lime line, the hero,
+- route: the run's own GPS trace as a moonlight-silver line, the hero,
   with the distance as the big anchor number and the Tsukiyo-only
   stats (rTSS, night fade) underneath.
 - stats: the distance as the big anchor number with the stats as
@@ -71,11 +71,11 @@ W, H = 1080, 1350
 # Supersample factor: draw at W*SS x H*SS, downscale with LANCZOS.
 SS = 2
 MARGIN = 72
-BG = (14, 14, 14)        # #0E0E0E
-VOLT = (190, 242, 100)   # #BEF264
-RED = (255, 135, 135)    # #FF8787, the existing flag red
-WHITE = (242, 242, 242)  # #F2F2F2
-MUTED = (154, 154, 154)  # #9A9A9A
+BG = (6, 10, 19)         # #060A13
+MOONLIGHT = (220, 231, 245)  # #DCE7F5
+RED = (242, 160, 160)    # #F2A0A0, the existing flag red
+WHITE = (233, 238, 246)  # #E9EEF6
+MUTED = (138, 151, 172)  # #8A97AC
 # Translucent dark panel behind the transparent card's text blocks:
 # solid black at ~59% opacity, never a gradient, never a stroke.
 # White text on this panel reads on any photo; the route between
@@ -463,7 +463,7 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
         label_fill = MUTED
 
     # Header: moon mark + wordmark, date at the right.
-    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
+    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(MOONLIGHT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "TSUKIYO", _font(40 * S, "Bold"),
                   text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))
@@ -484,10 +484,10 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
         _draw_tracked(draw, m + num_w + 24 * S, 340 * S, unit,
                       _font(64 * S, "Bold"), text_fill, anchor="ls")
 
-    # The thin volt rule is the only divider on the card - dark only.
+    # The thin moonlight rule is the only divider on the card - dark only.
     # The transparent card is simpler: no rule, the panels do the work.
     if not transparent:
-        draw.rectangle([m, 396 * S, W2 - m, 399 * S], fill=_c(VOLT))
+        draw.rectangle([m, 396 * S, W2 - m, 399 * S], fill=_c(MOONLIGHT))
 
     # The route is the hero: the run's own GPS trace, big and bold.
     rbox = tuple(v * S for v in ROUTE_BOX)
@@ -496,10 +496,10 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
     projected = _project_route(route_points, box)
     projected = _clean_route(projected, S)
     if projected:
-        draw.line(projected, fill=_c(VOLT), width=12 * S, joint="curve")
+        draw.line(projected, fill=_c(MOONLIGHT), width=12 * S, joint="curve")
         r = 13 * S
         sx, sy = projected[0]
-        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(VOLT))
+        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(MOONLIGHT))
         ex, ey = projected[-1]
         draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
     else:
@@ -533,7 +533,7 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
             _draw_tracked(draw, x, 1048 * S, value, value_font, text_fill,
                           anchor="la")
 
-    # Fade is the Tsukiyo-only stat: it gets its own line, in volt,
+    # Fade is the Tsukiyo-only stat: it gets its own line, in moonlight,
     # and only appears when the run qualifies as long. It reads
     # "NIGHT FADE" only when the late quarters fell at night.
     fade_pct = activity.get("fade_pct")
@@ -541,7 +541,7 @@ def _render_route_card(activity, units, route_points=None, style="dark"):
         _draw_tracked(draw, m, 1152 * S, _fade_label(activity), _font(24 * S, "Regular"),
                       label_fill, tracking=4 * S, anchor="la")
         _draw_tracked(draw, m, 1184 * S, f"{fade_pct:.1f}%", _font(78 * S, "Bold"),
-                      _c(VOLT), anchor="la")
+                      _c(MOONLIGHT), anchor="la")
 
     # Dark only: the site URL at the foot. The transparent card is
     # branded by its header wordmark already; the URL is clutter.
@@ -567,7 +567,7 @@ def _draw_header(draw, m, S, activity, text_fill, label_fill, _c,
     by every template so the brand reads the same on all of them.
     width is the card width (the story card is narrower than the
     landscape cards are tall - it is 1080 wide and 1920 tall)."""
-    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(VOLT))
+    _draw_moon_mark(draw, m, 64 * S, 64 * S, _c(MOONLIGHT))
     _draw_tracked(draw, m + 84 * S, 96 * S, "TSUKIYO", _font(40 * S, "Bold"),
                   text_fill, tracking=10 * S, anchor="lm")
     date_text = _date_text(activity.get("start_time"))
@@ -663,7 +663,7 @@ def _render_stats_card(activity, units, style="dark"):
                       _font(72 * S, "Bold"), text_fill, anchor="ls")
 
     if not transparent:
-        draw.rectangle([m, 520 * S, W2 - m, 523 * S], fill=_c(VOLT))
+        draw.rectangle([m, 520 * S, W2 - m, 523 * S], fill=_c(MOONLIGHT))
 
     # Two-column grid: label above value, rows 180 apart.
     col_w = (W2 - 2 * m) // 2
@@ -684,7 +684,7 @@ def _render_stats_card(activity, units, style="dark"):
                       _font(24 * S, "Regular"), label_fill, tracking=4 * S,
                       anchor="la")
         _draw_tracked(draw, m, (fade_y + 32) * S, f"{fade_pct:.1f}%",
-                      _font(78 * S, "Bold"), _c(VOLT), anchor="la")
+                      _font(78 * S, "Bold"), _c(MOONLIGHT), anchor="la")
 
     if not transparent:
         _draw_tracked(draw, m, 1300 * S, "tsukiyo.app",
@@ -718,7 +718,7 @@ def _render_minimal_card(activity, units, route_points=None, style="dark"):
             for label, value in _stats_items(activity, units)]
     fade_pct = activity.get("fade_pct")
     if fade_pct is not None:
-        rows.append((_fade_label(activity), f"{fade_pct:.1f}%", _c(VOLT)))
+        rows.append((_fade_label(activity), f"{fade_pct:.1f}%", _c(MOONLIGHT)))
 
     if transparent:
         boxes = [(MARGIN - PANEL_PAD, 40, W - MARGIN + PANEL_PAD, 160)]
@@ -736,10 +736,10 @@ def _render_minimal_card(activity, units, route_points=None, style="dark"):
     projected = _project_route(route_points, box)
     projected = _clean_route(projected, S)
     if projected:
-        draw.line(projected, fill=_c(VOLT), width=12 * S, joint="curve")
+        draw.line(projected, fill=_c(MOONLIGHT), width=12 * S, joint="curve")
         r = 13 * S
         sx, sy = projected[0]
-        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(VOLT))
+        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(MOONLIGHT))
         ex, ey = projected[-1]
         draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
     else:
@@ -837,14 +837,14 @@ def _render_fade_card(activity, units, style="dark"):
         return _finish_png(img)
 
     if not transparent:
-        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(MOONLIGHT))
     _draw_tracked(draw, m, 210 * S, _fade_label(activity),
                   _font(28 * S, "Regular"), label_fill, tracking=4 * S,
                   anchor="la")
     value_font = _fit_font(f"{fade_pct:.1f}%", 900 * S, 190 * S, "Bold",
                            step=2 * S, min_size=12 * S)
     _draw_tracked(draw, m, 470 * S, f"{fade_pct:.1f}%", value_font,
-                  _c(VOLT), anchor="ls")
+                  _c(MOONLIGHT), anchor="ls")
     direction = _fade_direction(fade_pct)
     if direction:
         _draw_tracked(draw, m, 500 * S, direction, _font(26 * S, "Regular"),
@@ -866,7 +866,7 @@ def _render_fade_card(activity, units, style="dark"):
                 draw.rectangle(
                     [x + 20 * S, (base_y * S) - bar_h,
                      x + col_w - 20 * S, base_y * S],
-                    fill=_c(VOLT))
+                    fill=_c(MOONLIGHT))
             q = quarters[i] if i < len(quarters) else {}
             _draw_tracked(draw, x + col_w // 2, 905 * S, f"Q{i + 1}",
                           _font(24 * S, "Regular"), label_fill,
@@ -985,7 +985,7 @@ def _render_fuel_card(activity, units, style="dark"):
         return _finish_png(img)
 
     if not transparent:
-        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(MOONLIGHT))
 
     # Two big numbers: carbs per hour vs target, and the gut score.
     col_w = (W2 - 2 * m) // 2
@@ -995,7 +995,7 @@ def _render_fuel_card(activity, units, style="dark"):
                            col_w - 12 * S, 150 * S, "Bold",
                            step=2 * S, min_size=12 * S)
     _draw_tracked(draw, m, 420 * S, f"{summary['avg_carbs']:.0f} g",
-                  carbs_font, _c(VOLT), anchor="ls")
+                  carbs_font, _c(MOONLIGHT), anchor="ls")
     target = summary["target_carbs"]
     target_text = (f"TARGET {target:g} g / HOUR" if target
                    else "NO TARGET SET")
@@ -1007,7 +1007,7 @@ def _render_fuel_card(activity, units, style="dark"):
     gut_font = _fit_font(f"{summary['gut_pct']}%", col_w - 12 * S,
                          150 * S, "Bold", step=2 * S, min_size=12 * S)
     _draw_tracked(draw, gx, 420 * S, f"{summary['gut_pct']}%", gut_font,
-                  _c(VOLT), anchor="ls")
+                  _c(MOONLIGHT), anchor="ls")
     _draw_tracked(draw, gx, 450 * S, "HOURS HITTING THE CARB TARGET",
                   _font(26 * S, "Regular"), label_fill, tracking=2 * S,
                   anchor="la")
@@ -1025,7 +1025,7 @@ def _render_fuel_card(activity, units, style="dark"):
     for i, carbs in enumerate(per_hour):
         bar_h = int(carbs / top * max_h) * S
         x0 = chart_x0 + i * slot_w + (slot_w - bar_w) // 2
-        fill = _c(VOLT) if target and carbs >= target else MUTED
+        fill = _c(MOONLIGHT) if target and carbs >= target else MUTED
         draw.rectangle([x0, base_y * S - bar_h, x0 + bar_w, base_y * S],
                        fill=fill)
         if n <= 12:
@@ -1035,9 +1035,9 @@ def _render_fuel_card(activity, units, style="dark"):
     if target:
         target_y = base_y * S - int(target / top * max_h) * S
         draw.line([(chart_x0, target_y), (chart_x1, target_y)],
-                  fill=_c(VOLT), width=3 * S)
+                  fill=_c(MOONLIGHT), width=3 * S)
         _draw_tracked(draw, chart_x1, (base_y - int(target / top * max_h) - 8) * S,
-                      "TARGET", _font(20 * S, "Regular"), _c(VOLT),
+                      "TARGET", _font(20 * S, "Regular"), _c(MOONLIGHT),
                       anchor="ra")
 
     _draw_dotted_row(draw, m, W2 - m, 1000 * S, "SODIUM / HOUR",
@@ -1090,7 +1090,7 @@ def _render_story_card(activity, units, route_points=None, style="dark"):
                  width=STORY_W)
 
     if not transparent:
-        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(VOLT))
+        draw.rectangle([m, 170 * S, W2 - m, 173 * S], fill=_c(MOONLIGHT))
 
     # Big distance, then fade: the two numbers a story is for.
     _draw_tracked(draw, m, 260 * S, "DISTANCE", _font(28 * S, "Regular"),
@@ -1115,7 +1115,7 @@ def _render_story_card(activity, units, route_points=None, style="dark"):
     _draw_tracked(draw, m, 820 * S, fade_text,
                   _fit_font(fade_text, 900 * S, 150 * S, "Bold",
                             step=2 * S, min_size=12 * S),
-                  _c(VOLT), anchor="ls")
+                  _c(MOONLIGHT), anchor="ls")
 
     # The route fills the middle of the story when the run has GPS.
     rbox = (m, 900 * S, W2 - m, 1500 * S)
@@ -1124,10 +1124,10 @@ def _render_story_card(activity, units, route_points=None, style="dark"):
     projected = _project_route(route_points, box)
     projected = _clean_route(projected, S)
     if projected:
-        draw.line(projected, fill=_c(VOLT), width=12 * S, joint="curve")
+        draw.line(projected, fill=_c(MOONLIGHT), width=12 * S, joint="curve")
         r = 13 * S
         sx, sy = projected[0]
-        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(VOLT))
+        draw.ellipse([sx - r, sy - r, sx + r, sy + r], fill=_c(MOONLIGHT))
         ex, ey = projected[-1]
         draw.ellipse([ex - r, ey - r, ex + r, ey + r], fill=_c(RED))
     else:
@@ -1149,7 +1149,7 @@ def _render_story_card(activity, units, route_points=None, style="dark"):
                       _fit_font(value, col_w - 12 * S, 64 * S, "Bold",
                                 step=2 * S, min_size=12 * S),
                       text_fill, anchor="la")
-    _draw_moon_mark(draw, m, 1780 * S, 56 * S, _c(VOLT))
+    _draw_moon_mark(draw, m, 1780 * S, 56 * S, _c(MOONLIGHT))
     _draw_tracked(draw, m + 76 * S, 1808 * S, "tsukiyo.app",
                   _font(28 * S, "Regular"), label_fill, anchor="lm")
 

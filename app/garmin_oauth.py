@@ -1,47 +1,48 @@
-"""OAuth 1.0a against the Garmin Connect API (RFC 5849).
+"""OAuth 2.0 + PKCE against the Garmin Connect Developer Program.
 
-Garmin Connect uses OAuth 1.0a - NOT OAuth 2.0 - so none of the COROS
-PKCE flow applies here: every request is signed with HMAC-SHA1 over a
-signature base string built from the method, URL, and sorted OAuth
-parameters, and the token exchange is a POST to a different endpoint
-than the request-token one.
+This module REPLACED the old OAuth 1.0a implementation on 2026-12-10:
+the Garmin Developer Portal issued this app a Client ID + Client
+Secret (OAuth 2.0), not a Consumer Key + Consumer Secret, and the
+OAuth 1.0a flow does not accept those credentials. Garmin's OAuth
+1.0a endpoints are deprecated, so there is no fallback — this is the
+only Garmin connect flow.
 
-Endpoints (Garmin Connect API docs, verified 2026-12-05):
-- Request token: https://connectapi.garmin.com/oauth-service/oauth/request_token
-- Authorize:     https://connect.garmin.com/oauthConfirm
-- Access token:  https://connectapi.garmin.com/oauth-service/oauth/access_token
+Endpoints (Garmin Connect Developer Program OAuth2.0 PKCE
+Specification, developerportal.garmin.com, verified 2026-12-10):
+- Authorize:    https://connect.garmin.com/oauth2Confirm
+- Token:        https://connectapi.garmin.com/di-oauth2-service/oauth/token
 
-Flow: request_token (signed, oauth_callback set) -> redirect the user
-to oauthConfirm with the request token -> callback receives
-oauth_token + oauth_verifier -> exchange_access_token (signed with
-the request token secret + oauth_verifier) -> store the access token
-+ secret per user (see app/db.py).
+Flow: build the authorize URL with a PKCE code challenge (S256) and
+a random state, redirect the user to Garmin to consent, the callback
+receives ?code=<code>&state=<state>, then exchange the code for an
+access token + refresh token at the token endpoint (form-encoded
+POST). Access tokens live ~24h (expires_in 86400); the refresh token
+is rotated on every refresh and must be stored alongside.
 
-Credentials come from the environment - GARMIN_CONSUMER_KEY and
-GARMIN_CONSUMER_SECRET - read at call time, never hardcoded and never
+Credentials come from the environment - GARMIN_CLIENT_ID and
+GARMIN_CLIENT_SECRET - read at call time, never hardcoded and never
 imported at module load (so tests can set/unset them per test).
 
-Signing uses only the standard library (hmac, hashlib, urllib);
-httpx is only the HTTP transport, same as app/coros_oauth.py.
-No new dependency is needed.
+PKCE helpers mirror app/coros_oauth.py (same S256 construction).
+No new dependency is needed: httpx is only the HTTP transport.
 """
 
 import base64
 import hashlib
-import hmac
 import os
 import secrets
 import time
-from urllib.parse import parse_qs, quote, urlencode, urlparse
+from urllib.parse import urlencode
 
 import httpx
 
-REQUEST_TOKEN_URL = "https://connectapi.garmin.com/oauth-service/oauth/request_token"
-AUTHORIZE_URL = "https://connect.garmin.com/oauthConfirm"
-ACCESS_TOKEN_URL = "https://connectapi.garmin.com/oauth-service/oauth/access_token"
+AUTHORIZE_URL = "https://connect.garmin.com/oauth2Confirm"
+TOKEN_URL = "https://connectapi.garmin.com/di-oauth2-service/oauth/token"
 
-SIGNATURE_METHOD = "HMAC-SHA1"
-OAUTH_VERSION = "1.0"
+# Garmin recommends subtracting 600 seconds from the token lifetime
+# so a refresh is never attempted against an already-dead token.
+EXPIRY_BUFFER_S = 600
+DEFAULT_EXPIRES_IN_S = 86400  # Garmin's example token response
 
 
 class GarminOAuthError(Exception):
@@ -49,189 +50,151 @@ class GarminOAuthError(Exception):
 
 
 class GarminNotConfigured(Exception):
-    """GARMIN_CONSUMER_KEY or GARMIN_CONSUMER_SECRET is not set."""
+    """GARMIN_CLIENT_ID or GARMIN_CLIENT_SECRET is not set."""
 
 
-def get_consumer_credentials():
-    """The (consumer key, consumer secret) from the environment.
+def get_client_credentials():
+    """The (client id, client secret) from the environment.
 
     Returns (None, None) when either is missing - callers turn that
     into a plain-language Settings message, never a crash.
     """
-    key = os.environ.get("GARMIN_CONSUMER_KEY") or None
-    secret = os.environ.get("GARMIN_CONSUMER_SECRET") or None
-    return key, secret
+    client_id = os.environ.get("GARMIN_CLIENT_ID") or None
+    client_secret = os.environ.get("GARMIN_CLIENT_SECRET") or None
+    return client_id, client_secret
 
 
 def garmin_configured():
-    """True when both consumer credentials are set."""
-    key, secret = get_consumer_credentials()
-    return bool(key and secret)
+    """True when both client credentials are set."""
+    client_id, client_secret = get_client_credentials()
+    return bool(client_id and client_secret)
 
 
 def _require_credentials():
-    key, secret = get_consumer_credentials()
-    if not key or not secret:
+    client_id, client_secret = get_client_credentials()
+    if not client_id or not client_secret:
         raise GarminNotConfigured(
-            "Garmin is not set up yet - set GARMIN_CONSUMER_KEY and "
-            "GARMIN_CONSUMER_SECRET on the server first."
+            "Garmin is not set up yet - set GARMIN_CLIENT_ID and "
+            "GARMIN_CLIENT_SECRET on the server first."
         )
-    return key, secret
+    return client_id, client_secret
 
 
-def new_nonce():
-    """Random nonce for one signed request."""
+def new_state():
+    """Random CSRF token for the authorize request (checked on callback)."""
     return secrets.token_urlsafe(24)
 
 
-def _percent_encode(value):
-    """RFC 5849 percent-encoding: encode everything except the
-    unreserved characters A-Z a-z 0-9 - . _ ~ ."""
-    return quote(str(value), safe="~")
+def new_code_verifier():
+    """PKCE verifier: 43-128 chars of unreserved characters."""
+    return secrets.token_urlsafe(64)
 
 
-def _normalize_url(url):
-    """The signature base string uses scheme + host + path only, no
-    query string, with scheme and host lowercased."""
-    parts = urlparse(url)
-    return parts.scheme.lower() + "://" + parts.netloc.lower() + parts.path
+def code_challenge(verifier):
+    """S256 challenge: base64url(sha256(verifier)), no padding."""
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def _signature_base_string(method, url, params):
-    """METHOD & percent-encoded URL & percent-encoded sorted params."""
-    sorted_params = sorted(
-        (_percent_encode(k), _percent_encode(v)) for k, v in params.items()
-    )
-    normalized = "&".join(k + "=" + v for k, v in sorted_params)
-    return (
-        method.upper()
-        + "&"
-        + _percent_encode(_normalize_url(url))
-        + "&"
-        + _percent_encode(normalized)
-    )
+def authorization_url(client_id, redirect_uri, state, challenge):
+    """The Garmin consent page the user is sent to.
+
+    Garmin's scope is a default API scope and cannot be modified, so
+    no scope parameter is sent - permissions are managed in the app
+    creation process and the user picks them at consent time.
+    """
+    return AUTHORIZE_URL + "?" + urlencode({
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
 
 
-def _sign(base_string, consumer_secret, token_secret=""):
-    """HMAC-SHA1 over the base string; signing key is
-    consumer_secret + "&" + token_secret, base64-encoded."""
-    key = _percent_encode(consumer_secret) + "&" + _percent_encode(token_secret or "")
-    digest = hmac.new(
-        key.encode("ascii"), base_string.encode("ascii"), hashlib.sha1
-    ).digest()
-    return base64.b64encode(digest).decode("ascii")
-
-
-def signed_params(method, url, consumer_key, consumer_secret, token=None,
-                  token_secret="", extra=None, nonce=None, timestamp=None):
-    """The full OAuth parameter set for one signed request, including
-    oauth_signature. Pure function (nonce/timestamp injectable) so
-    tests can recompute the signature independently."""
-    params = {
-        "oauth_consumer_key": consumer_key,
-        "oauth_nonce": nonce or new_nonce(),
-        "oauth_signature_method": SIGNATURE_METHOD,
-        "oauth_timestamp": str(timestamp if timestamp is not None else int(time.time())),
-        "oauth_version": OAUTH_VERSION,
-    }
-    if token:
-        params["oauth_token"] = token
-    if extra:
-        params.update(extra)
-    base_string = _signature_base_string(method, url, params)
-    params["oauth_signature"] = _sign(base_string, consumer_secret, token_secret)
-    return params
-
-
-def _authorization_header(params):
-    """OAuth header: OAuth k="v", ... with values percent-encoded."""
-    parts = [
-        _percent_encode(k) + '="' + _percent_encode(v) + '"'
-        for k, v in sorted(params.items())
-    ]
-    return "OAuth " + ", ".join(parts)
-
-
-def _post_signed(url, consumer_key, consumer_secret, token=None,
-                 token_secret="", extra=None, http_client=None):
-    """POST one OAuth-signed request; returns the parsed form-encoded
-    response body as {name: value}. Raises GarminOAuthError on any
-    non-2xx response or a body with no usable fields."""
-    params = signed_params(
-        "POST", url, consumer_key, consumer_secret,
-        token=token, token_secret=token_secret, extra=extra,
-    )
+def _post_form(url, data, http_client=None):
+    """POST a form to a Garmin OAuth endpoint; returns the decoded JSON."""
     client = http_client or httpx.Client(timeout=30)
     try:
         resp = client.post(
             url,
-            headers={"Authorization": _authorization_header(params)},
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
     finally:
         if http_client is None:
             client.close()
-    body = resp.text or ""
-    if resp.status_code >= 400:
+    try:
+        payload = resp.json()
+    except Exception:
+        payload = {}
+    if resp.status_code >= 400 or "error" in payload:
+        detail = payload.get("error_description") or payload.get("error") or resp.text
         raise GarminOAuthError(
-            f"OAuth request to {url} failed ({resp.status_code}): {body[:200]}"
-        )
-    parsed = {k: v[0] for k, v in parse_qs(body).items() if v}
-    if not parsed:
-        raise GarminOAuthError(
-            f"OAuth request to {url} returned an unusable response: {body[:200]}"
-        )
-    return parsed
+            f"OAuth request to {url} failed ({resp.status_code}): {detail}")
+    return payload
 
 
-def request_token(callback_url, http_client=None):
-    """Step 1: get an unauthorized request token + secret.
+def _normalize_tokens(payload):
+    """Turn a token-endpoint response into our stored shape.
 
-    Returns {"oauth_token": ..., "oauth_token_secret": ...}.
-    Raises GarminNotConfigured when the credentials are not set.
+    expires_at is the unix time the access token stops being usable,
+    with Garmin's recommended 600-second buffer subtracted, so a
+    refresh is never attempted against an already-dead token.
     """
-    consumer_key, consumer_secret = _require_credentials()
-    parsed = _post_signed(
-        REQUEST_TOKEN_URL, consumer_key, consumer_secret,
-        extra={"oauth_callback": callback_url},
-        http_client=http_client,
-    )
-    token = parsed.get("oauth_token")
-    secret = parsed.get("oauth_token_secret")
-    if not token or not secret:
-        raise GarminOAuthError(
-            f"Request-token response had no oauth_token: {parsed}"
-        )
-    return {"oauth_token": token, "oauth_token_secret": secret}
+    access = payload.get("access_token")
+    if not access:
+        raise GarminOAuthError(f"Token response had no access_token: {payload}")
+    expires_in = payload.get("expires_in")
+    try:
+        expires_in = int(expires_in)
+    except (TypeError, ValueError):
+        expires_in = DEFAULT_EXPIRES_IN_S
+    return {
+        "access_token": access,
+        "refresh_token": payload.get("refresh_token"),
+        "expires_at": int(time.time()) + max(0, expires_in - EXPIRY_BUFFER_S),
+        "token_type": payload.get("token_type", "bearer"),
+        "scope": payload.get("scope"),
+    }
 
 
-def authorization_url(request_token_value, callback_url=None):
-    """Step 2: the Garmin page the user is sent to to authorize the
-    request token. The callback URL rides along so Garmin knows where
-    to send the user back."""
-    params = {"oauth_token": request_token_value}
-    if callback_url:
-        params["oauth_callback"] = callback_url
-    return AUTHORIZE_URL + "?" + urlencode(params)
+def exchange_code(code, redirect_uri, code_verifier, http_client=None):
+    """Step 2: swap the callback's authorization code for tokens.
 
-
-def exchange_access_token(request_token_value, request_token_secret,
-                          verifier, http_client=None):
-    """Step 3: swap the authorized request token (+ verifier from the
-    callback) for a user access token + secret.
-
-    Returns {"access_token": ..., "access_token_secret": ...}.
+    Returns {"access_token", "refresh_token", "expires_at",
+    "token_type", "scope"}. Raises GarminNotConfigured when the
+    credentials are not set.
     """
-    consumer_key, consumer_secret = _require_credentials()
-    parsed = _post_signed(
-        ACCESS_TOKEN_URL, consumer_key, consumer_secret,
-        token=request_token_value, token_secret=request_token_secret,
-        extra={"oauth_verifier": verifier},
-        http_client=http_client,
-    )
-    token = parsed.get("oauth_token")
-    secret = parsed.get("oauth_token_secret")
-    if not token or not secret:
-        raise GarminOAuthError(
-            f"Access-token response had no oauth_token: {parsed}"
-        )
-    return {"access_token": token, "access_token_secret": secret}
+    client_id, client_secret = _require_credentials()
+    payload = _post_form(TOKEN_URL, {
+        "grant_type": "authorization_code",
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "code": code,
+        "code_verifier": code_verifier,
+        "redirect_uri": redirect_uri,
+    }, http_client=http_client)
+    return _normalize_tokens(payload)
+
+
+def refresh_access_token(refresh_token, http_client=None):
+    """Swap a refresh token for a new access token.
+
+    Garmin returns a new refresh token every time one is issued; if
+    a response ever omits it, the old one is kept (same defensive
+    rule as the COROS refresh). Returns the same shape as
+    exchange_code.
+    """
+    client_id, client_secret = _require_credentials()
+    payload = _post_form(TOKEN_URL, {
+        "grant_type": "refresh_token",
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+    }, http_client=http_client)
+    tokens = _normalize_tokens(payload)
+    if not tokens["refresh_token"]:
+        tokens["refresh_token"] = refresh_token
+    return tokens
