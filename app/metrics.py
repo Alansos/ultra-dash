@@ -6,8 +6,8 @@ import math
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
-from app.units import (UNITS_KM, convert_distance, distance_label,
-                       pace_s_per_unit)
+from app.units import (KM_TO_MI, UNITS_KM, convert_distance, distance_label,
+                       pace_label, pace_s_per_unit)
 
 
 def format_pace(duration_s, distance_km):
@@ -1711,7 +1711,8 @@ def latest_fade_pct(activities):
     return round((h2 - h1) / h1 * 100, 1)
 
 
-def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
+def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets,
+                      units=UNITS_KM):
     """A race-day plan from the stored inputs, or None when it cannot
     be built (no plan saved, no threshold pace, no goal, no distance).
 
@@ -1726,6 +1727,12 @@ def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
     fade). Fuel is the per-hour targets times each segment's duration.
     Nothing here is a score, and the course factor and fade adjustment
     are estimates, labeled as such.
+
+    Distances and paces render in the display units: the "km" and
+    "distance_km" values stay in km (storage and math never see
+    miles), while "distance" and the pace displays are converted.
+    Vert stays in metres and fuel in g/mg/ml, the nutrition
+    standard, in every unit.
     """
     if not plan or not threshold_s_per_km:
         return None
@@ -1757,7 +1764,11 @@ def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
         while start < distance_km:
             bounds.append((start, min(distance_km, start + chunk)))
             start += chunk
-        labels = [f"Km {a:g}-{b:g}" for a, b in bounds]
+        if units == UNITS_KM:
+            labels = [f"Km {a:g}-{b:g}" for a, b in bounds]
+        else:
+            labels = [f"Mi {round(a * KM_TO_MI, 1):g}-"
+                      f"{round(b * KM_TO_MI, 1):g}" for a, b in bounds]
 
     segments = []
     cum_s = 0.0
@@ -1780,8 +1791,10 @@ def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
         segments.append({
             "label": label,
             "km": round(seg_km, 1),
-            "pace_display": format_pace(pace, 1),
-            "flat_equiv_display": format_pace(flat_equiv_pace, 1),
+            "distance": round(convert_distance(seg_km, units), 1),
+            "pace_display": format_pace(pace_s_per_unit(pace, units), 1),
+            "flat_equiv_display": format_pace(
+                pace_s_per_unit(flat_equiv_pace, units), 1),
             "duration_display": format_duration(duration_s),
             "cum_display": format_duration(cum_s),
             "carbs_g": carbs,
@@ -1795,16 +1808,22 @@ def race_plan_context(plan, threshold_s_per_km, activities, fuel_targets):
     return {
         "race_name": plan.get("race_name"),
         "distance_km": distance_km,
+        "distance": round(convert_distance(distance_km, units), 1),
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
         "vert_m": vert_m,
         "loops": loops,
         "goal_s": goal_s,
         "goal_display": format_duration(goal_s),
-        "goal_avg_pace_display": format_pace(goal_avg_pace, 1),
-        "threshold_pace_display": format_pace(threshold_s_per_km, 1),
+        "goal_avg_pace_display": format_pace(
+            pace_s_per_unit(goal_avg_pace, units), 1),
+        "threshold_pace_display": format_pace(
+            pace_s_per_unit(threshold_s_per_km, units), 1),
         "effort_ratio": round(goal_avg_pace / threshold_s_per_km, 2),
         "goal_faster_than_threshold": goal_avg_pace <= threshold_s_per_km,
         "course_factor": factor,
-        "flat_equiv_pace_display": format_pace(flat_equiv_pace, 1),
+        "flat_equiv_pace_display": format_pace(
+            pace_s_per_unit(flat_equiv_pace, units), 1),
         "fade_pct": fade_pct,
         "fade_applied": fade_applied,
         "segments": segments,

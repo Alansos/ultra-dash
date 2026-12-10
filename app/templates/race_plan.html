@@ -127,13 +127,13 @@
 </div>
 {% if race_plan %}
 <div class="card">
-  <h2>{{ race_plan.race_name or 'Your race' }} — {{ race_plan.distance_km }} km, {{ race_plan.vert_m }} m vert</h2>
+  <h2>{{ race_plan.race_name or 'Your race' }} — {{ race_plan.distance }} {{ unit_label }}, {{ race_plan.vert_m }} m vert</h2>
   <p class="big-num">{{ race_plan.total_display }}</p>
-  <p>Plan total · goal {{ race_plan.goal_display }} ({{ race_plan.goal_avg_pace_display }} /km on the course)</p>
+  <p>Plan total · goal {{ race_plan.goal_display }} ({{ race_plan.goal_avg_pace_display }} {{ pace_label }} on the course)</p>
   {% if race_plan.over_goal_display %}<p class="flag">This plan totals {{ race_plan.over_goal_display }} over your goal — your measured fade slows the second half. Either accept the slower finish or work on the fade.</p>{% endif %}
-  <p>Threshold {{ race_plan.threshold_pace_display }} /km — your goal averages {{ race_plan.effort_ratio }}x your threshold pace.</p>
+  <p>Threshold {{ race_plan.threshold_pace_display }} {{ pace_label }} — your goal averages {{ race_plan.effort_ratio }}x your threshold pace.</p>
   {% if race_plan.goal_faster_than_threshold %}<p class="flag">Your goal pace is faster than your threshold pace. A goal you can hold for hours has to be slower than threshold — this one needs a rethink.</p>{% endif %}
-  <p class="muted">Flat-equivalent pace {{ race_plan.flat_equiv_pace_display }} /km — what the goal feels like on flat ground. Course factor {{ race_plan.course_factor }}x.</p>
+  <p class="muted">Flat-equivalent pace {{ race_plan.flat_equiv_pace_display }} {{ pace_label }} — what the goal feels like on flat ground. Course factor {{ race_plan.course_factor }}x.</p>
   {% if race_plan.fade_applied %}
   <p class="flag">Fade applied: your last long run faded {{ race_plan.fade_pct }}%, so second-half segments run {{ race_plan.fade_pct }}% slower. Segments marked (faded) below.</p>
   {% elif race_plan.fade_pct is not none %}
@@ -147,9 +147,9 @@
   <table class="segments-table">
     <tr><th>Segment</th><th>Distance</th><th><span class="th-full">Target pace</span><span class="th-short">Pace</span></th><th class="col-mobile-hide">Flat equiv.</th><th><span class="th-full">Cumulative</span><span class="th-short">Time</span></th><th class="col-mobile-hide">Carbs</th><th class="col-mobile-hide">Sodium</th><th class="col-mobile-hide">Fluid</th></tr>
     {% for s in race_plan.segments %}
-    <tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.km }} km</td><td>{{ s.pace_display }} /km</td><td class="col-mobile-hide">{{ s.flat_equiv_display }} /km</td><td>{{ s.cum_display }}</td><td class="col-mobile-hide">{{ s.carbs_g }} g</td><td class="col-mobile-hide">{{ s.sodium_mg }} mg</td><td class="col-mobile-hide">{{ s.fluid_ml }} ml</td></tr>
+    <tr><td>{{ s.label }}{% if s.faded %} (faded){% endif %}</td><td>{{ s.distance }} {{ unit_label }}</td><td>{{ s.pace_display }} {{ pace_label }}</td><td class="col-mobile-hide">{{ s.flat_equiv_display }} {{ pace_label }}</td><td>{{ s.cum_display }}</td><td class="col-mobile-hide">{{ s.carbs_g }} g</td><td class="col-mobile-hide">{{ s.sodium_mg }} mg</td><td class="col-mobile-hide">{{ s.fluid_ml }} ml</td></tr>
     {% endfor %}
-    <tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance_km }} km</strong></td><td></td><td class="col-mobile-hide"></td><td><strong>{{ race_plan.total_display }}</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_carbs_g }} g</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
+    <tr><td><strong>Total</strong></td><td><strong>{{ race_plan.distance }} {{ unit_label }}</strong></td><td></td><td class="col-mobile-hide"></td><td><strong>{{ race_plan.total_display }}</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_carbs_g }} g</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_sodium_mg }} mg</strong></td><td class="col-mobile-hide"><strong>{{ race_plan.total_fluid_ml }} ml</strong></td></tr>
   </table>
 </div>
 <div class="card">

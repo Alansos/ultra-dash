@@ -497,7 +497,7 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     "hrv": hrv,
     "race_plan": race_plan_context(
     get_race_plan(user["id"]), plan_threshold, acts,
-    get_fuel_targets(user["id"])),
+    get_fuel_targets(user["id"]), units=units),
     "username": user.get("username"),
     "onboarding": {
         # The get-started checklist shows only while the user has no
@@ -615,7 +615,9 @@ def race_plan_page(request: Request, q: str = ""):
     fitness = get_fitness_assessment(user["id"])
     threshold = user.get("threshold_pace_s_per_km") or (fitness or {}).get("threshold_pace_s_per_km")
     acts = get_activities_for_user(user["id"])
-    ctx = race_plan_context(plan, threshold, acts, get_fuel_targets(user["id"]))
+    units = units_for(user)
+    ctx = race_plan_context(plan, threshold, acts,
+                           get_fuel_targets(user["id"]), units=units)
     distance = plan["distance_km"] if plan else 50.0
     suggested = suggested_goal_s(distance, fitness)
     query = (q or "").strip()
@@ -642,7 +644,6 @@ def race_plan_page(request: Request, q: str = ""):
             "vert_m": plan["vert_m"] if plan else None,
             "loops": plan["loops"] if plan else None,
     }
-    units = units_for(user)
     race_date = user.get("race_date")
     guidance = taper_guidance(acts, race_date, units=units) if race_date else None
     taper_pct = None
@@ -1317,12 +1318,18 @@ def activities(request: Request):
     for a in acts:
         _activity_display(a, units=units, prs=prs)
     weekly = weekly_load(acts, units=units)
+    # The table shows the 10 most recent runs; ?all=1 shows the lot.
+    # Weekly stats, heatmap, and charts still use every activity.
+    show_all = request.query_params.get("all") == "1"
+    visible = acts if show_all else acts[:10]
     return templates.TemplateResponse(request, "activities.html", {
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
         "pace_label": pace_label(units),
-        "activities": acts,
+        "activities": visible,
+        "show_all": show_all,
+        "total_activities": len(acts),
         "prs": prs,
         "weekly": weekly,
         "rolling": rolling_7day(acts, units=units),
