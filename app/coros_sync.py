@@ -157,7 +157,15 @@ def _filename_for(label_id, parsed):
 
 def _import_fit_file(user_id, threshold_s_per_km, filename, data):
     """Write FIT bytes to uploads, parse, enrich, insert. Returns
-    'imported', 'skipped' (already in the DB), or 'failed'."""
+    'imported', 'skipped' (already in the DB), or 'failed'.
+
+    The file lands in the user's own folder (uploads/<user_id>/):
+    COROS filenames are predictable (coros_<labelId>.fit), and in the
+    old flat layout one user's import could overwrite another user's
+    stored run (Dec 11 audit, High 1). Enrichment runs before the
+    file is moved into place, and the move only happens when the row
+    actually inserted - a failure deletes only the temp file, never
+    a stored run."""
     existing = {a["filename"] for a in db.get_activities_for_user(user_id)}
     if filename in existing:
         return "skipped"
@@ -170,19 +178,22 @@ def _import_fit_file(user_id, threshold_s_per_km, filename, data):
         tmp.unlink(missing_ok=True)
         return "failed"
     filename = _filename_for(None, parsed) if filename is None else filename
-    dest = UPLOAD_DIR / filename
     if filename in existing:
         tmp.unlink(missing_ok=True)
         return "skipped"
-    tmp.replace(dest)  # replace, not rename: on Windows rename() fails when
-    # the target already exists (e.g. re-sync after deleting the DB while
-    # the file is still in uploads/); replace() overwrites on both platforms.
     try:
         _enrich_with_metrics(parsed, threshold_s_per_km)
     except Exception:
-        dest.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         return "failed"
-    db.insert_activity(filename, parsed, user_id)
+    if not db.insert_activity(filename, parsed, user_id):
+        tmp.unlink(missing_ok=True)
+        return "skipped"
+    dest = db.upload_path(UPLOAD_DIR, user_id, filename)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp.replace(dest)  # replace, not rename: on Windows rename() fails when
+    # the target already exists (e.g. re-sync after deleting the DB while
+    # the file is still in uploads/); replace() overwrites on both platforms.
     return "imported"
 
 
@@ -565,7 +576,7 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
                 # A manual upload: COROS never had this file.
                 summary["skipped"] += 1
                 continue
-            dest = UPLOAD_DIR / Path(filename).name
+            dest = db.upload_path(UPLOAD_DIR, user_id, filename)
             if dest.exists():
                 summary["skipped"] += 1
                 continue
@@ -600,7 +611,7 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
                     f"COROS no longer lists activity {label_id}; cannot "
                     "determine its sport type.")
                 continue
-            dest = UPLOAD_DIR / Path(filename).name
+            dest = db.upload_path(UPLOAD_DIR, user_id, filename)
             try:
                 files = client.download_fit_files(
                     label_id=label_id, sport_type=sport_type,
@@ -645,6 +656,7 @@ def backfill_missing_uploads(user_id, client_factory=None, http_client=None,
                 summary["errors"].append(
                     f"COROS returned an unreadable FIT file for activity {label_id}.")
                 continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
             tmp.replace(dest)  # replace, not rename: see _import_fit_file.
             summary["restored"] += 1
     finally:

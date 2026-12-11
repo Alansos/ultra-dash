@@ -1,6 +1,7 @@
 
 """SQLite storage for parsed activities. Plain sqlite3, no ORM."""
 
+import json
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -13,13 +14,14 @@ DB_PATH = Path(__file__).resolve().parent.parent / "data" / "ultra.db"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS activities (
   id INTEGER PRIMARY KEY,
-  filename TEXT UNIQUE,
+  filename TEXT,
   start_time TEXT,
   distance_km REAL,
   duration_s REAL,
   elev_gain_m REAL,
   user_id INTEGER,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(user_id, filename)
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -79,6 +81,113 @@ def init_db():
     _migrate_upcoming_races()
     _migrate_events()
     _migrate_users_google_id()
+    _migrate_training_plans()
+    _migrate_planned_workouts()
+    _migrate_activities_filename_unique_per_user()
+    _migrate_users_google_id_unique()
+
+
+
+def _migrate_activities_filename_unique_per_user():
+    """Replace the global UNIQUE(filename) with UNIQUE(user_id, filename).
+
+    The global constraint made the upload filename namespace shared by
+    every user: a cross-user same-name upload silently dropped the new
+    row while the file write overwrote the other user's stored run
+    (Dec 11 security audit, High 1). Filenames are only unique within
+    one user's uploads now, and files live under uploads/<user_id>/.
+
+    SQLite cannot alter a constraint, so the table is rebuilt. The
+    stored CREATE statement (which ALTER TABLE ADD COLUMN keeps
+    current) is transformed in place so every migrated column and
+    default survives exactly. Idempotent: a table already carrying
+    the composite constraint is left alone."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'activities'").fetchone()
+    if row is None or "UNIQUE(user_id, filename)" in row[0]:
+        conn.close()
+        return
+    cols = [r[1] for r in
+            conn.execute("PRAGMA table_info(activities)").fetchall()]
+    create_sql = row[0].replace("filename TEXT UNIQUE", "filename TEXT")
+    # Insert the composite constraint before the closing paren.
+    create_sql = create_sql.rstrip().rstrip(";")
+    assert create_sql.endswith(")"), create_sql
+    create_sql = (create_sql[:-1].rstrip().rstrip(",")
+                  + ",\n  UNIQUE(user_id, filename)\n)")
+    create_sql = create_sql.replace(
+        "CREATE TABLE activities", "CREATE TABLE activities_new", 1)
+    col_list = ", ".join(cols)
+    conn.execute(create_sql)
+    conn.execute(
+        f"INSERT INTO activities_new ({col_list}) "
+        f"SELECT {col_list} FROM activities")
+    conn.execute("DROP TABLE activities")
+    conn.execute("ALTER TABLE activities_new RENAME TO activities")
+    conn.commit()
+    conn.close()
+
+
+def _migrate_users_google_id_unique():
+    """Add a UNIQUE index on users.google_id (partial: NULLs exempt).
+
+    One Google identity must map to at most one account (Dec 11 audit,
+    High 2). If duplicates somehow already exist, the earliest account
+    keeps the link and later ones are cleared - they can re-link from
+    a fresh Google sign-in, and get_user_by_google_id stops being
+    ambiguous. Idempotent."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "google_id" not in cols:
+        conn.close()
+        return
+    conn.execute(
+        "UPDATE users SET google_id = NULL WHERE google_id IS NOT NULL "
+        "AND id NOT IN (SELECT MIN(id) FROM users "
+        "               WHERE google_id IS NOT NULL GROUP BY google_id)")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id "
+        "ON users(google_id) WHERE google_id IS NOT NULL")
+    conn.commit()
+    conn.close()
+
+
+def upload_path(upload_dir, user_id, filename):
+    """Where one user's stored run file lives: uploads/<user_id>/<name>.
+
+    Per-user namespacing is the High 1 fix: no user's upload can read,
+    overwrite, or collide with another user's file, whatever name the
+    file arrived with. The basename strip keeps a stored filename
+    from ever escaping the user's folder."""
+    return Path(upload_dir) / str(user_id) / Path(filename).name
+
+
+def migrate_upload_files(upload_dir):
+    """Move pre-fix flat upload files into their owner's folder.
+
+    Before the per-user layout, every run file sat directly in
+    uploads/ under its bare filename. For each activity row whose
+    file is still flat and whose per-user path is free, move it.
+    Idempotent and safe to run on every startup; a file already in
+    place (or missing) is left alone, and an existing per-user file
+    is never overwritten. Rows with no owner keep their flat file -
+    no route can reach them (owner checks never match NULL)."""
+    upload_dir = Path(upload_dir)
+    if not upload_dir.is_dir():
+        return
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT user_id, filename FROM activities "
+        "WHERE user_id IS NOT NULL AND filename IS NOT NULL").fetchall()
+    conn.close()
+    for user_id, filename in rows:
+        flat = upload_dir / Path(filename).name
+        dest = upload_path(upload_dir, user_id, filename)
+        if flat.is_file() and not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            flat.replace(dest)
 
 
 
@@ -86,10 +195,10 @@ def _migrate_users_google_id():
     """Add the google_id column to a pre-existing users table.
 
     google_id is the Google subject id for the account that signed
-    in with Google (NULL when the user never has). It is plain TEXT
-    with no UNIQUE constraint - uniqueness is enforced in code
-    (app/auth.py get_user_by_google_id / set_google_id), so a
-    pre-existing DB migrates without a table rebuild.
+    in with Google (NULL when the user never has). Uniqueness is
+    enforced by the partial UNIQUE index added in
+    _migrate_users_google_id_unique, so a pre-existing DB migrates
+    without a table rebuild.
     """
     conn = get_connection()
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
@@ -403,6 +512,248 @@ def delete_upcoming_race(user_id, race_id):
     cur = conn.execute(
         "DELETE FROM upcoming_races WHERE id = ? AND user_id = ?",
         (race_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def _migrate_training_plans():
+    """Create the AI training-plan table (one active plan per user,
+    latest wins). The validated plan JSON is stored whole; the
+    planned_workouts table is the per-day index built from it."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS training_plans (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL UNIQUE,
+          name TEXT,
+          goal_race_name TEXT,
+          goal_race_date TEXT,
+          goal_distance_km REAL,
+          weeks INTEGER NOT NULL,
+          start_date TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'draft',
+          coros_plan_id TEXT,
+          plan_json TEXT,
+          ai_model TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def save_training_plan(user_id, plan, name=None, goal_race_name=None,
+                       goal_race_date=None, goal_distance_km=None,
+                       ai_model=None):
+    """Save a validated plan (insert, or replace the row for this user).
+    The plan dict must already have passed ai_plan.validate_plan.
+    Saving a new plan resets the row to draft and clears the COROS
+    plan id: the old push no longer matches the new plan. The plan's
+    own weeks/start_date win over any passed values. Returns the
+    saved row."""
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO training_plans
+           (user_id, name, goal_race_name, goal_race_date,
+            goal_distance_km, weeks, start_date, status, plan_json,
+            ai_model, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             name = excluded.name,
+             goal_race_name = excluded.goal_race_name,
+             goal_race_date = excluded.goal_race_date,
+             goal_distance_km = excluded.goal_distance_km,
+             weeks = excluded.weeks,
+             start_date = excluded.start_date,
+             status = 'draft',
+             coros_plan_id = NULL,
+             plan_json = excluded.plan_json,
+             ai_model = excluded.ai_model,
+             updated_at = excluded.updated_at""",
+        (user_id, name or plan.get("name"), goal_race_name,
+         goal_race_date, goal_distance_km, plan["weeks"],
+         plan["start_date"], json.dumps(plan), ai_model,
+         datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
+    conn.close()
+    return get_training_plan(user_id)
+
+
+def get_training_plan(user_id):
+    """The user's saved training plan, or None. The parsed plan dict
+    is attached as row["plan"]."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM training_plans WHERE user_id = ?",
+        (user_id,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    out = dict(row)
+    out["plan"] = json.loads(out["plan_json"]) if out.get("plan_json") else None
+    return out
+
+
+def delete_training_plan(user_id):
+    """Delete the user's plan and its workout rows. Returns True when
+    a plan row went."""
+    conn = get_connection()
+    plan = conn.execute(
+        "SELECT id FROM training_plans WHERE user_id = ?",
+        (user_id,)).fetchone()
+    if plan:
+        conn.execute("DELETE FROM planned_workouts WHERE plan_id = ?",
+                     (plan["id"],))
+    cur = conn.execute("DELETE FROM training_plans WHERE user_id = ?",
+                       (user_id,))
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def set_training_plan_coros(plan_id, coros_plan_id):
+    """Record the COROS plan id returned by createTrainingPlan."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE training_plans SET coros_plan_id = ? WHERE id = ?",
+        (coros_plan_id, plan_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def set_training_plan_status(plan_id, status):
+    """Set a plan's status: draft, active, or completed."""
+    if status not in ("draft", "active", "completed"):
+        raise ValueError(f"unknown plan status: {status}")
+    conn = get_connection()
+    conn.execute(
+        "UPDATE training_plans SET status = ? WHERE id = ?",
+        (status, plan_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _migrate_planned_workouts():
+    """Create the per-day plan index: one row per day of the saved
+    plan, including rest days (so the calendar shows them). The rows
+    are also the COROS push ledger: coros_workout_id and
+    coros_scheduled say what actually landed on the watch."""
+    conn = get_connection()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS planned_workouts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          plan_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          date TEXT NOT NULL,
+          name TEXT,
+          sport TEXT NOT NULL DEFAULT 'run',
+          kind TEXT NOT NULL DEFAULT 'easy',
+          duration_min INTEGER,
+          distance_km REAL,
+          steps_json TEXT,
+          coros_workout_id TEXT,
+          coros_scheduled INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'planned',
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+
+def save_planned_workouts(plan_id, user_id, days):
+    """Replace a plan's workout rows with the days of a validated plan.
+    days is the plan's "days" list. Returns the saved rows."""
+    conn = get_connection()
+    conn.execute("DELETE FROM planned_workouts WHERE plan_id = ?",
+                 (plan_id,))
+    for day in days:
+        conn.execute(
+            """INSERT INTO planned_workouts
+               (plan_id, user_id, date, name, sport, kind,
+                duration_min, distance_km, steps_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (plan_id, user_id, day["date"], day.get("name"),
+             day.get("sport", "run"), day.get("kind", "easy"),
+             day.get("duration_min"), day.get("distance_km"),
+             json.dumps(day.get("steps") or [])),
+        )
+    conn.commit()
+    conn.close()
+    return list_planned_workouts(user_id)
+
+
+def list_planned_workouts(user_id, start_date=None, end_date=None):
+    """A user's planned workouts, earliest first, optionally within
+    a date range. Each row carries its parsed step list as
+    row["steps"]."""
+    conn = get_connection()
+    sql = "SELECT * FROM planned_workouts WHERE user_id = ?"
+    params = [user_id]
+    if start_date:
+        sql += " AND date >= ?"
+        params.append(start_date)
+    if end_date:
+        sql += " AND date <= ?"
+        params.append(end_date)
+    sql += " ORDER BY date ASC, id ASC"
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        row = dict(r)
+        row["steps"] = json.loads(row["steps_json"]) if row.get("steps_json") else []
+        out.append(row)
+    return out
+
+
+def get_planned_workout(workout_id):
+    """One planned workout by id, or None. Steps parsed as row["steps"]."""
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT * FROM planned_workouts WHERE id = ?", (workout_id,),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    out = dict(row)
+    out["steps"] = json.loads(out["steps_json"]) if out.get("steps_json") else []
+    return out
+
+
+def set_planned_workout_coros(user_id, workout_id, coros_workout_id,
+                              scheduled=True):
+    """Record a COROS workout id for a planned workout, and whether it
+    is scheduled on the COROS calendar. Owner-scoped: returns False
+    when the workout is not this user's."""
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts
+           SET coros_workout_id = ?, coros_scheduled = ?
+           WHERE id = ? AND user_id = ?""",
+        (coros_workout_id, 1 if scheduled else 0, workout_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def set_planned_workout_status(user_id, workout_id, status):
+    """Mark a planned workout planned, done, or skipped. Owner-scoped:
+    returns False when the workout is not this user's."""
+    if status not in ("planned", "done", "skipped"):
+        raise ValueError(f"unknown workout status: {status}")
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts SET status = ?
+           WHERE id = ? AND user_id = ?""",
+        (status, workout_id, user_id),
     )
     conn.commit()
     conn.close()
@@ -1165,8 +1516,13 @@ def _migrate_users_share_token():
 
 
 def insert_activity(filename, parsed, user_id):
+    """Insert one activity row. Returns True when the row was
+    inserted, False when INSERT OR IGNORE skipped it because this
+    user already has an activity under that filename - callers must
+    check before writing the file, so an ignored insert can never
+    overwrite a stored run."""
     conn = get_connection()
-    conn.execute(
+    cur = conn.execute(
         "INSERT OR IGNORE INTO activities (filename, start_time, distance_km, duration_s, elev_gain_m, ngp_s_per_km, rtss, "
         "ngp_q1_s_per_km, ngp_q2_s_per_km, ngp_q3_s_per_km, ngp_q4_s_per_km, "
         "vert_q1_m, vert_q2_m, vert_q3_m, vert_q4_m, "
@@ -1177,8 +1533,10 @@ def insert_activity(filename, parsed, user_id):
          parsed.get("vert_q1_m"), parsed.get("vert_q2_m"), parsed.get("vert_q3_m"), parsed.get("vert_q4_m"),
          parsed.get("ngp_first_half_s_per_km"), parsed.get("ngp_second_half_s_per_km"), parsed.get("fade_start_hour"), parsed.get("day_chunks"), parsed.get("descent_load"), parsed.get("descent_vert_m"), user_id),
     )
+    inserted = cur.rowcount == 1
     conn.commit()
     conn.close()
+    return inserted
 
 def get_activities_for_user(user_id):
     conn = get_connection()

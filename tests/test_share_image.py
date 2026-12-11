@@ -100,8 +100,8 @@ def _loop_points(long_run):
 def _seed_run(client, user_id, filename, long_run):
     """Write a GPX file to uploads, parse + enrich it the way the
     upload route does, and insert the activity. Returns the row."""
-    uploads = main_module.UPLOAD_DIR
-    path = uploads / filename
+    path = db.upload_path(main_module.UPLOAD_DIR, user_id, filename)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_gpx_text(_loop_points(long_run)), encoding="utf-8")
     parsed = parse_gpx(str(path))
     parsed["ngp_s_per_km"] = normalized_graded_pace(parsed["points"])
@@ -175,7 +175,7 @@ def test_dark_card_draws_route(client):
 def test_stats_only_card_when_file_missing(client):
     user = _register(client)
     run = _seed_run(client, user["id"], "short.gpx", long_run=False)
-    (main_module.UPLOAD_DIR / "short.gpx").unlink()
+    db.upload_path(main_module.UPLOAD_DIR, user["id"], "short.gpx").unlink()
     r = client.get(f"/activities/{run['id']}/share-image.png")
     assert r.status_code == 200
     img = _png(r)

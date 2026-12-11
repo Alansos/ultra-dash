@@ -43,7 +43,8 @@ def _seed_no_gps(client, user_id):
     """An activity whose stored file has no track points at all -
     the honest no-GPS case (a treadmill run, or a file whose
     points carry no position)."""
-    path = main_module.UPLOAD_DIR / "nogps.gpx"
+    path = db.upload_path(main_module.UPLOAD_DIR, user_id, "nogps.gpx")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_gpx_text([]), encoding="utf-8")
     insert_activity(
         "nogps.gpx",

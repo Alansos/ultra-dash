@@ -86,6 +86,13 @@ def _upload(client, filename, content, content_type="application/gpx+xml"):
     )
 
 
+def _stored_path(filename):
+    """Where the single seeded activity's file lives on disk:
+    uploads/<user_id>/<filename> (per-user layout)."""
+    user_id = db.get_all_activities()[0]["user_id"]
+    return db.upload_path(main_module.UPLOAD_DIR, user_id, filename)
+
+
 def _activity_id(client):
     acts = db.get_all_activities()
     assert len(acts) == 1
@@ -100,7 +107,7 @@ def test_garbage_reupload_same_name_keeps_original_file_and_route(client):
     assert r.status_code == 303 and r.headers["location"] == "/"
     run_id = _activity_id(client)
     uploads = main_module.UPLOAD_DIR
-    assert (uploads / "loop.gpx").read_bytes() == VALID_GPX
+    assert _stored_path("loop.gpx").read_bytes() == VALID_GPX
     r = client.get(f"/activities/{run_id}/share-image.png")
     assert _count_moonlight_pixels(_png(r), ROUTE_BOX) > 1000
 
@@ -112,8 +119,10 @@ def test_garbage_reupload_same_name_keeps_original_file_and_route(client):
     assert "loop.gpx" in r.text
     # The original file, activity, and route all survive untouched.
     assert len(db.get_all_activities()) == 1
-    assert (uploads / "loop.gpx").read_bytes() == VALID_GPX
-    assert [p.name for p in uploads.iterdir()] == ["loop.gpx"]
+    assert _stored_path("loop.gpx").read_bytes() == VALID_GPX
+    user_dir = _stored_path("loop.gpx").parent
+    assert [p.name for p in uploads.iterdir()] == [user_dir.name]
+    assert [p.name for p in user_dir.iterdir()] == ["loop.gpx"]
     r = client.get(f"/activities/{run_id}/share-image.png")
     assert _count_moonlight_pixels(_png(r), ROUTE_BOX) > 1000
 
@@ -144,7 +153,7 @@ def test_same_valid_gpx_twice_rejected_with_clear_message(client):
     assert "already uploaded" in r.text
     assert "loop.gpx" in r.text
     assert len(db.get_all_activities()) == 1
-    assert (main_module.UPLOAD_DIR / "loop.gpx").read_bytes() == VALID_GPX
+    assert _stored_path("loop.gpx").read_bytes() == VALID_GPX
 
 
 def test_gps_less_fit_upload_warns_user(client):
@@ -157,7 +166,7 @@ def test_gps_less_fit_upload_warns_user(client):
     assert r.status_code == 303
     assert r.headers["location"] == "/"
     assert len(db.get_all_activities()) == 1
-    assert (main_module.UPLOAD_DIR / "treadmill.fit").exists()
+    assert _stored_path("treadmill.fit").exists()
     r = client.get("/")
     assert r.status_code == 200
     assert "has no GPS track" in r.text

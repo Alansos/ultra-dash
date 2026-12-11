@@ -15,7 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_google_id, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo, set_google_id, clear_google_id, MAX_PHOTO_BYTES
+from app.auth import create_user, get_or_create_share_token, get_user_by_email, get_user_by_google_id, get_user_by_id, get_user_by_share_token, get_user_by_username, disable_sharing, verify_password, check_password, set_race_date, set_threshold_pace, display_name_for, set_display_name, set_bio, set_username, change_password, reset_password_with_token, login_name_for, search_users, set_ultrasignup_url, set_ultrasignup_age_group, set_units, set_profile_photo, clear_profile_photo, get_profile_photo, has_profile_photo, set_google_id, clear_google_id, invalidate_password, MAX_PHOTO_BYTES
 from app.auto_sync import (finish_auto_sync, run_auto_sync_all,
                            should_auto_sync, try_begin_auto_sync)
 from app.coros_mcp import CorosMcpError
@@ -39,9 +39,10 @@ from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             backfill_all_users, sync_recent_activities,
                             sync_summary_text)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats, upload_path, migrate_upload_files
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
+from app.parse_limits import TooManyPointsError
 from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to_backs, taper_guidance, overtraining_alerts, format_pace, dashboard_stats, acwr_gauge, acute_chronic_ratio, weekly_heatmap, weekly_detail, normalized_graded_pace, rtss, pmc, fade_columns, fade_trend, is_night_fade, fade_label, fuel_hours, missed_fuel_hours, score_fuel_hour, OZ_TO_ML, _day_chunks_for_activity, day_chunks_json, sleep_summary, hrv_trend, format_duration, descent_columns, descent_load_summary, latest_fade_activity, night_timeline
 from app.push import (PushNotConfigured, notify_sync_imported,
                       notify_user, send_to_subscription, test_payload,
@@ -74,6 +75,10 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 async def lifespan(app):
     init_db()
     UPLOAD_DIR.mkdir(exist_ok=True)
+    # One-time layout migration (idempotent): pre-fix run files sat
+    # flat in uploads/; move each into its owner's folder so the
+    # per-user paths below find them. See db.migrate_upload_files.
+    migrate_upload_files(UPLOAD_DIR)
     yield
 
 
@@ -1094,13 +1099,18 @@ def upload(request: Request, file: UploadFile):
         request.session["upload_error"] = str(exc)
         return RedirectResponse("/settings", status_code=303)
     safe_name = Path(file.filename).name
-    dest = UPLOAD_DIR / safe_name
-    # Filename collision: the filename column is UNIQUE, so a second
-    # upload under an existing name would silently drop the new row
-    # while replacing the file on disk - and the old activity would
-    # lose its route. Reject with a clear message instead. (Checked
-    # against the DB, not the folder: a file with no activity row
-    # behind it is an orphan, and overwriting an orphan loses nothing.)
+    # Stored under the user's own folder (uploads/<user_id>/): the
+    # filename namespace is per-user, so no upload can read, replace,
+    # or collide with another user's run file whatever name it
+    # arrived with (Dec 11 audit, High 1).
+    dest = upload_path(UPLOAD_DIR, user["id"], safe_name)
+    # Filename collision within this user's own uploads: the
+    # (user_id, filename) constraint would silently drop the new row
+    # while the file write replaced the stored run - and the old
+    # activity would lose its route. Reject with a clear message
+    # instead. (Checked against the DB, not the folder: a file with
+    # no activity row behind it is an orphan, and overwriting an
+    # orphan loses nothing.)
     existing_names = {a["filename"] for a in get_activities_for_user(user["id"])}
     if safe_name in existing_names:
         request.session["upload_error"] = (
@@ -1109,9 +1119,7 @@ def upload(request: Request, file: UploadFile):
         )
         return RedirectResponse("/settings", status_code=303)
     # Parse from a temp file first, like the COROS import does: a bad
-    # upload must never delete or replace a good stored file. The temp
-    # file keeps the .fit/.gpx suffix so extract_route_points below
-    # reads it the same way it reads a stored file.
+    # upload must never delete or replace a good stored file.
     suffix = ".fit" if file.filename.lower().endswith(".fit") else ".gpx"
     tmp = UPLOAD_DIR / f".upload-tmp-{secrets.token_hex(8)}{suffix}"
     try:
@@ -1128,6 +1136,11 @@ def upload(request: Request, file: UploadFile):
             parsed = parse_gpx(str(tmp))
         if not parsed["distance_km"]:
             raise ValueError("no track points found")
+    except TooManyPointsError as exc:
+        # Over the parser safety cap: the message is user-facing.
+        tmp.unlink(missing_ok=True)
+        request.session["upload_error"] = str(exc)
+        return RedirectResponse("/settings", status_code=303)
     except Exception:
         tmp.unlink(missing_ok=True)
         request.session["upload_error"] = (
@@ -1137,15 +1150,25 @@ def upload(request: Request, file: UploadFile):
         return RedirectResponse("/settings", status_code=303)
     # No-GPS warning: the share image re-reads the stored file for its
     # route, so a file with no track points is a silent surprise later.
-    # Warn now, while the user is still looking at the upload.
-    has_gps = bool(extract_route_points(tmp))
+    # Warn now, while the user is still looking at the upload. The
+    # parser already knows - no second parse of the file.
+    has_gps = bool(parsed.get("has_gps"))
     ngp = normalized_graded_pace(parsed.get("points") or [])
     parsed["ngp_s_per_km"] = ngp
     parsed["rtss"] = rtss(parsed["duration_s"], ngp, user.get("threshold_pace_s_per_km"))
     parsed.update(fade_columns(parsed.get("points") or [], parsed["distance_km"], parsed["duration_s"]))
     parsed.update(descent_columns(parsed.get("points") or []))
     parsed["day_chunks"] = day_chunks_json(parsed.get("points") or [], parsed["start_time"], user.get("threshold_pace_s_per_km"))
-    insert_activity(safe_name, parsed, user["id"])
+    if not insert_activity(safe_name, parsed, user["id"]):
+        # Lost a same-name race against a concurrent upload of our
+        # own: the row was ignored, so the file must not move either.
+        tmp.unlink(missing_ok=True)
+        request.session["upload_error"] = (
+            f"You already uploaded a file called {safe_name} - rename "
+            "the file and try again."
+        )
+        return RedirectResponse("/settings", status_code=303)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     tmp.replace(dest)  # replace, not rename: on Windows rename() fails
     # when the target already exists; replace() overwrites on both.
     log_event(user["id"], "upload")
@@ -1176,7 +1199,8 @@ def activity_detail(request: Request, activity_id: int):
     # file actually has track points.
     points = []
     if a.get("filename"):
-        points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
+        points = extract_route_points(
+            upload_path(UPLOAD_DIR, a["user_id"], a["filename"]))
     return templates.TemplateResponse(request, "activity.html", {
         "user": user,
         "units": units,
@@ -1224,7 +1248,8 @@ def activity_share_image(request: Request, activity_id: int, style: str = "dark"
     a["fuel_targets"] = fuel["fuel_targets"]
     points = []
     if a.get("filename"):
-        points = extract_route_points(UPLOAD_DIR / Path(a["filename"]).name)
+        points = extract_route_points(
+            upload_path(UPLOAD_DIR, a["user_id"], a["filename"]))
     t = template if template in TEMPLATES else "route"
     png = render_share_image(a, units, route_points=points, style=style,
                              template=t)
@@ -1362,7 +1387,7 @@ def delete_activity_route(request: Request, activity_id: int):
         return _login_response(request)
     filename = delete_activity(user["id"], activity_id)
     if filename:
-        (UPLOAD_DIR / Path(filename).name).unlink(missing_ok=True)
+        upload_path(UPLOAD_DIR, user["id"], filename).unlink(missing_ok=True)
     return RedirectResponse("/activities", status_code=303)
 
 
@@ -2166,7 +2191,13 @@ def delete_account(request: Request, password: str = Form("")):
     filenames = [a["filename"] for a in get_activities_for_user(user["id"])]
     delete_user(user["id"])
     for name in filenames:
-        (UPLOAD_DIR / Path(name).name).unlink(missing_ok=True)
+        upload_path(UPLOAD_DIR, user["id"], name).unlink(missing_ok=True)
+    # The user's upload folder itself goes too (empty by now; ignore
+    # failure if a stray temp file keeps it non-empty).
+    try:
+        (UPLOAD_DIR / str(user["id"])).rmdir()
+    except OSError:
+        pass
     request.session.clear()
     request.session["landing_message"] = (
         "Your account and all of your data have been deleted.")
@@ -2234,10 +2265,20 @@ def _google_redirect_uri(request: Request):
 def google_callback(request: Request, code: str = "", state: str = "",
                     error: str = ""):
     """Google redirects here after sign-in. Verifies the state token,
-    swaps the code for the Google profile, then either links that
-    Google account to the matching email account or creates a new
-    account for it (Google has already verified the email, and the
-    new account gets a random password nobody knows)."""
+    swaps the code for the Google profile, then signs in.
+
+    Linking rules (Dec 11 audit, High 2 - account pre-hijacking): a
+    Google identity only ever links by email when Google reports the
+    email verified. If the matching account's email is verified too,
+    the link is a plain link and the password keeps working. If the
+    matching account was registered with that email but never
+    verified, Google's verified email proves the mailbox owner just
+    arrived - so the account is claimed: email marked verified,
+    Google linked, and the pre-existing password invalidated, because
+    that password may belong to an attacker who registered the
+    victim's email first. A different Google account already linked
+    is never silently replaced. Brand-new accounts get a random
+    password nobody knows."""
     saved_state = request.session.pop("google_oauth_state", None)
     if error:
         request.session["login_message"] = (
@@ -2261,12 +2302,38 @@ def google_callback(request: Request, code: str = "", state: str = "",
         return RedirectResponse("/login", status_code=303)
     user = get_user_by_google_id(profile["sub"])
     if user is None:
+        if not profile.get("email_verified"):
+            # Email is the only bridge to an existing account, and
+            # Google does not vouch for this one - never link or
+            # create on an unverified claim.
+            request.session["login_message"] = (
+                "Google sign-in failed: Google has not verified that "
+                "email address, so it can't be used to sign in here.")
+            return RedirectResponse("/login", status_code=303)
         user = get_user_by_email(profile["email"])
         if user is None:
             user = create_user(profile["email"], secrets.token_urlsafe(32))
             if user is None:
-                # Email taken between the check and the insert - re-read it.
+                # Email taken between the check and the insert - re-read
+                # it and fall through to the linking rules below.
                 user = get_user_by_email(profile["email"])
+            else:
+                set_email_verified(user["id"])
+                set_google_id(user["id"], profile["sub"])
+                request.session["user_id"] = user["id"]
+                return RedirectResponse("/", status_code=303)
+        linked = user.get("google_id")
+        if linked and linked != profile["sub"]:
+            request.session["login_message"] = (
+                "That account is already linked to a different Google "
+                "account - sign in with your password instead.")
+            return RedirectResponse("/login", status_code=303)
+        if not user.get("email_verified"):
+            # Claim: the verified mailbox owner is here, but the
+            # account was registered unverified - possibly by an
+            # attacker planting the victim's email. Evict whoever set
+            # that password; the owner can reset it if it was theirs.
+            invalidate_password(user["id"])
             set_email_verified(user["id"])
         set_google_id(user["id"], profile["sub"])
     request.session["user_id"] = user["id"]

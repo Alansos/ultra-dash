@@ -1,14 +1,27 @@
-"""Parse GPX run files into plain summary dicts. No database, no web — just parsing."""
+"""Parse GPX run files into plain summary dicts. No database, no web - just parsing."""
 
+import io
 import os
 from datetime import datetime, timezone
 
 import gpxpy
 
+from app.parse_limits import MAX_TRACK_POINTS, TooManyPointsError
+
+# Tags that become point objects in gpxpy's tree. Counting them in the
+# raw bytes before parsing bounds the tree gpxpy is about to build -
+# checking after the parse would be too late, the memory is already
+# spent. Namespaced GPX still contains the literal "<trkpt" prefix.
+_POINT_TAGS = (b"<trkpt", b"<rtept", b"<wpt")
+
 
 def parse_gpx(path):
-    with open(path, "r", encoding="utf-8") as f:
-        gpx = gpxpy.parse(f)
+    with open(path, "rb") as f:
+        data = f.read()
+    point_tags = sum(data.count(tag) for tag in _POINT_TAGS)
+    if point_tags > MAX_TRACK_POINTS:
+        raise TooManyPointsError(point_tags)
+    gpx = gpxpy.parse(io.BytesIO(data))
 
     # Total distance in meters, converted to km
     distance_km = gpx.length_2d() / 1000
@@ -22,12 +35,15 @@ def parse_gpx(path):
     elev_gain_m = 0.0
     prev_ele = None
     raw_points = []
+    has_gps = False
 
     for track in gpx.tracks:
         for segment in track.segments:
             prev_point = None
             cum_dist_km = 0.0
             for point in segment.points:
+                if point.latitude is not None and point.longitude is not None:
+                    has_gps = True
                 if point.time:
                     if start_time is None or point.time < start_time:
                         start_time = point.time
@@ -67,4 +83,5 @@ def parse_gpx(path):
         "elev_gain_m": round(elev_gain_m, 1),
         "start_time": start_time.isoformat(),
         "points": points,
+        "has_gps": has_gps,
     }

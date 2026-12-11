@@ -228,12 +228,13 @@ def test_delete_removes_uploaded_files(client, tmp_path, monkeypatch):
     alan = _register(client)
     _seed_run(alan["id"], "alan-run.gpx")
     uploads = tmp_path / "uploads"
-    uploads.mkdir()
-    (uploads / "alan-run.gpx").write_text("fake gpx")
+    stored = uploads / str(alan["id"]) / "alan-run.gpx"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("fake gpx")
     monkeypatch.setattr(main_module, "UPLOAD_DIR", uploads)
     client.post("/settings/delete-account",
                 data={"password": "password123"})
-    assert not (uploads / "alan-run.gpx").exists()
+    assert not stored.exists()
 
 
 # ---------------------------------------------------------------------------

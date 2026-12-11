@@ -1037,6 +1037,18 @@ class CorosMcpClient:
             raise CorosMcpError(f"COROS tool {name} failed: {_text_blocks(result)[:200]}")
         return result
 
+    def list_tools(self):
+        """The server's tool list (names, descriptions, input schemas).
+
+        Read-only. Used by the workout-write probe
+        (scripts/probe_coros_write_tools.py) to learn the exact wire
+        format of the write tools from the live server before any
+        write is attempted - COROS's public docs do not publish the
+        `course` schema, so it can only come from here.
+        """
+        self.initialize()
+        return self._rpc("tools/list").get("tools", [])
+
     def list_activities(self, start_date=None, end_date=None, limit=20):
         """Activities in a date window (dates as 'yyyyMMdd')."""
         args = {"limit": limit}

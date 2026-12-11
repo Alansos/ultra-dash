@@ -48,7 +48,9 @@ def _seed_run(user_id, filename="race.gpx"):
 def _seed_run_with_file(client, user_id, filename="race.gpx"):
     """A run with a stored upload file and two fuel log hours."""
     activity_id = _seed_run(user_id, filename)
-    (main.UPLOAD_DIR / filename).write_bytes(b"fake gpx")
+    stored = db.upload_path(main.UPLOAD_DIR, user_id, filename)
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    stored.write_bytes(b"fake gpx")
     upsert_fuel_log(activity_id, 1, 75, 450, 650, "")
     upsert_fuel_log(activity_id, 2, 75, 450, 650, "")
     return activity_id
@@ -65,7 +67,7 @@ def test_delete_removes_activity_fuel_logs_and_file(client):
     assert resp.headers["location"] == "/activities"
     assert get_activity_by_id(activity_id) is None
     assert get_fuel_logs(activity_id) == []
-    assert not (main.UPLOAD_DIR / "race.gpx").exists()
+    assert not db.upload_path(main.UPLOAD_DIR, user["id"], "race.gpx").exists()
 
 
 def test_delete_db_function_returns_filename_and_is_owner_scoped(client):
@@ -91,7 +93,7 @@ def test_non_owner_cannot_delete(client):
     assert resp.headers["location"] == "/activities"
     assert get_activity_by_id(activity_id) is not None
     assert get_fuel_logs(activity_id) != []
-    assert (main.UPLOAD_DIR / "race.gpx").exists()
+    assert db.upload_path(main.UPLOAD_DIR, owner["id"], "race.gpx").exists()
 
 
 # --- (c) login required ---
@@ -134,4 +136,4 @@ def test_delete_nonexistent_activity_redirects_and_deletes_nothing(client):
     assert resp.headers["location"] == "/activities"
     assert get_activity_by_id(kept_id) is not None
     assert get_fuel_logs(kept_id) != []
-    assert (main.UPLOAD_DIR / "race.gpx").exists()
+    assert db.upload_path(main.UPLOAD_DIR, user["id"], "race.gpx").exists()

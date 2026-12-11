@@ -81,9 +81,11 @@ def get_user_by_google_id(google_id: str):
 
 
 def set_google_id(user_id: int, google_id: str):
-    """Link a Google account to a user. Re-linking replaces the old
-    id: a Google account is one person's, and an email is unique, so
-    a changed id can only mean the Google account was recreated."""
+    """Link a Google account to a user. Callers must check first that
+    the account has no different Google id linked and that the email
+    match is verified on both sides - this setter does not check,
+    and the UNIQUE index on google_id rejects a second account
+    claiming the same Google identity."""
     conn = get_connection()
     conn.execute(
         "UPDATE users SET google_id = ? WHERE id = ?",
@@ -100,6 +102,25 @@ def clear_google_id(user_id: int):
     conn = get_connection()
     conn.execute(
         "UPDATE users SET google_id = NULL WHERE id = ?", (user_id,),
+    )
+    conn.commit()
+    conn.close()
+
+
+def invalidate_password(user_id: int):
+    """Replace the account's password with a random one nobody knows.
+
+    Used when a Google sign-in with a verified email claims an
+    account that was registered with that email but never verified:
+    the mailbox owner has now proved ownership, so the unverified
+    registration's password - possibly an attacker's, planted before
+    the real owner arrived (account pre-hijacking) - must stop
+    working. The owner can set a fresh password via Forgot password.
+    """
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (hash_password(secrets.token_urlsafe(32)), user_id),
     )
     conn.commit()
     conn.close()

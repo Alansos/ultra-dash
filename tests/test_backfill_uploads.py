@@ -49,7 +49,7 @@ def test_missing_coros_file_restored_without_duplicate_row(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_123.fit", long_run=False)
-    dest = coros_sync_module.UPLOAD_DIR / "coros_123.fit"
+    dest = db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit")
     dest.unlink()
     assert not dest.exists()
     fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
@@ -86,7 +86,7 @@ def test_limit_error_stops_run_and_reports_limit_reached(client):
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_111.fit", long_run=False)
     _seed_run(client, user["id"], "coros_222.fit", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "coros_111.fit").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_111.fit").unlink()
     fake = FakeMcpClient(
         [{"label_id": "111", "sport_type": 100, "date": "2026-09-27"}],
         limit_labels={"111"})
@@ -105,7 +105,7 @@ def test_gpx_filename_skipped(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "short.gpx", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "short.gpx").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "short.gpx").unlink()
     fake = FakeMcpClient([])
     summary = backfill_missing_uploads(
         user["id"], client_factory=lambda token: fake)
@@ -120,7 +120,7 @@ def test_url_download_path(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_123.fit", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit").unlink()
     fake = FakeMcpClient(
         [{"label_id": "123", "sport_type": 100, "date": "2026-09-27"}],
         downloads={"123": {"data": None,
@@ -129,7 +129,7 @@ def test_url_download_path(client):
     summary = backfill_missing_uploads(
         user["id"], client_factory=lambda token: fake)
     assert summary["restored"] == 1
-    assert (coros_sync_module.UPLOAD_DIR / "coros_123.fit").exists()
+    assert db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit").exists()
 
 
 def test_unlisted_activity_fails_without_download(client):
@@ -139,7 +139,7 @@ def test_unlisted_activity_fails_without_download(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_999.fit", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "coros_999.fit").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_999.fit").unlink()
     fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
                            "date": "2026-09-27"}])
     summary = backfill_missing_uploads(
@@ -164,13 +164,13 @@ def test_list_failure_aborts_run(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_123.fit", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit").unlink()
     fake = _FailingListClient([])
     with pytest.raises(CorosSyncError):
         backfill_missing_uploads(
             user["id"], client_factory=lambda token: fake)
     assert fake.download_calls == []
-    assert not (coros_sync_module.UPLOAD_DIR / "coros_123.fit").exists()
+    assert not db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit").exists()
 
 
 def test_list_window_starts_at_oldest_missing_activity(client):
@@ -179,7 +179,7 @@ def test_list_window_starts_at_oldest_missing_activity(client):
     user = _register(client)
     _save_connection(user["id"])
     _seed_run(client, user["id"], "coros_123.fit", long_run=False)
-    (coros_sync_module.UPLOAD_DIR / "coros_123.fit").unlink()
+    db.upload_path(coros_sync_module.UPLOAD_DIR, user["id"], "coros_123.fit").unlink()
     fake = FakeMcpClient([{"label_id": "123", "sport_type": 100,
                            "date": "2026-09-27"}])
     summary = backfill_missing_uploads(

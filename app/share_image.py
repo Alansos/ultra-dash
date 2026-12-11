@@ -65,6 +65,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.fit_parser import _semicircles_to_degrees
 from app.metrics import format_duration, is_night_fade
+from app.parse_limits import MAX_TRACK_POINTS
 from app.units import pace_label
 
 W, H = 1080, 1350
@@ -209,7 +210,11 @@ def _draw_moon_mark(draw, x, y, size, color):
 def extract_route_points(path):
     """[(lat, lon), ...] from a stored .gpx or .fit file. [] when the
     file is missing, unreadable, or carries no coordinates (a
-    treadmill run, or a file whose points have no position)."""
+    treadmill run, or a file whose points have no position).
+    Collection stops at MAX_TRACK_POINTS: stored files passed the
+    parser cap at ingest, but a file stored before the cap existed
+    must not blow up a render either (the drawn route is downsampled
+    to 2,000 points later anyway)."""
     try:
         suffix = Path(path).suffix.lower()
         if suffix == ".gpx":
@@ -221,6 +226,8 @@ def extract_route_points(path):
                     for p in segment.points:
                         if p.latitude is not None and p.longitude is not None:
                             points.append((p.latitude, p.longitude))
+                            if len(points) >= MAX_TRACK_POINTS:
+                                return points
             return points
         if suffix == ".fit":
             # Bytes first, same as parse_fit: fitparse keeps a handle
@@ -239,6 +246,8 @@ def extract_route_points(path):
                 lon = _semicircles_to_degrees(msg.get_value("position_long"))
                 if lat is not None and lon is not None:
                     points.append((lat, lon))
+                    if len(points) >= MAX_TRACK_POINTS:
+                        return points
             return points
     except Exception:
         return []
