@@ -282,6 +282,7 @@
     <div class="nav-label">Training</div>
     <a class="nav-item{% if request.url.path == '/' %} active{% endif %}" href="/"><span class="dot"></span>Dashboard</a>
     <a class="nav-item{% if request.url.path.startswith('/activities') %} active{% endif %}" href="/activities"><span class="dot"></span>Activities</a>
+    <a class="nav-item{% if request.url.path.startswith('/workouts') %} active{% endif %}" href="/workouts"><span class="dot"></span>Workouts</a>
     <a class="nav-item{% if request.url.path == '/race-plan' %} active{% endif %}" href="/race-plan"><span class="dot"></span>Race Plan</a>
     <div class="nav-label">Account</div>
     {% if user.username %}
@@ -462,6 +463,7 @@
 <nav class="tab-bar" aria-label="Primary">
   <a href="/" class="{% if request.url.path == '/' %}active{% endif %}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 10 L10 3 L17 10"/><path d="M5 8.5 V17 H15 V8.5"/></svg>Home</a>
   <a href="/activities" class="{% if request.url.path.startswith('/activities') %}active{% endif %}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.5" y="10" width="3" height="7"/><rect x="8.5" y="6" width="3" height="11"/><rect x="13.5" y="3" width="3" height="14"/></svg>Activities</a>
+  <a href="/workouts" class="{% if request.url.path.startswith('/workouts') %}active{% endif %}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M3 9 H17 M7 3 V7 M13 3 V7"/></svg>Workouts</a>
   <a href="/race-plan" class="{% if request.url.path == '/race-plan' %}active{% endif %}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 17 V3"/><path d="M5 4 H16 L13.5 7.5 L16 11 H5"/></svg>Race</a>
   {% if user.username %}
   <a href="/u/{{ user.username }}" class="{% if request.url.path == '/u/' ~ user.username %}active{% endif %}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="7" r="3.5"/><path d="M3.5 17 C3.5 13.5 6.5 12 10 12 C13.5 12 16.5 13.5 16.5 17"/></svg>Profile</a>

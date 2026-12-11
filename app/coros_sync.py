@@ -41,6 +41,7 @@ app/token_crypto.py). Tokens are never rendered in templates or logs.
 
 import secrets
 import tempfile
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -50,12 +51,18 @@ from app.coros_oauth import CorosOAuthError, refresh_tokens, token_expired
 from app.token_crypto import TokenCryptoError
 from app.fit_parser import parse_fit
 from app.metrics import day_chunks_json, descent_columns, fade_columns, normalized_graded_pace, rtss
+from app.workout_course import (WorkoutCourseError, build_course,
+                                parse_schedule_date)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 
 FIRST_SYNC_DAYS = 30
 CHUNK_DAYS = 7
 LIST_LIMIT = 20  # querySportRecords default; the proven live call used 20
 DOWNLOAD_LIMIT = 5  # one activity has one FIT file; 5 leaves headroom
+# Serializes workout pushes in this process: two simultaneous push
+# clicks must not both pass the ledger check and create two library
+# copies. Pushes are rare and short, so one lock for all is fine.
+_PUSH_LOCK = threading.Lock()
 
 
 class CorosNotConnected(Exception):
@@ -64,6 +71,14 @@ class CorosNotConnected(Exception):
 
 class CorosSyncError(Exception):
     """The sync could not run (auth dead, COROS unreachable, ...)."""
+
+
+class CorosWorkoutAlreadyPushed(CorosSyncError):
+    """This saved workout is already on the COROS schedule.
+
+    Raised instead of pushing again: createScheduledWorkout has no
+    documented duplicate protection, so the local ledger is the guard
+    against a second copy on the watch."""
 
 
 def _ensure_access_token(connection, http_client=None):
@@ -95,6 +110,103 @@ def _ensure_access_token(connection, http_client=None):
             "Could not save your refreshed COROS login - token encryption "
             "is not set up (set TOKEN_ENCRYPTION_KEY on the server first).") from exc
     return fresh["access_token"]
+
+
+def _push_saved_workout_to_coros(user_id, workout_id, chosen_date,
+                                client_factory=None, http_client=None,
+                                today=None):
+    """Push one saved builder workout to the COROS schedule.
+
+    Flow: build + validate the course locally, save it to the COROS
+    workout library (createSingleWorkout) unless a library id is
+    already recorded, then schedule that library workout on the
+    chosen date (scheduleWorkout). Going through the library is the
+    duplicate guard: COROS documents that scheduling the same library
+    workout on the same day again adds no second copy, while
+    createScheduledWorkout has no documented protection. The local
+    ledger is the first guard - an already-scheduled workout raises
+    CorosWorkoutAlreadyPushed and nothing is sent.
+
+    The library id is stored the moment COROS returns it, before the
+    schedule call, so a retry after a schedule failure reuses the
+    same library workout. Any failure leaves the saved workout intact
+    and retryable. Returns the updated workout row.
+
+    client_factory(access_token) is injectable for tests, same as the
+    activity sync. Raises CorosNotConnected, CorosSyncError, or
+    WorkoutCourseError (a ValueError with a user-facing message)."""
+    workout = db.get_saved_workout(user_id, workout_id)
+    if workout is None:
+        raise CorosSyncError("That workout was not found.")
+    day = parse_schedule_date(chosen_date, today=today)
+    if workout.get("coros_scheduled"):
+        raise CorosWorkoutAlreadyPushed(
+            f"This workout is already on your COROS schedule for "
+            f"{workout['date']}. It was not pushed again, so there is "
+            "no duplicate on your watch.")
+    course = build_course(workout.get("name"), workout.get("description"),
+                          workout.get("sport"), workout.get("steps"))
+    connection = db.get_coros_connection(user_id)
+    if connection is None:
+        raise CorosNotConnected(
+            "Connect your COROS account first, then push the workout.")
+    access_token = _ensure_access_token(connection, http_client=http_client)
+    if client_factory is None:
+        def client_factory(token, _http_client=http_client):
+            return CorosMcpClient(token, http_client=_http_client)
+    client = client_factory(access_token)
+    library_id = workout.get("coros_library_workout_id")
+    try:
+        client.initialize()
+        if not library_id:
+            created = client.create_single_workout(course)
+            library_id = created.get("workout_id")
+            if not library_id:
+                raise CorosSyncError(
+                    "COROS answered the library save but did not return "
+                    "a workout id, so Tsukiyo cannot schedule it safely. "
+                    "Check your COROS workout library before retrying - "
+                    "a copy may already be there. Your saved workout "
+                    "here is unchanged.")
+            db.set_saved_workout_coros_library(
+                user_id, workout_id, library_id)
+        try:
+            scheduled = client.schedule_workout(
+                library_id, day, today=today)
+        except CorosMcpError as exc:
+            raise CorosSyncError(
+                f"COROS saved the workout to your library but could "
+                f"not schedule it: {exc} Your saved workout is still "
+                "here - retry the push and it will reuse the library "
+                "copy instead of making another one.") from exc
+    except CorosMcpError as exc:
+        raise CorosSyncError(
+            f"COROS push failed: {exc} Your saved workout is still "
+            "here and can be pushed again.") from exc
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+    db.set_saved_workout_scheduled(
+        user_id, workout_id, day.isoformat(),
+        coros_library_workout_id=library_id,
+        coros_scheduled_id=scheduled.get("id_in_plan"))
+    db.log_event(user_id, "coros_workout_push")
+    return db.get_saved_workout(user_id, workout_id)
+
+
+def push_saved_workout_to_coros(user_id, workout_id, chosen_date,
+                                client_factory=None, http_client=None,
+                                today=None):
+    """Push a saved workout to COROS (see _push_saved_workout_to_coros).
+
+    Serialized with a process lock so a double-click or two tabs
+    cannot race past the duplicate guard."""
+    with _PUSH_LOCK:
+        return _push_saved_workout_to_coros(
+            user_id, workout_id, chosen_date,
+            client_factory=client_factory, http_client=http_client,
+            today=today)
 
 
 def _is_fit_limit_error(exc):

@@ -83,6 +83,7 @@ def init_db():
     _migrate_users_google_id()
     _migrate_training_plans()
     _migrate_planned_workouts()
+    _migrate_planned_workouts_builder()
     _migrate_activities_filename_unique_per_user()
     _migrate_users_google_id_unique()
 
@@ -648,23 +649,84 @@ def _migrate_planned_workouts():
     conn.execute("""
         CREATE TABLE IF NOT EXISTS planned_workouts (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          plan_id INTEGER NOT NULL,
+          plan_id INTEGER,
           user_id INTEGER NOT NULL,
           date TEXT NOT NULL,
           name TEXT,
+          description TEXT,
           sport TEXT NOT NULL DEFAULT 'run',
           kind TEXT NOT NULL DEFAULT 'easy',
           duration_min INTEGER,
           distance_km REAL,
           steps_json TEXT,
           coros_workout_id TEXT,
+          coros_library_workout_id TEXT,
+          coros_scheduled_id TEXT,
           coros_scheduled INTEGER NOT NULL DEFAULT 0,
+          coros_pushed_at TEXT,
           status TEXT NOT NULL DEFAULT 'planned',
           created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
     """)
     conn.commit()
     conn.close()
+
+
+def _migrate_planned_workouts_builder():
+    """Let planned_workouts also hold standalone builder workouts.
+
+    Slice A made plan_id NOT NULL because every row came from a plan.
+    A workout built by hand has no plan, so plan_id becomes nullable
+    (NULL = built in the workout builder). The builder also needs the
+    description shown in COROS and both COROS ids: the library id
+    (so a retry never creates a second library copy) and the
+    scheduled copy's idInPlan. coros_workout_id stays as the Slice A
+    ledger field and mirrors whichever id proves the push landed.
+
+    SQLite cannot drop a NOT NULL constraint, so the table is rebuilt
+    from its stored CREATE statement, preserving every column."""
+    conn = get_connection()
+    cols = [r[1] for r in
+            conn.execute("PRAGMA table_info(planned_workouts)").fetchall()]
+    for name in ("description", "coros_library_workout_id",
+                 "coros_scheduled_id", "coros_pushed_at"):
+        if name not in cols:
+            conn.execute(
+                f"ALTER TABLE planned_workouts ADD COLUMN {name} TEXT")
+    conn.commit()
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'planned_workouts'").fetchone()
+    if row is None or "plan_id INTEGER NOT NULL" not in row[0]:
+        conn.close()
+        return
+    cols = [r[1] for r in
+            conn.execute("PRAGMA table_info(planned_workouts)").fetchall()]
+    create_sql = row[0].replace("plan_id INTEGER NOT NULL",
+                                "plan_id INTEGER", 1)
+    create_sql = create_sql.replace(
+        "CREATE TABLE planned_workouts",
+        "CREATE TABLE planned_workouts_new", 1)
+    col_list = ", ".join(cols)
+    conn.execute(create_sql)
+    conn.execute(
+        f"INSERT INTO planned_workouts_new ({col_list}) "
+        f"SELECT {col_list} FROM planned_workouts")
+    conn.execute("DROP TABLE planned_workouts")
+    conn.execute(
+        "ALTER TABLE planned_workouts_new RENAME TO planned_workouts")
+    conn.commit()
+    conn.close()
+
+
+def _planned_workout_row(row):
+    """One planned_workouts row as a dict with parsed steps."""
+    if row is None:
+        return None
+    out = dict(row)
+    out["steps"] = (json.loads(out["steps_json"])
+                    if out.get("steps_json") else [])
+    return out
 
 
 def save_planned_workouts(plan_id, user_id, days):
@@ -705,12 +767,7 @@ def list_planned_workouts(user_id, start_date=None, end_date=None):
     sql += " ORDER BY date ASC, id ASC"
     rows = conn.execute(sql, params).fetchall()
     conn.close()
-    out = []
-    for r in rows:
-        row = dict(r)
-        row["steps"] = json.loads(row["steps_json"]) if row.get("steps_json") else []
-        out.append(row)
-    return out
+    return [_planned_workout_row(r) for r in rows]
 
 
 def get_planned_workout(workout_id):
@@ -720,11 +777,7 @@ def get_planned_workout(workout_id):
         "SELECT * FROM planned_workouts WHERE id = ?", (workout_id,),
     ).fetchone()
     conn.close()
-    if not row:
-        return None
-    out = dict(row)
-    out["steps"] = json.loads(out["steps_json"]) if out.get("steps_json") else []
-    return out
+    return _planned_workout_row(row)
 
 
 def set_planned_workout_coros(user_id, workout_id, coros_workout_id,
@@ -754,6 +807,101 @@ def set_planned_workout_status(user_id, workout_id, status):
         """UPDATE planned_workouts SET status = ?
            WHERE id = ? AND user_id = ?""",
         (status, workout_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def create_saved_workout(user_id, name, description, sport, kind,
+                         workout_date, duration_min, distance_km, steps):
+    """Save one standalone builder workout (plan_id NULL).
+
+    The row is both the saved workout and its COROS push ledger: the
+    coros_* columns start empty and fill in as the push progresses, so
+    a failed push leaves the workout saved and retryable. Returns the
+    saved row."""
+    conn = get_connection()
+    cur = conn.execute(
+        """INSERT INTO planned_workouts
+           (plan_id, user_id, date, name, description, sport, kind,
+            duration_min, distance_km, steps_json)
+           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (user_id, workout_date, name, description, sport, kind,
+         duration_min, distance_km, json.dumps(steps or [])),
+    )
+    workout_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return get_saved_workout(user_id, workout_id)
+
+
+def get_saved_workout(user_id, workout_id):
+    """One standalone builder workout, owner-scoped, or None."""
+    conn = get_connection()
+    row = conn.execute(
+        """SELECT * FROM planned_workouts
+           WHERE id = ? AND user_id = ? AND plan_id IS NULL""",
+        (workout_id, user_id),
+    ).fetchone()
+    conn.close()
+    return _planned_workout_row(row)
+
+
+def list_saved_workouts(user_id):
+    """A user's standalone builder workouts, newest first."""
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT * FROM planned_workouts
+           WHERE user_id = ? AND plan_id IS NULL
+           ORDER BY id DESC""",
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return [_planned_workout_row(r) for r in rows]
+
+
+def set_saved_workout_coros_library(user_id, workout_id,
+                                    coros_library_workout_id):
+    """Record the COROS library id for a builder workout.
+
+    Written as soon as createSingleWorkout succeeds, before the
+    schedule call, so a retry after a schedule failure reuses the
+    same library workout instead of creating a second copy.
+    Owner-scoped; returns False for another user's workout."""
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts
+           SET coros_library_workout_id = ?
+           WHERE id = ? AND user_id = ? AND plan_id IS NULL""",
+        (coros_library_workout_id, workout_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def set_saved_workout_scheduled(user_id, workout_id, workout_date,
+                                coros_library_workout_id=None,
+                                coros_scheduled_id=None):
+    """Mark a builder workout scheduled on COROS for a date.
+
+    coros_workout_id (the Slice A ledger field) mirrors the scheduled
+    copy's id when COROS reported one, else the library id. The date
+    becomes the pushed date, so the ledger always says what landed
+    where. Owner-scoped; returns False for another user's workout."""
+    ledger_id = coros_scheduled_id or coros_library_workout_id
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts
+           SET date = ?, coros_workout_id = ?,
+               coros_library_workout_id = COALESCE(?, coros_library_workout_id),
+               coros_scheduled_id = ?, coros_scheduled = 1,
+               coros_pushed_at = ?
+           WHERE id = ? AND user_id = ? AND plan_id IS NULL""",
+        (workout_date, ledger_id, coros_library_workout_id,
+         coros_scheduled_id,
+         datetime.now(timezone.utc).isoformat(), workout_id, user_id),
     )
     conn.commit()
     conn.close()
@@ -1876,6 +2024,10 @@ def delete_user(user_id: int):
         (user_id, user_id),
     )
     conn.execute("DELETE FROM race_plans WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM planned_workouts WHERE user_id = ?", (user_id,))
+    conn.execute(
+        "DELETE FROM training_plans WHERE user_id = ?", (user_id,))
     conn.execute("DELETE FROM email_tokens WHERE user_id = ?", (user_id,))
     conn.execute(
         "DELETE FROM push_subscriptions WHERE user_id = ?", (user_id,))

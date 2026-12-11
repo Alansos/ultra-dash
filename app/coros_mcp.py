@@ -33,6 +33,8 @@ import re
 import httpx
 
 from app.coros_oauth import MCP_URL
+from app.workout_course import (WorkoutCourseError, coros_date,
+                                parse_schedule_date, validate_course)
 
 PROTOCOL_VERSION = "2025-03-26"
 
@@ -929,6 +931,81 @@ def extract_fit_files(result):
     return files
 
 
+_WORKOUT_ID_KEYS = ("workoutId", "workout_id")
+_SCHEDULED_ID_KEYS = ("idInPlan", "id_in_plan", "scheduledWorkoutId",
+                      "scheduled_workout_id")
+_WORKOUT_ID_TEXT_RE = re.compile(
+    r"(?:workout\s*id|workoutId)\s*[:#]?\s*(\d+)", re.I)
+_SCHEDULED_ID_TEXT_RE = re.compile(
+    r"(?:idInPlan|scheduled\s*(?:workout\s*)?id)\s*[:#]?\s*(\d+)", re.I)
+
+
+def _id_from_value(value):
+    """A COROS id as a decimal string, or None. Ids are 64-bit, so
+    they travel as strings, never JSON numbers."""
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    return text if text.isdigit() and int(text) > 0 else None
+
+
+def _find_id_in_obj(obj, keys):
+    if isinstance(obj, dict):
+        for key in keys:
+            found = _id_from_value(obj.get(key))
+            if found:
+                return found
+        for value in obj.values():
+            found = _find_id_in_obj(value, keys)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _find_id_in_obj(item, keys)
+            if found:
+                return found
+    return None
+
+
+def parse_workout_write_result(result):
+    """IDs out of a workout-write tools/call result.
+
+    COROS publishes no result shape for the write tools (the live
+    schema only says createSingleWorkout returns a Workout ID and the
+    scheduling tools return the scheduled copy's idInPlan), so this
+    checks structuredContent, JSON text, and labelled text, in that
+    order. A plain "id" is never trusted: it could be anything.
+    Returns {"workout_id", "id_in_plan", "message"} with None for
+    whichever id COROS did not report."""
+    workout_id = None
+    id_in_plan = None
+    structured = _structured(result)
+    if structured is not None:
+        workout_id = _find_id_in_obj(structured, _WORKOUT_ID_KEYS)
+        id_in_plan = _find_id_in_obj(structured, _SCHEDULED_ID_KEYS)
+    text = _text_blocks(result)
+    if text.strip() and (workout_id is None or id_in_plan is None):
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            parsed = None
+        if parsed is not None:
+            workout_id = workout_id or _find_id_in_obj(
+                parsed, _WORKOUT_ID_KEYS)
+            id_in_plan = id_in_plan or _find_id_in_obj(
+                parsed, _SCHEDULED_ID_KEYS)
+    if workout_id is None:
+        match = _WORKOUT_ID_TEXT_RE.search(text)
+        if match:
+            workout_id = _id_from_value(match.group(1))
+    if id_in_plan is None:
+        match = _SCHEDULED_ID_TEXT_RE.search(text)
+        if match:
+            id_in_plan = _id_from_value(match.group(1))
+    return {"workout_id": workout_id, "id_in_plan": id_in_plan,
+            "message": text.strip()}
+
+
 class CorosMcpClient:
     """A small MCP client for one COROS user, over Streamable HTTP.
 
@@ -1115,6 +1192,63 @@ class CorosMcpClient:
             if end_date:
                 args["endDate"] = end_date
         return extract_fit_files(self.call_tool("downloadActivityFitFiles", args))
+
+    def create_single_workout(self, course):
+        """Save one workout to the COROS workout library.
+
+        Wire format from the live tools/list schema (Dec 11, 2026):
+        arguments {"course": {...}} only. The course is validated
+        against that schema before anything is sent. Returns
+        parse_workout_write_result's dict; workout_id is the library
+        id schedule_workout needs, or None when COROS did not report
+        one."""
+        try:
+            validate_course(course)
+        except WorkoutCourseError as exc:
+            raise CorosMcpError(str(exc)) from exc
+        result = self.call_tool("createSingleWorkout", {"course": course})
+        return parse_workout_write_result(result)
+
+    def create_scheduled_workout(self, course, chosen_date, today=None):
+        """Create one workout directly on a COROS schedule date.
+
+        Arguments {"date": "yyyyMMdd", "course": {...}}; the date must
+        be today through today + 90 days. Nothing is added to the
+        workout library. Returns the write-result dict; id_in_plan is
+        the scheduled copy's id when COROS reports it."""
+        try:
+            validate_course(course)
+            day = parse_schedule_date(chosen_date, today=today)
+        except WorkoutCourseError as exc:
+            raise CorosMcpError(str(exc)) from exc
+        result = self.call_tool("createScheduledWorkout", {
+            "date": coros_date(day),
+            "course": course,
+        })
+        return parse_workout_write_result(result)
+
+    def schedule_workout(self, workout_id, chosen_date, today=None):
+        """Put a library workout on a COROS schedule date.
+
+        Arguments {"workoutId": "<decimal string>", "date":
+        "yyyyMMdd"}. COROS documents that scheduling the same library
+        workout on the same day again adds no second copy, which is
+        why the builder push goes through the library. Returns the
+        write-result dict with the scheduled copy's id_in_plan when
+        COROS reports it."""
+        clean_id = _id_from_value(workout_id)
+        if clean_id is None:
+            raise CorosMcpError(
+                "A COROS library workout id is required to schedule.")
+        try:
+            day = parse_schedule_date(chosen_date, today=today)
+        except WorkoutCourseError as exc:
+            raise CorosMcpError(str(exc)) from exc
+        result = self.call_tool("scheduleWorkout", {
+            "workoutId": clean_id,
+            "date": coros_date(day),
+        })
+        return parse_workout_write_result(result)
 
     def download_file_bytes(self, url):
         """Fetch a FIT file from a download URL the MCP server returned.

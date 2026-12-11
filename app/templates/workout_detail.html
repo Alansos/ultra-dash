@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ workout.name }}</h1>
+{% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
+<p><a href="/workouts">All workouts</a> - <a href="/workouts/new">Build another</a></p>
+
+<div class="card">
+  <h2>Workout</h2>
+  {% if workout.description %}<p>{{ workout.description }}</p>{% endif %}
+  <p>
+    {{ workout.sport }} - {{ workout.kind }}
+    {% if workout.duration_min %} - {{ workout.duration_min }} min{% endif %}
+    {% if workout.distance_km %} - {{ workout.distance_km }} km{% endif %}
+  </p>
+  <ol>
+    {% for line in workout.step_lines %}<li>{{ line }}</li>{% endfor %}
+  </ol>
+</div>
+
+<div class="card">
+  <h2>COROS push</h2>
+  {% if workout.coros_scheduled %}
+  <p class="good">Already on your COROS schedule for {{ workout.date }}.</p>
+  <p class="muted">Pushing again is blocked here so you do not get a duplicate on your watch. To move or delete it, use the COROS app.</p>
+  {% else %}
+    {% if workout.coros_library_workout_id %}
+    <p class="warn">This workout is already in your COROS library. Retrying will schedule that same copy, not create another one.</p>
+    {% endif %}
+    {% if not coros_connected %}
+    <p class="warn">Connect COROS in Settings first. This workout stays saved here until you push it.</p>
+    {% endif %}
+    <form action="/workouts/{{ workout.id }}/push" method="post">
+      <label for="push-date">Schedule date</label>
+      <input type="date" id="push-date" name="push_date" value="{{ workout.date }}" min="{{ today }}" max="{{ max_date }}" required>
+      <p><button type="submit">Push to COROS</button></p>
+    </form>
+    <p class="muted">COROS schedules today through 90 days ahead. After the push, check the COROS app calendar and sync your watch.</p>
+  {% endif %}
+</div>
+{% endblock %}

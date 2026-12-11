@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .workout-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; }
+  .workout-grid .wide { grid-column:1 / -1; }
+  .workout-grid input, .workout-grid select, .workout-grid textarea { width:100%; box-sizing:border-box; }
+  .step-row { border:1px solid var(--border); border-radius:12px; padding:1rem; margin-bottom:1rem; background:var(--midnight); }
+  .step-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+  .step-head strong { font-family:'Oswald', 'Inter', sans-serif; letter-spacing:.08em; text-transform:uppercase; }
+  .step-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:.75rem; }
+  .step-grid input, .step-grid select { width:100%; box-sizing:border-box; }
+  .workout-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin-top:1rem; }
+  @media (max-width:760px) {
+    .workout-grid, .step-grid { grid-template-columns:1fr; }
+  }
+</style>
+
+<h1>Workout builder</h1>
+{% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
+<p class="muted">Build the steps once, save them here, and push the workout to your COROS calendar. Your watch then walks you through each step with countdowns.</p>
+{% if not coros_connected %}
+<p class="warn">COROS is not connected yet. You can save the workout now, then connect COROS in Settings before pushing.</p>
+{% endif %}
+
+{% macro step_row(number, step_type, target, amount, repeats) %}
+<div class="step-row">
+  <div class="step-head">
+    <strong class="step-title">Step {{ number }}</strong>
+    <button type="button" class="btn-secondary remove-step">Remove</button>
+  </div>
+  <div class="step-grid">
+    <div>
+      <label>Step type</label>
+      <select name="step_type">
+        <option value="warmup"{% if step_type == 'warmup' %} selected{% endif %}>Warmup</option>
+        <option value="training"{% if step_type == 'training' %} selected{% endif %}>Training</option>
+        <option value="recovery"{% if step_type == 'recovery' %} selected{% endif %}>Recovery</option>
+        <option value="cooldown"{% if step_type == 'cooldown' %} selected{% endif %}>Cooldown</option>
+      </select>
+    </div>
+    <div>
+      <label>Target</label>
+      <select name="step_target" class="step-target">
+        <option value="minutes"{% if target == 'minutes' %} selected{% endif %}>Minutes</option>
+        <option value="seconds"{% if target == 'seconds' %} selected{% endif %}>Seconds</option>
+        <option value="distance"{% if target == 'distance' %} selected{% endif %}>Distance ({{ unit_label }})</option>
+        <option value="distance_m"{% if target == 'distance_m' %} selected{% endif %}>Distance (m)</option>
+        <option value="climb_m"{% if target == 'climb_m' %} selected{% endif %}>Climb (m, trail)</option>
+        <option value="free"{% if target == 'free' %} selected{% endif %}>Open-ended</option>
+      </select>
+    </div>
+    <div>
+      <label>Amount</label>
+      <input type="number" name="step_amount" value="{{ amount }}" min="0" step="any" inputmode="decimal">
+    </div>
+    <div>
+      <label>Repeats</label>
+      <input type="number" name="step_repeats" value="{{ repeats }}" min="1" max="20" step="1" inputmode="numeric">
+    </div>
+    <div>
+      <label>Intensity target</label>
+      <select name="step_intensity" class="step-intensity">
+        <option value="none" selected>No intensity target</option>
+        <option value="hr_zone">Heart-rate zone</option>
+        <option value="pace_zone">Pace zone</option>
+        <option value="effort_zone">Effort zone (trail)</option>
+        <option value="hr_range">Heart-rate range (bpm)</option>
+        <option value="pace_range">Pace range ({{ pace_label }})</option>
+        <option value="lthr_percent">% LTHR range</option>
+        <option value="threshold_percent">% threshold pace range</option>
+        <option value="effort_percent">% effort threshold range (trail)</option>
+        <option value="power_range">Power range (W)</option>
+        <option value="power_zone">Power zone (cycling)</option>
+      </select>
+    </div>
+    <div>
+      <label>Zone / low</label>
+      <input type="text" name="step_low" placeholder="2, 150, or 5:00" inputmode="decimal">
+    </div>
+    <div>
+      <label>High</label>
+      <input type="text" name="step_high" placeholder="160 or 5:20" inputmode="decimal">
+    </div>
+  </div>
+  <p class="muted">For intervals, put repeats on the training step and put its recovery step right after it. Example: 30 seconds training x 4, then 60 seconds recovery.</p>
+</div>
+{% endmacro %}
+
+<form action="/workouts" method="post" id="workout-builder-form">
+  <div class="card">
+    <h2>Workout</h2>
+    <div class="workout-grid">
+      <div class="wide">
+        <label for="workout-name">Name</label>
+        <input type="text" id="workout-name" name="name" maxlength="100" required placeholder="Easy run + strides">
+      </div>
+      <div class="wide">
+        <label for="workout-description">Description shown in COROS (optional)</label>
+        <textarea id="workout-description" name="description" rows="3" maxlength="1000" placeholder="Run easy, then stay relaxed and quick on the strides."></textarea>
+      </div>
+      <div>
+        <label for="workout-sport">Sport</label>
+        <select id="workout-sport" name="sport">
+          <option value="run" selected>Running</option>
+          <option value="trail">Trail running</option>
+          <option value="cycle">Cycling</option>
+        </select>
+      </div>
+      <div>
+        <label for="workout-kind">Kind</label>
+        <select id="workout-kind" name="kind">
+          <option value="easy" selected>Easy</option>
+          <option value="long">Long</option>
+          <option value="intervals">Intervals</option>
+          <option value="tempo">Tempo</option>
+          <option value="recovery">Recovery</option>
+        </select>
+      </div>
+      <div>
+        <label for="workout-date">COROS date</label>
+        <input type="date" id="workout-date" name="date" value="{{ tomorrow }}" min="{{ today }}" max="{{ max_date }}" required>
+      </div>
+    </div>
+    <p class="muted">Trail-running steps cannot use minutes or seconds in COROS. Use distance, climb, or open-ended steps for trail workouts.</p>
+  </div>
+
+  <div class="card">
+    <h2>Steps</h2>
+    <div id="step-rows">
+      {{ step_row(1, 'warmup', 'minutes', 10, 1) }}
+      {{ step_row(2, 'training', 'minutes', 20, 1) }}
+      {{ step_row(3, 'cooldown', 'minutes', 5, 1) }}
+    </div>
+    <button type="button" class="btn-secondary" id="add-step">Add step</button>
+  </div>
+
+  <div class="workout-actions">
+    <button type="submit" name="action" value="save" class="btn-secondary">Save workout</button>
+    <button type="submit" name="action" value="push">Save + push to COROS</button>
+    <a class="btn btn-secondary" href="/workouts">Saved workouts</a>
+  </div>
+</form>
+
+<template id="step-template">
+  {{ step_row(0, 'training', 'minutes', 5, 1) }}
+</template>
+
+<script>
+(function () {
+  var rows = document.getElementById('step-rows');
+  var template = document.getElementById('step-template');
+  function renumber() {
+    rows.querySelectorAll('.step-row').forEach(function (row, index) {
+      row.querySelector('.step-title').textContent = 'Step ' + (index + 1);
+      row.querySelector('.remove-step').disabled = rows.children.length === 1;
+    });
+  }
+  document.getElementById('add-step').addEventListener('click', function () {
+    rows.appendChild(template.content.cloneNode(true));
+    renumber();
+  });
+  rows.addEventListener('click', function (event) {
+    if (!event.target.classList.contains('remove-step')) return;
+    if (rows.children.length === 1) return;
+    event.target.closest('.step-row').remove();
+    renumber();
+  });
+  rows.addEventListener('change', function (event) {
+    if (!event.target.classList.contains('step-target')) return;
+    var amount = event.target.closest('.step-row').querySelector('[name="step_amount"]');
+    amount.disabled = event.target.value === 'free';
+    if (amount.disabled) amount.value = '';
+  });
+  renumber();
+})();
+</script>
+{% endblock %}

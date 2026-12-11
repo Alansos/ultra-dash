@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 import json
 
@@ -36,10 +36,14 @@ from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
                               new_state as garmin_new_state)
 from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
-                            backfill_all_users, sync_recent_activities,
-                            sync_summary_text)
+                            CorosWorkoutAlreadyPushed,
+                            backfill_all_users,
+                            push_saved_workout_to_coros,
+                            sync_recent_activities, sync_summary_text)
+from app.workout_course import (WorkoutCourseError, build_course,
+                                parse_schedule_date, workout_totals)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats, upload_path, migrate_upload_files
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats, upload_path, migrate_upload_files, create_saved_workout, get_saved_workout, list_saved_workouts
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.parse_limits import TooManyPointsError
@@ -820,6 +824,335 @@ def pick_race_for_plan(request: Request, source: str = Form(""), key: str = Form
     if pick is not None:
         request.session["race_pick"] = pick
     return RedirectResponse("/race-plan", status_code=303)
+
+
+
+
+# ---------------------------------------------------------------------------
+# Workout builder + COROS push (Slice B)
+# ---------------------------------------------------------------------------
+
+WORKOUT_KINDS = ("easy", "long", "intervals", "tempo", "recovery")
+WORKOUT_SPORTS = ("run", "trail", "cycle")
+
+
+def _workout_step_summary(step, units):
+    """One saved step as a plain line for the detail page."""
+    labels = {"warmup": "Warmup", "training": "Training", "run": "Run",
+              "interval": "Interval", "recovery": "Recovery",
+              "rest": "Recovery", "cooldown": "Cooldown"}
+    label = labels.get(step.get("type"), "Step")
+    if step.get("free"):
+        target = "open-ended"
+    elif step.get("duration_s"):
+        seconds = int(step["duration_s"])
+        target = (f"{seconds // 60} min {seconds % 60} sec"
+                  if seconds % 60 else f"{seconds // 60} min")
+        if seconds < 60:
+            target = f"{seconds} sec"
+    elif step.get("duration_min"):
+        target = f"{step['duration_min']} min"
+    elif step.get("distance_m"):
+        target = format_distance(step["distance_m"] / 1000, units)
+    elif step.get("distance_km"):
+        target = format_distance(step["distance_km"], units)
+    elif step.get("climb_m"):
+        target = f"{step['climb_m']} m climb"
+    else:
+        target = "no target"
+    repeats = step.get("repeats") or 1
+    prefix = f"{repeats} x " if repeats and repeats > 1 else ""
+    intensity = step.get("intensity") or {}
+    note = ""
+    if intensity.get("zone"):
+        metric = {"heart_rate": "HR", "pace": "pace",
+                  "effort_percent": "effort", "power": "power"}.get(
+                      intensity.get("metric"), "intensity")
+        note = f" - {metric} zone {intensity['zone']}"
+    elif intensity.get("value_start") is not None:
+        note = (f" - {intensity.get('metric', 'intensity')} "
+                f"{intensity['value_start']}-{intensity['value_end']}")
+    elif intensity.get("percent_start") is not None:
+        note = (f" - {intensity['percent_start']}-"
+                f"{intensity['percent_end']}%")
+    elif step.get("target"):
+        note = f" - {step['target']}"
+    return f"{prefix}{label}: {target}{note}"
+
+
+def _parse_pace_input(value, units, label):
+    """A builder pace field ('5:00' per display unit) as seconds/km."""
+    text = (value or "").strip()
+    parts = text.split(":")
+    if len(parts) != 2:
+        raise WorkoutCourseError(
+            f"{label} pace must look like 5:00 {pace_label(units)}.")
+    try:
+        minutes = int(parts[0])
+        seconds = int(parts[1])
+    except ValueError:
+        raise WorkoutCourseError(
+            f"{label} pace must look like 5:00 {pace_label(units)}.")
+    if minutes < 0 or not 0 <= seconds < 60 or minutes * 60 + seconds <= 0:
+        raise WorkoutCourseError(
+            f"{label} pace must look like 5:00 {pace_label(units)}.")
+    total = minutes * 60 + seconds
+    if units == UNITS_MI:
+        total = int(round(total / MI_TO_KM))
+    return total
+
+
+def _parse_workout_form(form, units):
+    """Builder form arrays -> (name, description, sport, kind, date,
+    steps). Raises WorkoutCourseError with a user-facing message;
+    build_course does the schema validation after this."""
+    name = (form.get("name") or "").strip()
+    description = (form.get("description") or "").strip() or None
+    sport = (form.get("sport") or "run").strip()
+    if sport not in WORKOUT_SPORTS:
+        raise WorkoutCourseError(
+            "Sport must be running, trail running, or cycling.")
+    kind = (form.get("kind") or "easy").strip()
+    if kind not in WORKOUT_KINDS:
+        kind = "easy"
+    chosen_date = parse_schedule_date(form.get("date") or "")
+
+    types = form.getlist("step_type")
+    targets = form.getlist("step_target")
+    amounts = form.getlist("step_amount")
+    repeats_list = form.getlist("step_repeats")
+    intensities = form.getlist("step_intensity")
+    lows = form.getlist("step_low")
+    highs = form.getlist("step_high")
+    steps = []
+    for i, step_type in enumerate(types):
+        label = f"Step {i + 1}"
+        target = targets[i] if i < len(targets) else "minutes"
+        amount_text = (amounts[i] if i < len(amounts) else "").strip()
+        step = {"type": (step_type or "training").strip()}
+        if target == "free":
+            step["free"] = True
+        else:
+            try:
+                amount = float(amount_text)
+            except ValueError:
+                raise WorkoutCourseError(
+                    f"{label} needs an amount for its target.")
+            if amount <= 0:
+                raise WorkoutCourseError(
+                    f"{label} amount must be over 0.")
+            if target == "minutes":
+                step["duration_s"] = int(round(amount * 60))
+                step["target_mode"] = "duration"
+            elif target == "seconds":
+                step["duration_s"] = int(round(amount))
+                step["target_mode"] = "duration"
+            elif target == "distance":
+                metres = amount * (1609.344 if units == UNITS_MI else 1000)
+                step["distance_m"] = int(round(metres))
+                step["target_mode"] = "distance"
+            elif target == "distance_m":
+                step["distance_m"] = int(round(amount))
+                step["target_mode"] = "distance"
+            elif target == "climb_m":
+                step["climb_m"] = int(round(amount))
+                step["target_mode"] = "climb"
+            else:
+                raise WorkoutCourseError(f"{label} target is not valid.")
+        repeats_text = (repeats_list[i]
+                        if i < len(repeats_list) else "").strip()
+        if repeats_text:
+            try:
+                repeats = int(repeats_text)
+            except ValueError:
+                raise WorkoutCourseError(
+                    f"{label} repeats must be a whole number.")
+            if repeats != 1:
+                step["repeats"] = repeats
+        intensity_kind = (intensities[i]
+                          if i < len(intensities) else "none").strip()
+        low = (lows[i] if i < len(lows) else "").strip()
+        high = (highs[i] if i < len(highs) else "").strip()
+        if intensity_kind != "none":
+            zone_metrics = {"hr_zone": "heart_rate",
+                            "pace_zone": "pace",
+                            "effort_zone": "effort_percent",
+                            "power_zone": "power"}
+            percent_metrics = {"lthr_percent": "heart_rate",
+                               "threshold_percent": "pace",
+                               "effort_percent": "effort_percent"}
+            if intensity_kind in zone_metrics:
+                try:
+                    zone = int(low)
+                except ValueError:
+                    raise WorkoutCourseError(
+                        f"{label} zone must be a whole number.")
+                step["intensity"] = {
+                    "metric": zone_metrics[intensity_kind], "zone": zone}
+            elif intensity_kind in percent_metrics:
+                try:
+                    start, end = int(low), int(high)
+                except ValueError:
+                    raise WorkoutCourseError(
+                        f"{label} percent range needs whole numbers.")
+                step["intensity"] = {
+                    "metric": percent_metrics[intensity_kind],
+                    "percent_start": start, "percent_end": end}
+            elif intensity_kind == "pace_range":
+                step["intensity"] = {
+                    "metric": "pace",
+                    "value_start": _parse_pace_input(low, units, label),
+                    "value_end": _parse_pace_input(high, units, label)}
+            elif intensity_kind in ("hr_range", "power_range"):
+                try:
+                    start, end = int(low), int(high)
+                except ValueError:
+                    raise WorkoutCourseError(
+                        f"{label} intensity range needs whole numbers.")
+                step["intensity"] = {
+                    "metric": ("heart_rate" if intensity_kind == "hr_range"
+                               else "power"),
+                    "value_start": start, "value_end": end}
+            else:
+                raise WorkoutCourseError(
+                    f"{label} intensity choice is not valid.")
+        steps.append(step)
+    if not steps:
+        raise WorkoutCourseError("Add at least one workout step.")
+    return name, description, sport, kind, chosen_date, steps
+
+
+def _workout_page_context(request, user):
+    today = date.today()
+    return {
+        "user": user,
+        "display_name": display_name_for(user),
+        "units": units_for(user),
+        "unit_label": distance_label(units_for(user)),
+        "pace_label": pace_label(units_for(user)),
+        "coros_connected": get_coros_connection(user["id"]) is not None,
+        "today": today.isoformat(),
+        "tomorrow": (today + timedelta(days=1)).isoformat(),
+        "max_date": (today + timedelta(days=90)).isoformat(),
+        "workout_message": request.session.pop("workout_message", None),
+    }
+
+
+@app.get("/workouts")
+def workouts_page(request: Request):
+    """Saved builder workouts and their COROS push status."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx = _workout_page_context(request, user)
+    workouts = list_saved_workouts(user["id"])
+    for workout in workouts:
+        workout["step_lines"] = [
+            _workout_step_summary(step, ctx["units"])
+            for step in workout.get("steps") or []]
+    ctx["workouts"] = workouts
+    return templates.TemplateResponse(request, "workouts.html", ctx)
+
+
+@app.get("/workouts/new")
+def workout_builder_page(request: Request):
+    """Build a structured workout step by step."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    return templates.TemplateResponse(
+        request, "workout_builder.html",
+        _workout_page_context(request, user))
+
+
+@app.post("/workouts")
+async def create_workout_route(request: Request):
+    """Save a built workout, and push it to COROS when asked.
+
+    The course is built and validated before anything is stored, so a
+    workout COROS would reject never lands in the ledger. A failed
+    push still leaves the saved workout ready to retry."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    form = await request.form()
+    units = units_for(user)
+    try:
+        name, description, sport, kind, chosen_date, steps = \
+            _parse_workout_form(form, units)
+        course = build_course(name, description, sport, steps)
+    except WorkoutCourseError as exc:
+        request.session["workout_message"] = f"Could not save: {exc}"
+        return RedirectResponse("/workouts/new", status_code=303)
+    duration_min, distance_km = workout_totals(steps)
+    workout = create_saved_workout(
+        user["id"], course["courseName"], course["courseDescription"],
+        sport, kind, chosen_date.isoformat(), duration_min, distance_km,
+        steps)
+    if (form.get("action") or "save") == "push":
+        return _push_workout_response(request, user, workout["id"],
+                                      chosen_date)
+    request.session["workout_message"] = (
+        f"Saved '{course['courseName']}'. Push it to COROS when ready.")
+    return RedirectResponse(f"/workouts/{workout['id']}", status_code=303)
+
+
+@app.get("/workouts/{workout_id:int}")
+def workout_detail_page(request: Request, workout_id: int):
+    """One saved workout, its steps, and its push status."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    workout = get_saved_workout(user["id"], workout_id)
+    if workout is None:
+        request.session["workout_message"] = "That workout was not found."
+        return RedirectResponse("/workouts", status_code=303)
+    ctx = _workout_page_context(request, user)
+    workout["step_lines"] = [
+        _workout_step_summary(step, ctx["units"])
+        for step in workout.get("steps") or []]
+    ctx["workout"] = workout
+    return templates.TemplateResponse(request, "workout_detail.html", ctx)
+
+
+def _push_workout_response(request, user, workout_id, chosen_date):
+    """Shared push outcome handling for create + detail pushes."""
+    try:
+        workout = push_saved_workout_to_coros(
+            user["id"], workout_id, chosen_date)
+    except CorosWorkoutAlreadyPushed as exc:
+        request.session["workout_message"] = str(exc)
+    except CorosNotConnected as exc:
+        request.session["workout_message"] = (
+            f"{exc} Your workout is saved here and ready to push "
+            "after you connect in Settings.")
+    except (CorosSyncError, WorkoutCourseError) as exc:
+        request.session["workout_message"] = str(exc)
+    else:
+        request.session["workout_message"] = (
+            f"Pushed '{workout['name']}' to COROS for {workout['date']}. "
+            "Open the COROS app calendar to check it, then sync your "
+            "watch.")
+    return RedirectResponse(f"/workouts/{workout_id}", status_code=303)
+
+
+@app.post("/workouts/{workout_id:int}/push")
+def push_workout_route(request: Request, workout_id: int,
+                       push_date: str = Form("")):
+    """Push a saved workout to COROS on the chosen date."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    workout = get_saved_workout(user["id"], workout_id)
+    if workout is None:
+        request.session["workout_message"] = "That workout was not found."
+        return RedirectResponse("/workouts", status_code=303)
+    try:
+        chosen_date = parse_schedule_date(push_date or workout["date"])
+    except WorkoutCourseError as exc:
+        request.session["workout_message"] = str(exc)
+        return RedirectResponse(f"/workouts/{workout_id}", status_code=303)
+    return _push_workout_response(request, user, workout_id, chosen_date)
 
 
 

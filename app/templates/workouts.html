@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Workouts</h1>
+{% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
+<p class="muted">Structured workouts you built in Tsukiyo. Push one to COROS and your watch guides each step.</p>
+<p><a class="btn" href="/workouts/new">Build a workout</a></p>
+
+{% if workouts %}
+  {% for workout in workouts %}
+  <div class="card">
+    <h2><a href="/workouts/{{ workout.id }}">{{ workout.name }}</a></h2>
+    <p>
+      {{ workout.sport }} - {{ workout.kind }} - {{ workout.date }}
+      {% if workout.duration_min %} - {{ workout.duration_min }} min{% endif %}
+      {% if workout.distance_km %} - {{ workout.distance_km }} km{% endif %}
+    </p>
+    {% if workout.coros_scheduled %}
+    <p class="good">On your COROS schedule for {{ workout.date }}.</p>
+    {% elif workout.coros_library_workout_id %}
+    <p class="warn">Saved in your COROS library, not scheduled yet. Retry the push to schedule it.</p>
+    {% else %}
+    <p class="muted">Saved in Tsukiyo, not pushed yet.</p>
+    {% endif %}
+    <ul>
+      {% for line in workout.step_lines %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    <p><a href="/workouts/{{ workout.id }}">Open workout</a></p>
+  </div>
+  {% endfor %}
+{% else %}
+<div class="card">
+  <h2>No saved workouts yet</h2>
+  <p class="muted">Start with something simple: 20 minutes easy, then 4 x 30-second strides with a minute easy between them.</p>
+  <p><a class="btn" href="/workouts/new">Build your first workout</a></p>
+</div>
+{% endif %}
+{% endblock %}

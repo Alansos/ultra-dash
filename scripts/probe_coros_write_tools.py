@@ -39,6 +39,11 @@ import json
 import sys
 from pathlib import Path
 
+# Running by path (python scripts/probe_coros_write_tools.py) puts
+# scripts/ on sys.path, not the repo root, so "from app import ..."
+# fails. Put the repo root first so both invocation styles work.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from app import coros_sync, db
 from app.coros_mcp import CorosMcpClient, CorosMcpError
 
