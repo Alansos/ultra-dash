@@ -292,6 +292,17 @@ def _strip_fences(text):
     return stripped
 
 
+def _quoted(value):
+    """An offending enum value, quoted for a validation message so
+    a rejection screenshot names the exact string the model
+    emitted (the Dec 12 incline-walk rejection did not). Truncated:
+    model output is untrusted and may be arbitrarily long."""
+    text = value if isinstance(value, str) else repr(value)
+    if len(text) > 40:
+        text = text[:37] + "..."
+    return f'"{text}"'
+
+
 def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
                   ramp_as_warning=False):
     """Check a plan dict against the strict schema. Returns the plan
@@ -366,10 +377,12 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
             errors.append(f"{label}: name must be a short non-empty string")
         if day.get("kind") not in PLAN_KINDS:
             errors.append(
-                f"{label}: kind must be one of {', '.join(PLAN_KINDS)}")
+                f"{label}: kind {_quoted(day.get('kind'))} must be "
+                f"one of {', '.join(PLAN_KINDS)}")
         if day.get("sport") not in PLAN_SPORTS:
             errors.append(
-                f"{label}: sport must be one of {', '.join(PLAN_SPORTS)}")
+                f"{label}: sport {_quoted(day.get('sport'))} must be "
+                f"one of {', '.join(PLAN_SPORTS)}")
         duration = day.get("duration_min")
         if duration is not None and (not _is_int(duration)
                                      or not 10 <= duration <= 600):
@@ -391,7 +404,8 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
                 continue
             if step.get("type") not in STEP_TYPES:
                 errors.append(
-                    f"{step_label}: type must be one of "
+                    f"{step_label}: type "
+                    f"{_quoted(step.get('type'))} must be one of "
                     f"{', '.join(STEP_TYPES)}")
             step_dur = step.get("duration_min")
             if step_dur is not None and (not _is_int(step_dur)

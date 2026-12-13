@@ -819,7 +819,10 @@ def test_import_ramp_jump_plus_structural_error_still_rejected(
         "start_date": _next_monday().isoformat()})
     assert resp.status_code == 200
     assert "did not pass validation" in resp.text
-    assert "kind must be one of" in resp.text
+    # The offending kind value is echoed, diagnosable from a
+    # screenshot (quotes are HTML-escaped in the page).
+    assert "kind" in resp.text and "sprint" in resp.text
+    assert "must be one of" in resp.text
     assert "Confirm plan" not in resp.text
     assert db.get_training_plan(user["id"]) is None
     resp = client.post("/plan/confirm", data={
@@ -983,3 +986,179 @@ def test_one_week_plan_starting_midweek_no_false_ramp():
         http_client=_openai_client([], reply))
     assert out["weeks"] == 1
     assert notes == ""
+
+
+# ---------------------------------------------------------------------------
+# Step-type aliases: incline walks and friends (Dec 12, fourth rejection)
+# ---------------------------------------------------------------------------
+
+def _hybrid_plan(step_types_by_offset):
+    """Three weeks shaped like Andrew's hybrid calendar: Monday
+    walk, Wednesday incline walk, Saturday long run. Step types
+    for the walk days come from the caller, as a translator might
+    emit them."""
+    start = _next_monday()
+    days = []
+    for week in range(3):
+        for offset, name, kind, km, minutes in (
+                (0, "Walk 20-30 min", "recovery", None, 25),
+                (2, "Incline walk", "recovery", None, 25),
+                (5, "Long run", "long", 16.0, 90)):
+            day_offset = week * 7 + offset
+            step_type = step_types_by_offset.get(
+                offset, "run" if kind == "long" else "recovery")
+            days.append({
+                "date": (start + timedelta(
+                    days=day_offset)).isoformat(),
+                "name": name, "kind": kind, "sport": "run",
+                "duration_min": minutes, "distance_km": km,
+                "steps": [{"type": step_type,
+                           "duration_min": minutes,
+                           "distance_km": km, "target": None,
+                           "repeats": None}]})
+    return {"name": "Hybrid off-season", "weeks": 3,
+            "start_date": start.isoformat(), "days": days}
+
+
+def test_translate_incline_walk_step_types_mapped_with_note():
+    # The fourth Dec 12 live rejection: incline-walk Wednesdays
+    # (days 3/10/17 from a Monday start) carried an invalid step
+    # type and the whole import rejected.
+    reply = dict(_hybrid_plan({0: "Walk", 2: "incline_walk"}),
+                 import_notes="")
+    # Strict validation alone still rejects it, now echoing the
+    # offending value: normalization is import-only.
+    with pytest.raises(AIPlanError) as excinfo:
+        validate_plan(_hybrid_plan({0: "Walk", 2: "incline_walk"}),
+                      min_weeks=1, ramp_as_warning=True)
+    assert 'type "incline_walk" must be one of warmup' in \
+        str(excinfo.value)
+    calls = []
+    out, notes = translate_plan_text(
+        "hybrid calendar Nov 2 to Dec 31", _next_monday(),
+        api_key="test-key",
+        http_client=_openai_client(calls, reply))
+    types = [day["steps"][0]["type"] for day in out["days"]]
+    assert types == ["recovery", "recovery", "run"] * 3
+    assert "Step types were mapped" in notes
+    assert '"Walk" (3 steps) became "recovery"' in notes
+    assert '"incline_walk" (3 steps) became "recovery"' in notes
+    assert "check those days before confirming" in notes
+    # The prompt now forbids alias types outright.
+    system_prompt = calls[0]["messages"][0]["content"]
+    assert "Step type must be exactly one of" in system_prompt
+    assert "incline walks are recovery steps" in system_prompt
+    assert "never a step type" in system_prompt
+
+
+def test_translate_every_step_type_alias_maps():
+    cases = [
+        ("walk", "recovery"), ("walking", "recovery"),
+        ("hike", "recovery"), ("hiking", "recovery"),
+        ("incline", "recovery"), ("incline_walk", "recovery"),
+        ("incline-walk", "recovery"), ("Incline Walk", "recovery"),
+        ("cross_training", "recovery"),
+        ("cross-training", "recovery"),
+        ("cross training", "recovery"),
+        ("strength", "rest"), ("strength_training", "rest"),
+        ("core", "rest"), ("lifting", "rest"),
+        ("weights", "rest"), ("gym", "rest"),
+        (" Run ", "run"), ("WARMUP", "warmup"),
+    ]
+    start = _next_monday()
+    for alias, expected in cases:
+        kind = "strength" if expected == "rest" else "recovery"
+        reply = {
+            "name": "One week", "weeks": 1,
+            "start_date": start.isoformat(),
+            "import_notes": "",
+            "days": [{
+                "date": start.isoformat(), "name": "Session",
+                "kind": kind, "sport": "run", "duration_min": 30,
+                "distance_km": None,
+                "steps": [{"type": alias, "duration_min": 30,
+                           "distance_km": None, "target": None,
+                           "repeats": None}]}]}
+        out, notes = translate_plan_text(
+            "one week coach plan", start, api_key="test-key",
+            http_client=_openai_client([], reply))
+        assert out["days"][0]["steps"][0]["type"] == expected, alias
+        assert f'became "{expected}"' in notes, alias
+        assert "(1 step)" in notes, alias
+
+
+def test_translate_unknown_step_type_rejected_value_echoed():
+    # Yoga is a specific modality, not a walk-family alias: mapping
+    # it to recovery would misrepresent the coach's plan, so it
+    # stays rejected - with the value echoed for diagnosis.
+    reply = dict(_hybrid_plan({2: "yoga"}), import_notes="")
+    with pytest.raises(AIPlanError) as excinfo:
+        translate_plan_text(
+            "hybrid calendar with yoga Wednesdays", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client([], reply))
+    message = str(excinfo.value)
+    assert 'type "yoga" must be one of warmup, run, recovery' in \
+        message
+    # Kind and sport errors echo their values the same way.
+    plan = _hybrid_plan({})
+    plan["days"][0]["kind"] = "sprint"
+    plan["days"][0]["sport"] = "swim"
+    with pytest.raises(AIPlanError) as excinfo:
+        validate_plan(plan, min_weeks=1, ramp_as_warning=True)
+    message = str(excinfo.value)
+    assert 'kind "sprint" must be one of' in message
+    assert 'sport "swim" must be one of' in message
+
+
+def test_import_incline_walk_review_confirm_present(
+        client, monkeypatch):
+    _register(client)
+    reply = dict(_hybrid_plan({0: "walk", 2: "incline_walk"}),
+                 import_notes="Incline settings vary by week.")
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: translate_plan_text(
+            text, start, api_key="test-key",
+            http_client=_openai_client([], reply),
+            validate=validate))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Mon walk, Wed incline walk, Sat long run",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "Check these before confirming" in resp.text
+    assert "Step types were mapped" in resp.text
+    assert "became" in resp.text and "recovery" in resp.text
+    assert "Incline settings vary by week." in resp.text
+    assert "did not pass validation" not in resp.text
+    assert "Confirm plan" in resp.text
+
+
+def test_ai_door_alias_step_type_still_rejected(client):
+    # AI-generated plans never pass through import normalization:
+    # an alias step type hard-rejects at strict validation and at
+    # the AI confirm door, value echoed.
+    plan = _good_plan()
+    plan["days"][0]["steps"][0]["type"] = "walk"
+    with pytest.raises(AIPlanError) as excinfo:
+        validate_plan(plan)
+    assert 'type "walk" must be one of' in str(excinfo.value)
+    user = _register(client)
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(plan), "source": "ai",
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 200
+    assert "did not pass validation" in resp.text
+    assert "walk" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+
+
+def test_translate_no_alias_no_mapping_note():
+    reply = dict(_span_plan(1, 5), import_notes="")
+    out, notes = translate_plan_text(
+        "one week coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert notes == ""
+    assert "Step types were mapped" not in notes

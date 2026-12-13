@@ -10,7 +10,10 @@ The reply goes through ai_plan.validate_plan with the import floor
 (1-16 weeks: many coaches send one week at a time) and the ramp
 guard as a warning, not a rejection: a coach's deliberate big week
 is theirs to prescribe, and the review page flags the jump for the
-athlete to confirm with eyes open. AI-generated plans keep their
+athlete to confirm with eyes open. Known step-type aliases a
+translator emits for real coach workouts (walk, incline walk,
+strength) map deterministically to schema step types with a review
+note; unknown types still reject. AI-generated plans keep their
 4-week floor and the hard ramp guard; every other validation rule
 is shared.
 
@@ -36,7 +39,7 @@ import httpx
 
 from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MAX_WEEKS,
                          MIN_IMPORT_WEEKS, MODEL, OPENAI_API_URL,
-                         validate_plan)
+                         STEP_TYPES, validate_plan)
 
 # Bounds. A coach plan is a few pages or a few hundred spreadsheet
 # rows; anything past these caps is not a training plan.
@@ -76,6 +79,16 @@ IMPORT_SYSTEM_PROMPT = (
     "each source week onto consecutive calendar weeks from there. "
     "One day per date, dates in order. Rest days have kind \"rest\" "
     "and empty steps. Strength or gym days have kind \"strength\". "
+    "Step type must be exactly one of warmup, run, recovery, "
+    "cooldown, interval, rest - never walk, hike, incline, "
+    "cross-training, strength, or core. Walks, hikes, and incline "
+    "walks are recovery steps; keep the coach's wording (for "
+    "example Incline walk) in the day name. Strength or core is a "
+    "day kind, never a step type: a strength-only day has kind "
+    "\"strength\" with one rest step for its duration, and a "
+    "combined run-plus-strength day keeps its run steps with the "
+    "strength work named in the day name and described in "
+    "import_notes. "
     "Every other day has at least one step, and every step has a "
     "duration or a distance. All distances in the output are "
     "kilometres: convert miles to kilometres (1 mile = 1.609 km). "
@@ -361,6 +374,110 @@ def clean_pasted_text(text):
     return _check_text_size(text)
 
 
+# Step-type aliases a translator emits for real coach workouts that
+# the schema has no step type for. Mapping these is deterministic,
+# not guessing: a walk, hike, or incline walk is a low-intensity
+# recovery step in this schema (the coach's wording stays in the
+# day name), and generic cross-training the coach labeled as such
+# is the same bucket. Strength/core/lifting is a day KIND
+# (kind="strength", calendar-only, skipped on COROS push), never a
+# step type; such a step maps to "rest", the schema's non-running
+# placeholder, which keeps its duration visible on the calendar
+# without inventing a run. Dropping the step instead would break
+# the non-rest-day-needs-a-step rule and lose the duration.
+# Anything not listed here (yoga, swim, bike, ...) stays rejected
+# with the offending value echoed: a specific modality mapped to
+# recovery would misrepresent the coach's plan, and the prompt
+# tells the translator to describe such work in import_notes.
+_STEP_TYPE_ALIASES = {
+    "walk": "recovery",
+    "walking": "recovery",
+    "hike": "recovery",
+    "hiking": "recovery",
+    "incline": "recovery",
+    "incline_walk": "recovery",
+    "incline_walking": "recovery",
+    "cross_training": "recovery",
+    "strength": "rest",
+    "strength_training": "rest",
+    "core": "rest",
+    "lifting": "rest",
+    "weights": "rest",
+    "gym": "rest",
+}
+
+
+def _step_type_key(value):
+    """A step type normalized for alias matching: case, surrounding
+    whitespace, hyphens, and spaces do not matter ("Walk",
+    " incline-walk ", "cross training" all match)."""
+    key = value.strip().lower().replace("-", "_").replace(" ", "_")
+    while "__" in key:
+        key = key.replace("__", "_")
+    return key.strip("_")
+
+
+def _normalize_import_step_types(plan, notes):
+    """Map known step-type aliases to schema step types, with a
+    visible review note. Import door only: AI-generated plans never
+    pass through here and keep strict validation.
+
+    The Dec 12 live failure: Andrew's hybrid calendar has incline
+    walks every Wednesday; the translator emitted an invalid step
+    type for them (days 3/10/17) and the whole import rejected.
+    The prompt now forbids alias types, but prompt alone is not a
+    guarantee, so known aliases reconcile deterministically here
+    and the note tells the athlete exactly what changed. Unknown
+    types are left untouched for validate_plan to reject with the
+    offending value echoed."""
+    if not isinstance(plan, dict):
+        return notes
+    days = plan.get("days")
+    if not isinstance(days, list):
+        return notes
+    mapped = {}
+    order = []
+    for day in days:
+        if not isinstance(day, dict):
+            continue
+        steps = day.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            raw = step.get("type")
+            if not isinstance(raw, str) or raw in STEP_TYPES:
+                continue
+            key = _step_type_key(raw)
+            if key in STEP_TYPES:
+                target = key
+            else:
+                target = _STEP_TYPE_ALIASES.get(key)
+            if target is None:
+                continue
+            step["type"] = target
+            label = (key, target)
+            if label not in mapped:
+                mapped[label] = [raw.strip()[:40], 0]
+                order.append(label)
+            mapped[label][1] += 1
+    if not order:
+        return notes
+    parts = []
+    for label in order:
+        shown, count = mapped[label]
+        step_word = "step" if count == 1 else "steps"
+        parts.append(
+            f'"{shown}" ({count} {step_word}) became "{label[1]}"')
+    note = (
+        "Step types were mapped to Tsukiyo step types: "
+        + "; ".join(parts)
+        + ". The coach's wording stays in the day names - check "
+          "those days before confirming.")
+    return f"{note} {notes}".strip()[:2000]
+
+
 def _normalize_import_weeks(plan, notes):
     """Reconcile the translator's weeks label with the emitted days.
 
@@ -487,6 +604,7 @@ def translate_plan_text(plan_text, start_date, api_key=None,
         raw_notes = plan.pop("import_notes", "")
         if isinstance(raw_notes, str):
             notes = raw_notes.strip()[:2000]
+    notes = _normalize_import_step_types(plan, notes)
     notes = _normalize_import_weeks(plan, notes)
     if validate:
         plan = validate_plan(plan, today=today,
