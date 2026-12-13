@@ -86,6 +86,12 @@ IMPORT_SYSTEM_PROMPT = (
     "you emit, inclusive: floor((last_date - start_date) / 7) + 1. "
     "A partial final week still counts as a week; do not use a "
     "different count of calendar weeks touched in the source. "
+    "If you import only a portion of a longer source plan, for "
+    "example the weeks from the given start date onward, weeks "
+    "counts only the emitted portion from the import start date, "
+    "never the source plan's week numbers: a portion covering 3 "
+    "emitted weeks is weeks 3 even if the source calls them "
+    "weeks 5-7. Say in import_notes which portion you included. "
     "Weeks must be 1-16. A short plan is valid exactly as sent: "
     "many coaches send one week at a time, so a 1-, 2-, or 3-week "
     "source stays 1, 2, or 3 weeks. Never pad a short plan to 4 "
@@ -356,17 +362,21 @@ def clean_pasted_text(text):
 
 
 def _normalize_import_weeks(plan, notes):
-    """Reconcile a one-week label mismatch from the translator.
+    """Reconcile the translator's weeks label with the emitted days.
 
-    Real coach plans often end mid-week, and a translator can label
-    that span with the source document's calendar-week count while
-    emitting one fewer 7-day block of workouts. Validation already
-    accepts a partial final week, so the safe import-only fix is to
-    set weeks to the span the emitted days actually cover and flag
-    it for review. Only a one-week mismatch is normalized: a plan
-    whose workouts stop two or more weeks early is still rejected
-    as truncated, and AI-generated plans never pass through here.
-    """
+    On the import door the emitted days are the truth and the weeks
+    label is metadata. Translators get the label wrong in both
+    directions: counting the source document's calendar weeks for a
+    plan ending mid-week, or keeping source week numbers when only
+    a portion of a longer plan is emitted (the Dec 12 live failure:
+    labeled 7 weeks, Dec 14-31 workouts covering 3). A hard
+    rejection just sends the athlete back to re-roll the translator,
+    so set weeks to the span the emitted days actually cover, for
+    any mismatch size, and flag it for review: the day-by-day
+    review plus this note is the check against silent truncation.
+    Both the label and the span must be within 1-16: a span past
+    the cap keeps the first-16 guidance path, and AI-generated
+    plans never pass through here."""
     if not isinstance(plan, dict):
         return notes
     weeks = plan.get("weeks")
@@ -385,16 +395,26 @@ def _normalize_import_weeks(plan, notes):
     actual_weeks = (max(dates) - start).days // 7 + 1
     if actual_weeks == weeks \
             or not MIN_IMPORT_WEEKS <= actual_weeks <= MAX_WEEKS \
-            or abs(actual_weeks - weeks) != 1:
+            or not MIN_IMPORT_WEEKS <= weeks <= MAX_WEEKS:
         return notes
     plan["weeks"] = actual_weeks
     actual_word = "week" if actual_weeks == 1 else "weeks"
     labeled_word = "week" if weeks == 1 else "weeks"
-    note = (
-        f"Plan length was set to {actual_weeks} {actual_word} to "
-        f"match the {actual_weeks} {actual_word} of workouts in "
-        f"the translated plan (the translator labeled it {weeks} "
-        f"{labeled_word}). Check the final week before confirming.")
+    if abs(actual_weeks - weeks) == 1:
+        note = (
+            f"Plan length was set to {actual_weeks} {actual_word} "
+            f"to match the {actual_weeks} {actual_word} of "
+            f"workouts in the translated plan (the translator "
+            f"labeled it {weeks} {labeled_word}). Check the final "
+            f"week before confirming.")
+    else:
+        note = (
+            f"Plan length was set to {actual_weeks} {actual_word} "
+            f"to match the workouts in the translated plan (the "
+            f"translator labeled it {weeks} {labeled_word}). "
+            f"Check the first and last weeks carefully before "
+            f"confirming - if workouts are missing, fix the "
+            f"source plan and try again.")
     return f"{note} {notes}".strip()[:2000]
 
 

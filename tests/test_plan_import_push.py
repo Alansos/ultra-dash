@@ -269,12 +269,75 @@ def test_translate_label_shorter_than_span_normalized():
     assert validate_plan(out) is out
 
 
-def test_translate_truncated_plan_still_rejected():
-    # Workouts stop two weeks early: not a labeling mismatch.
-    reply = dict(_span_plan(9, 48), import_notes="")
-    with pytest.raises(AIPlanError, match="before the final week"):
+def test_translate_large_label_mismatch_normalized_strong_note():
+    # The third Dec 12 live failure: the translator sliced a
+    # Nov 2-Dec 31 source plan to the Dec 14-31 portion, emitting
+    # 3 plan-weeks of workouts but labeling weeks=7 from the
+    # source week numbers. On the import door the emitted days
+    # are the truth: reconcile any mismatch size, flag it loudly.
+    reply = dict(_span_plan(7, 17), import_notes="")
+    # Strict validation alone still rejects it: normalization is
+    # import-only, the AI door keeps the strict final-week rule.
+    with pytest.raises(AIPlanError, match="labeled 7 weeks"):
+        validate_plan(reply)
+    calls = []
+    out, notes = translate_plan_text(
+        "coach plan Nov 2 to Dec 31", _next_monday(),
+        api_key="test-key",
+        http_client=_openai_client(calls, reply))
+    assert out["weeks"] == 3
+    assert "set to 3 weeks" in notes
+    assert "labeled it 7 weeks" in notes
+    assert "Check the first and last weeks carefully" in notes
+    assert "if workouts are missing" in notes
+    # The prompt now tells the translator how to label a slice.
+    system_prompt = calls[0]["messages"][0]["content"]
+    assert "never the source plan's week numbers" in system_prompt
+    assert "counts only the emitted portion" in system_prompt
+
+
+def test_import_large_label_mismatch_review_confirm_present(
+        client, monkeypatch):
+    _register(client)
+    reply = dict(_span_plan(7, 17),
+                 import_notes="Only Dec 14-31 is imported here.")
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: translate_plan_text(
+            text, start, api_key="test-key",
+            http_client=_openai_client([], reply),
+            validate=validate))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Week 5-7 of the coach plan",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "Check these before confirming" in resp.text
+    assert "set to 3 weeks" in resp.text
+    assert "labeled it 7 weeks" in resp.text
+    assert "Only Dec 14-31 is imported here." in resp.text
+    assert "did not pass validation" not in resp.text
+    assert "Confirm plan" in resp.text
+
+
+def test_translate_label_far_shorter_than_span_normalized():
+    reply = dict(_span_plan(3, 45), import_notes="")
+    out, notes = translate_plan_text(
+        "coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 7
+    assert "set to 7 weeks" in notes
+    assert "labeled it 3 weeks" in notes
+    assert "Check the first and last weeks carefully" in notes
+    assert validate_plan(out) is out
+
+
+def test_translate_span_over_16_weeks_still_rejected():
+    # Normalization never goes past the cap: 17 emitted weeks
+    # keeps the first-16 guidance path even when labeled 16.
+    reply = dict(_span_plan(16, 117), import_notes="")
+    with pytest.raises(AIPlanError, match="failed validation"):
         translate_plan_text(
-            "truncated coach plan", _next_monday(),
+            "seventeen weeks of workouts", _next_monday(),
             api_key="test-key",
             http_client=_openai_client([], reply))
 
@@ -651,6 +714,25 @@ def test_translate_ramp_jump_warns_not_rejects():
         "recommend."]
     assert ramp_warnings(out, "km") == [
         "Week 2 jumps from 24.1 km to 32.2 km (+33%). "
+        "That is a larger jump than we would normally "
+        "recommend."]
+
+
+def test_translate_ramp_warning_alongside_weeks_normalization():
+    # A sliced plan can need both import-door reconciliations at
+    # once: label 7 covering 3 weeks, with a 15 -> 20 mi jump.
+    plan = _ramp_plan([24.135, 32.18, 32.18])
+    reply = dict(plan, weeks=7, import_notes="")
+    out, notes = translate_plan_text(
+        "coach plan slice, 15 mile week then 20", _next_monday(),
+        api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 3
+    assert "set to 3 weeks" in notes
+    assert "labeled it 7 weeks" in notes
+    from app.ai_plan import ramp_warnings
+    assert ramp_warnings(out, "mi") == [
+        "Week 2 jumps from 15.0 mi to 20.0 mi (+33%). "
         "That is a larger jump than we would normally "
         "recommend."]
 
