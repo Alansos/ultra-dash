@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 import app.db as db
 import app.main as main
 from app.ai_plan import AIPlanError, validate_plan
-from app.auth import get_user_by_email
+from app.auth import get_user_by_email, set_units
 from app.coros_mcp import CorosMcpClient, CorosMcpError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             normalize_plan_steps, plan_push_summary_text,
@@ -615,20 +615,172 @@ def test_confirm_short_plan_import_door_only(client):
     assert db.get_training_plan(user["id"])["weeks"] == 2
 
 
-def test_translate_short_plan_ramp_guard_intact():
-    # A 3-week import still cannot jump a week by over 30%.
-    reply = dict(_span_plan(3, 19), import_notes="")
+def _ramp_plan(week_totals_km):
+    """One run per week, each week's total distance as given."""
     start = _next_monday()
-    for day in reply["days"]:
-        offset = (date.fromisoformat(day["date"]) - start).days
-        km = 10.0 if offset >= 14 else 5.0
-        day["distance_km"] = km
-        day["steps"][0]["distance_km"] = km
+    days = []
+    for i, km in enumerate(week_totals_km):
+        days.append({
+            "date": (start + timedelta(days=7 * i)).isoformat(),
+            "name": "Long run", "kind": "long", "sport": "run",
+            "duration_min": 120, "distance_km": km,
+            "steps": [{"type": "run", "duration_min": 120,
+                       "distance_km": km, "target": None,
+                       "repeats": None}]})
+    return {"name": "Coach build", "weeks": len(week_totals_km),
+            "start_date": start.isoformat(), "days": days}
+
+
+def test_translate_ramp_jump_warns_not_rejects():
+    # The Dec 12 live rejection: Andrew's deliberate 15 mi week
+    # into a 20 mi week (+33%). A coach import must not be vetoed
+    # by the ramp guard; it warns at review instead. The same plan
+    # through the AI door still hard-rejects.
+    reply = dict(_ramp_plan([24.135, 32.18]), import_notes="")
     with pytest.raises(AIPlanError, match="over 30%"):
-        translate_plan_text(
-            "three week coach plan", _next_monday(),
-            api_key="test-key",
-            http_client=_openai_client([], reply))
+        validate_plan(_ramp_plan([24.135, 32.18, 32.18, 32.18]))
+    out, notes = translate_plan_text(
+        "coach plan, 15 mile week then 20", _next_monday(),
+        api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 2
+    from app.ai_plan import ramp_warnings
+    assert ramp_warnings(out, "mi") == [
+        "Week 2 jumps from 15.0 mi to 20.0 mi (+33%). "
+        "That is a larger jump than we would normally "
+        "recommend."]
+    assert ramp_warnings(out, "km") == [
+        "Week 2 jumps from 24.1 km to 32.2 km (+33%). "
+        "That is a larger jump than we would normally "
+        "recommend."]
+
+
+def test_import_ramp_jump_review_warns_and_confirm_saves(
+        client, monkeypatch):
+    user = _register(client)
+    set_units(user["id"], "mi")
+    plan = _ramp_plan([24.135, 32.18, 32.18, 32.18])
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Week 1: 15 mi\nWeek 2: 20 mi",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "Check these before confirming" in resp.text
+    assert "Week 2 jumps from 15.0 mi to 20.0 mi (+33%)" in resp.text
+    assert "If your coach wrote it that way, you can " \
+        "confirm as-is" in resp.text
+    assert "Build me an AI plan" in resp.text
+    assert 'href="/plan"' in resp.text
+    # No recent training on file: no comparison line invented.
+    assert "Your recent weeks" not in resp.text
+    assert "did not pass validation" not in resp.text
+    assert "Confirm plan" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(plan), "source": "import",
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 303
+    assert db.get_training_plan(user["id"])["weeks"] == 4
+
+
+def test_import_ramp_warning_shows_recent_weekly_volume(
+        client, monkeypatch):
+    user = _register(client)
+    set_units(user["id"], "mi")
+    # 40 mi in the last 28 days: recent weeks around 10.0 mi.
+    db.insert_activity("recent.gpx", {
+        "start_time": f"{date.today()}T08:00:00",
+        "distance_km": 64.374, "duration_s": 20000.0,
+        "elev_gain_m": 100.0}, user["id"])
+    plan = _ramp_plan([24.135, 32.18])
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Week 1: 15 mi\nWeek 2: 20 mi",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "Your recent weeks have been around 10.0 mi." in resp.text
+    assert "Build me an AI plan" in resp.text
+
+
+def test_ai_confirm_ramp_jump_still_rejected(client):
+    user = _register(client)
+    plan = _ramp_plan([24.135, 32.18, 32.18, 32.18])
+    with pytest.raises(AIPlanError, match="over 30%"):
+        validate_plan(plan)
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(plan), "source": "ai",
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 200
+    assert "did not pass validation" in resp.text
+    assert "over 30%" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+
+
+def test_import_ramp_jump_plus_structural_error_still_rejected(
+        client, monkeypatch):
+    user = _register(client)
+    plan = _ramp_plan([24.135, 32.18])
+    plan["days"][1]["kind"] = "sprint"  # not a plan kind
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Week 1: 15 mi\nWeek 2: 20 mi",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "did not pass validation" in resp.text
+    assert "kind must be one of" in resp.text
+    assert "Confirm plan" not in resp.text
+    assert db.get_training_plan(user["id"]) is None
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(plan), "source": "import",
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 200
+    assert "did not pass validation" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+
+
+def test_import_multiple_ramp_jumps_each_warned(client, monkeypatch):
+    user = _register(client)
+    set_units(user["id"], "mi")
+    # 10 mi -> 15 mi (+50%) -> 22 mi (+47%): two jumps.
+    plan = _ramp_plan([16.09, 24.135, 35.41])
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "10, 15, 22 mile weeks",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "Week 2 jumps from 10.0 mi to 15.0 mi (+50%)" in resp.text
+    assert "Week 3 jumps from 15.0 mi to 22.0 mi (+47%)" in resp.text
+    assert "Confirm plan" in resp.text
+
+
+def test_import_gradual_build_no_ramp_warning(client, monkeypatch):
+    _register(client)
+    plan = _ramp_plan([24.135, 27.0, 30.0])  # +12%, +11%
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "gradual coach build, three weeks",
+        "start_date": _next_monday().isoformat()})
+    assert resp.status_code == 200
+    assert "jumps from" not in resp.text
+    assert "Build me an AI plan" not in resp.text
+    assert "did not pass validation" not in resp.text
+    assert "Confirm plan" in resp.text
 
 
 def test_translate_short_label_mismatch_normalized_with_note():

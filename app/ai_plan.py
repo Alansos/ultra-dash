@@ -292,7 +292,8 @@ def _strip_fences(text):
     return stripped
 
 
-def validate_plan(plan, today=None, min_weeks=MIN_WEEKS):
+def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
+                  ramp_as_warning=False):
     """Check a plan dict against the strict schema. Returns the plan
     unchanged when it passes. Raises AIPlanError listing every problem
     when it does not. Never let model output past this check reach
@@ -300,8 +301,19 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS):
 
     min_weeks defaults to the AI-generated floor (4). Coach-plan
     import passes MIN_IMPORT_WEEKS (1): a coach sending one week at
-    a time is a real plan, and every other rule (ramp guard, final
-    week, start window, 16-week cap) still applies unchanged."""
+    a time is a real plan.
+
+    ramp_as_warning is the import door's other difference. The 30%
+    weekly ramp guard exists to stop the AI generator prescribing a
+    dangerous jump; a human coach's deliberate progression (Andrew's
+    15 mi week into a 20 mi week, +33%) is not Tsukiyo's to veto.
+    With ramp_as_warning=True a ramp jump is not an error here; the
+    review page surfaces it via ramp_warnings() and the user confirms
+    with eyes open. Every other rule (structure, dates, one workout
+    per date, final week, start window, week caps) stays a hard
+    error for both doors, and AI-generated plans keep the ramp guard
+    as a hard error."""
+
     if today is None:
         today = date.today()
     errors = []
@@ -413,7 +425,7 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS):
                 f"the plan is labeled {weeks} weeks but its "
                 f"workouts end on {last.isoformat()}, before the "
                 "final week")
-    if not errors:
+    if not errors and not ramp_as_warning:
         _check_weekly_ramp(days, errors, start)
     if errors:
         raise AIPlanError("Plan failed validation: " + "; ".join(errors))
@@ -431,13 +443,15 @@ def _plan_week_number(day_date, start):
     return (day_date - start).days // 7
 
 
-def _check_weekly_ramp(days, errors, start=None):
-    """No week more than 30% above the previous week by distance.
-    Weeks are plan weeks (7-day blocks from start_date), so a
-    one-week plan has no prior week and can never trip this.
-    Weeks with no distance data are skipped, not treated as zero."""
+def _ramp_jumps(days, start=None):
+    """Every week-over-week distance jump over the 30% ramp limit,
+    as dicts with the 1-based plan week number of the jumping week,
+    the previous and current week totals in km, and the percent
+    increase. Weeks are plan weeks (7-day blocks from start_date),
+    so a one-week plan has no prior week and can never jump. Weeks
+    with no distance data are skipped, not treated as zero."""
     weekly = {}
-    for day in days:
+    for day in days or []:
         if not isinstance(day, dict):
             continue
         day_date = _parse_date(day.get("date"))
@@ -446,13 +460,53 @@ def _check_weekly_ramp(days, errors, start=None):
             continue
         key = _plan_week_number(day_date, start)
         weekly[key] = weekly.get(key, 0.0) + float(distance)
-    ordered = [weekly[k] for k in sorted(weekly)]
-    for prev, cur in zip(ordered, ordered[1:]):
+    jumps = []
+    ordered = sorted(weekly)
+    for prev_key, cur_key in zip(ordered, ordered[1:]):
+        prev, cur = weekly[prev_key], weekly[cur_key]
         if prev > 0 and cur > prev * MAX_WEEKLY_RAMP:
-            errors.append(
-                f"a week jumps from {prev:g} km to {cur:g} km "
-                f"(over 30% more than the week before)")
-            return
+            jumps.append({
+                "week": cur_key + 1 if _is_int(cur_key) else None,
+                "prev_km": prev,
+                "cur_km": cur,
+                "pct": round((cur / prev - 1) * 100),
+            })
+    return jumps
+
+
+def _check_weekly_ramp(days, errors, start=None):
+    """Hard-error form of the ramp guard, for AI-generated plans:
+    no week more than 30% above the previous week by distance."""
+    jumps = _ramp_jumps(days, start)
+    if jumps:
+        jump = jumps[0]
+        errors.append(
+            f"a week jumps from {jump['prev_km']:g} km to "
+            f"{jump['cur_km']:g} km "
+            f"(over 30% more than the week before)")
+
+
+def ramp_warnings(plan, units=UNITS_KM):
+    """Plain-language ramp warnings for a coach-plan import review:
+    one line per week that jumps more than 30% over the week before,
+    in the user's units. Empty when the build is gradual. The import
+    door warns instead of rejecting (see validate_plan); the review
+    page pairs these with the confirm-with-eyes-open guidance."""
+    if not isinstance(plan, dict):
+        return []
+    start = _parse_date(plan.get("start_date"))
+    label = distance_label(units)
+    warnings = []
+    for jump in _ramp_jumps(plan.get("days"), start):
+        prev = round(convert_distance(jump["prev_km"], units), 1)
+        cur = round(convert_distance(jump["cur_km"], units), 1)
+        week = jump["week"]
+        subject = f"Week {week}" if week else "A week"
+        warnings.append(
+            f"{subject} jumps from {prev} {label} to {cur} {label} "
+            f"(+{jump['pct']}%). That is a larger jump than "
+            "we would normally recommend.")
+    return warnings
 
 
 def request_ai_plan(plan_inputs, api_key=None, http_client=None,
@@ -537,3 +591,16 @@ def plan_summary(plan, units=UNITS_KM):
                  f"{total} {unit_label} total, peak week {peak} "
                  f"{unit_label}, longest run {longest} {unit_label}"),
     }
+
+
+def recent_weekly_km(activities, today=None):
+    """Average km per week over the last 28 days, or None when
+    there is no recent training to compare against. Used for the
+    coach-import ramp warning: a jump means more next to what the
+    athlete has actually been running."""
+    if today is None:
+        today = date.today()
+    km_28 = _recent_stats(activities or [], today)["km_last_28d"]
+    if km_28 <= 0:
+        return None
+    return round(km_28 / 4, 1)

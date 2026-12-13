@@ -48,7 +48,9 @@ from app.ai_plan import (AIPlanError, AIPlanNotConfigured,
                          EXPERIENCE_LEVELS, MIN_IMPORT_WEEKS,
                          MODEL as AI_PLAN_MODEL,
                          build_plan_inputs, plan_summary,
-                         request_ai_plan, validate_plan)
+                         ramp_warnings, recent_weekly_km,
+                         request_ai_plan,
+                         validate_plan)
 from app.plan_import import (MAX_IMPORT_FILE_BYTES, PlanImportError,
                              clean_pasted_text, extract_plan_text,
                              translate_plan_text)
@@ -1263,7 +1265,8 @@ def _plan_weeks_list(days, start_date_iso, units, today,
 def _plan_review_response(request, user, plan, source, source_label,
                           import_notes="", goal_race_name="",
                           goal_race_date="", goal_distance_km="",
-                          validation_errors=None, retry_url="/plan"):
+                          validation_errors=None, retry_url="/plan",
+                          plan_ramp_warnings=None, recent_weekly_text=""):
     ctx = _plan_page_context(request, user)
     today = date.today()
     ctx.update({
@@ -1272,6 +1275,8 @@ def _plan_review_response(request, user, plan, source, source_label,
         "source": source,
         "source_label": source_label,
         "import_notes": import_notes,
+        "ramp_warnings": plan_ramp_warnings or [],
+        "recent_weekly_text": recent_weekly_text,
         "goal_race_name": goal_race_name or "",
         "goal_race_date": goal_race_date or "",
         "goal_distance_km": goal_distance_km or "",
@@ -1460,10 +1465,26 @@ async def plan_import_route(request: Request,
             f"Could not translate that plan: {exc}")
         return RedirectResponse("/plan/import", status_code=303)
     validation_errors = None
+    warnings = []
+    recent_text = ""
     try:
-        # Import floor is 1 week (coaches send week by week); the
-        # AI-generated floor stays 4. See ai_plan.MIN_IMPORT_WEEKS.
-        validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS)
+        # Import floor is 1 week (coaches send week by week) and
+        # the ramp guard warns instead of rejecting: a coach's
+        # deliberate big week is theirs to prescribe. The AI door
+        # keeps the 4-week floor and the hard ramp guard. See
+        # ai_plan.validate_plan.
+        validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS,
+                      ramp_as_warning=True)
+        units = units_for(user)
+        warnings = ramp_warnings(plan, units)
+        if warnings:
+            weekly_km = recent_weekly_km(
+                get_activities_for_user(user["id"]))
+            if weekly_km:
+                recent_text = (
+                    "Your recent weeks have been around "
+                    f"{round(convert_distance(weekly_km, units), 1)} "
+                    f"{distance_label(units)}.")
     except AIPlanError as exc:
         validation_errors = str(exc)
     return _plan_review_response(
@@ -1471,7 +1492,9 @@ async def plan_import_route(request: Request,
         "Translated from your coach's plan.",
         import_notes=notes,
         validation_errors=validation_errors,
-        retry_url="/plan/import")
+        retry_url="/plan/import",
+        plan_ramp_warnings=warnings,
+        recent_weekly_text=recent_text)
 
 
 @app.post("/plan/confirm")
@@ -1508,10 +1531,13 @@ async def plan_confirm_route(request: Request):
     if name:
         plan["name"] = name[:100]
     try:
-        # Same floor as the door the plan came through: imported
-        # coach plans may be 1 week, AI-generated plans stay 4+.
+        # Same rules as the door the plan came through: imported
+        # coach plans may be 1 week and a ramp jump only warned at
+        # review, so confirm must not re-block it; AI-generated
+        # plans stay 4+ weeks with the hard ramp guard.
         if source == "import":
-            validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS)
+            validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS,
+                          ramp_as_warning=True)
         else:
             validate_plan(plan)
     except AIPlanError as exc:

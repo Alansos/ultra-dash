@@ -7,9 +7,12 @@ row, and output cap, and oversized input is rejected with a plain
 message instead of being read into memory whole), then sends ONLY
 that plan text to OpenAI to translate into the Slice A plan format.
 The reply goes through ai_plan.validate_plan with the import floor
-(1-16 weeks: many coaches send one week at a time) before anything
-is shown for review or stored. AI-generated plans keep their
-4-week floor; every other validation rule is shared.
+(1-16 weeks: many coaches send one week at a time) and the ramp
+guard as a warning, not a rejection: a coach's deliberate big week
+is theirs to prescribe, and the review page flags the jump for the
+athlete to confirm with eyes open. AI-generated plans keep their
+4-week floor and the hard ramp guard; every other validation rule
+is shared.
 
 Privacy: the imported plan text itself goes to OpenAI - that is the
 user's own plan content and translation is impossible without it. No
@@ -467,5 +470,6 @@ def translate_plan_text(plan_text, start_date, api_key=None,
     notes = _normalize_import_weeks(plan, notes)
     if validate:
         plan = validate_plan(plan, today=today,
-                             min_weeks=MIN_IMPORT_WEEKS)
+                             min_weeks=MIN_IMPORT_WEEKS,
+                             ramp_as_warning=True)
     return plan, notes

@@ -12,10 +12,17 @@
 <h1>Review your plan</h1>
 <p class="muted">{{ source_label }} Nothing is saved yet. Check every day, untick anything you do not want, then confirm. Pushing to COROS is a separate step on the calendar.</p>
 {% if plan_summary_text %}<p>{{ plan_summary_text }}</p>{% endif %}
-{% if import_notes %}
+{% if import_notes or ramp_warnings %}
 <div class="card">
   <h2>Check these before confirming</h2>
-  <p class="warn">{{ import_notes }}</p>
+  {% if import_notes %}<p class="warn">{{ import_notes }}</p>{% endif %}
+  {% for warning in ramp_warnings %}
+  <p class="warn">{{ warning }}</p>
+  {% endfor %}
+  {% if ramp_warnings %}
+  {% if recent_weekly_text %}<p class="muted">{{ recent_weekly_text }}</p>{% endif %}
+  <p class="muted">If your coach wrote it that way, you can confirm as-is. If it looks like a parsing mistake, fix the source plan and try again.</p>
+  {% endif %}
 </div>
 {% endif %}
 {% if validation_errors %}
@@ -63,6 +70,7 @@
   {% if not validation_errors %}
   <div class="plan-actions">
     <button type="submit">Confirm plan</button>
+    {% if ramp_warnings %}<a class="btn btn-secondary" href="/plan">Build me an AI plan</a>{% endif %}
     <a class="btn btn-secondary" href="/calendar">Discard</a>
   </div>
   {% endif %}
