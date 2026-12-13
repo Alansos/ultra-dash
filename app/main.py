@@ -37,13 +37,21 @@ from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
 from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             CorosWorkoutAlreadyPushed,
-                            backfill_all_users,
+                            backfill_all_users, plan_push_summary_text,
+                            push_plan_to_coros,
                             push_saved_workout_to_coros,
                             sync_recent_activities, sync_summary_text)
 from app.workout_course import (WorkoutCourseError, build_course,
                                 parse_schedule_date, workout_totals)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
-from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats, upload_path, migrate_upload_files, create_saved_workout, get_saved_workout, list_saved_workouts
+from app.ai_plan import (AIPlanError, AIPlanNotConfigured,
+                         EXPERIENCE_LEVELS, MODEL as AI_PLAN_MODEL,
+                         build_plan_inputs, plan_summary,
+                         request_ai_plan, validate_plan)
+from app.plan_import import (MAX_IMPORT_FILE_BYTES, PlanImportError,
+                             clean_pasted_text, extract_plan_text,
+                             translate_plan_text)
+from app.db import init_db, insert_activity, get_all_activities, get_activities_for_user, get_activity_by_id, get_coros_connection, save_coros_connection, delete_coros_connection, get_garmin_connection, save_garmin_connection, delete_garmin_connection, get_fuel_targets, set_fuel_targets, upsert_fuel_log, delete_fuel_log, get_fuel_logs, set_activity_notes, get_ai_feedback, set_ai_feedback, get_sleep_for_user, get_hrv_for_user, follow_user, unfollow_user, is_following, follower_count, following_count, get_following, get_followers, set_email_opt_in, get_fitness_assessment, save_race_plan, get_race_plan, set_coros_auto_sync_enabled, peek_email_token, consume_email_token, set_email_verified, dismiss_onboarding, delete_user, save_push_subscription, get_push_subscriptions, delete_push_subscription, delete_push_subscriptions_for_user, add_upcoming_race, list_upcoming_races, delete_upcoming_race, delete_activity, log_event, get_admin_stats, upload_path, migrate_upload_files, create_saved_workout, get_saved_workout, list_saved_workouts, get_training_plan, save_training_plan, delete_training_plan, set_training_plan_status, save_planned_workouts, list_plan_days
 from app.gpx_parser import parse_gpx
 from app.fit_parser import parse_fit
 from app.parse_limits import TooManyPointsError
@@ -56,7 +64,7 @@ from app.metrics import race_prep_context, long_runs, race_plan_context, parse_g
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.share_image import TEMPLATES, extract_route_points, render_share_image
 from app.ultrasignup import get_ultrasignup_results
-from app.units import (UNITS_KM, MI_TO_KM, convert_distance, distance_label,
+from app.units import (UNITS_KM, UNITS_MI, MI_TO_KM, convert_distance, distance_label,
                        format_distance, pace_label, pace_s_per_unit,
                        units_for)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
@@ -1154,6 +1162,409 @@ def push_workout_route(request: Request, workout_id: int,
         return RedirectResponse(f"/workouts/{workout_id}", status_code=303)
     return _push_workout_response(request, user, workout_id, chosen_date)
 
+
+
+# ---------------------------------------------------------------------------
+# Training calendar + plans (Slice C): AI plan, coach-plan import, push
+# ---------------------------------------------------------------------------
+
+def _next_monday(today):
+    return today - timedelta(days=today.weekday()) + timedelta(days=7) \
+        if today.weekday() else today
+
+
+def _plan_page_context(request, user):
+    today = date.today()
+    units = units_for(user)
+    return {
+        "user": user,
+        "display_name": display_name_for(user),
+        "units": units,
+        "unit_label": distance_label(units),
+        "pace_label": pace_label(units),
+        "coros_connected": get_coros_connection(user["id"]) is not None,
+        "today": today.isoformat(),
+        "max_start": (today + timedelta(days=14)).isoformat(),
+        "plan_message": request.session.pop("plan_message", None),
+    }
+
+
+def _plan_day_display(day, units, today, with_status=False):
+    """One plan day (plan dict day or planned_workouts row) ready for
+    the calendar/review templates."""
+    out = dict(day)
+    try:
+        day_date = date.fromisoformat(day.get("date") or "")
+    except ValueError:
+        day_date = today
+    out["weekday"] = day_date.strftime("%a")
+    out["is_today"] = day_date == today
+    distance_km = day.get("distance_km")
+    out["distance_display"] = (
+        format_distance(distance_km, units) if distance_km else None)
+    out["step_lines"] = [
+        _workout_step_summary(step, units)
+        for step in day.get("steps") or [] if isinstance(step, dict)]
+    if with_status:
+        if day.get("kind") == "rest":
+            out["status_label"] = "Rest day"
+            out["status_class"] = "muted"
+        elif day.get("kind") == "strength":
+            out["status_label"] = "Strength - Tsukiyo calendar only"
+            out["status_class"] = "muted"
+        elif day.get("coros_scheduled"):
+            out["status_label"] = "On your COROS schedule"
+            out["status_class"] = "good"
+        elif day.get("coros_library_workout_id"):
+            out["status_label"] = ("In your COROS library, not "
+                                   "scheduled - push again")
+            out["status_class"] = "warn"
+        elif day_date < today:
+            out["status_label"] = "Past - not pushed"
+            out["status_class"] = "muted"
+        elif day_date > today + timedelta(days=90):
+            out["status_label"] = "Pushes when within 90 days"
+            out["status_class"] = "muted"
+        else:
+            out["status_label"] = "Not pushed yet"
+            out["status_class"] = "warn"
+    return out
+
+
+def _plan_weeks_list(days, start_date_iso, units, today,
+                     with_status=False):
+    """Plan days grouped into Monday-start plan weeks for display."""
+    try:
+        start = date.fromisoformat(start_date_iso or "")
+    except ValueError:
+        start = today
+    weeks = {}
+    for day in days:
+        try:
+            day_date = date.fromisoformat(day.get("date") or "")
+        except ValueError:
+            continue
+        number = max(1, (day_date - start).days // 7 + 1)
+        weeks.setdefault(number, []).append(
+            _plan_day_display(day, units, today,
+                              with_status=with_status))
+    out = []
+    for number in sorted(weeks):
+        week_start = start + timedelta(days=(number - 1) * 7)
+        week_end = week_start + timedelta(days=6)
+        label = (f"{week_start:%b} {week_start.day} - "
+                 f"{week_end:%b} {week_end.day}")
+        out.append({"number": number, "label": label,
+                    "days": weeks[number]})
+    return out
+
+
+def _plan_review_response(request, user, plan, source, source_label,
+                          import_notes="", goal_race_name="",
+                          goal_race_date="", goal_distance_km="",
+                          validation_errors=None, retry_url="/plan"):
+    ctx = _plan_page_context(request, user)
+    today = date.today()
+    ctx.update({
+        "plan": plan,
+        "plan_json": json.dumps(plan),
+        "source": source,
+        "source_label": source_label,
+        "import_notes": import_notes,
+        "goal_race_name": goal_race_name or "",
+        "goal_race_date": goal_race_date or "",
+        "goal_distance_km": goal_distance_km or "",
+        "validation_errors": validation_errors,
+        "retry_url": retry_url,
+        "plan_summary_text": plan_summary(plan, ctx["units"])["text"],
+        "weeks_list": _plan_weeks_list(
+            plan.get("days") or [], plan.get("start_date"),
+            ctx["units"], today),
+    })
+    return templates.TemplateResponse(request, "plan_review.html", ctx)
+
+
+@app.get("/calendar")
+def calendar_page(request: Request):
+    """The active plan by week, with per-day COROS push status."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx = _plan_page_context(request, user)
+    plan = get_training_plan(user["id"])
+    ctx["plan"] = plan
+    ctx["weeks_list"] = []
+    ctx["plan_summary_text"] = None
+    if plan is not None:
+        days = list_plan_days(user["id"], plan["id"])
+        ctx["weeks_list"] = _plan_weeks_list(
+            days, plan["start_date"], ctx["units"], date.today(),
+            with_status=True)
+        if plan.get("plan"):
+            ctx["plan_summary_text"] = plan_summary(
+                plan["plan"], ctx["units"])["text"]
+    return templates.TemplateResponse(request, "calendar.html", ctx)
+
+
+@app.get("/plan")
+def plan_generate_page(request: Request):
+    """AI plan onboarding form, prefilled from the saved race plan."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx = _plan_page_context(request, user)
+    race_plan = get_race_plan(user["id"]) or {}
+    goal_km = race_plan.get("distance_km")
+    ctx["has_plan"] = get_training_plan(user["id"]) is not None
+    ctx["values"] = {
+        "goal_race_name": race_plan.get("race_name") or "",
+        "goal_race_date": (race_plan.get("race_date")
+                           or user.get("race_date") or ""),
+        "goal_distance": (round(convert_distance(goal_km, ctx["units"]), 1)
+                          if goal_km else ""),
+        "start_date": _next_monday(date.today()).isoformat(),
+        "weeks": "",
+        "days_per_week": 5,
+        "minutes_per_session": 60,
+        "experience": "first_ultra",
+    }
+    return templates.TemplateResponse(request, "plan_generate.html", ctx)
+
+
+@app.post("/plan/generate")
+@limiter.limit("10/hour")
+def plan_generate_route(request: Request,
+                        goal_race_name: str = Form(""),
+                        goal_race_date: str = Form(""),
+                        goal_distance: str = Form(""),
+                        start_date: str = Form(""),
+                        weeks: str = Form(""),
+                        days_per_week: str = Form("5"),
+                        minutes_per_session: str = Form("60"),
+                        experience: str = Form("first_ultra")):
+    """Generate an AI plan and show it for review. Nothing is stored
+    until the user confirms on the review page."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    units = units_for(user)
+    distance_value = _parse_float(goal_distance)
+    goal_km = None
+    if distance_value is not None and distance_value > 0:
+        goal_km = (distance_value * MI_TO_KM if units == UNITS_MI
+                   else distance_value)
+    form = {
+        "goal_race_name": goal_race_name.strip() or None,
+        "goal_race_date": goal_race_date.strip() or None,
+        "goal_distance_km": goal_km,
+        "start_date": start_date.strip() or None,
+        "weeks": weeks.strip() or None,
+        "days_per_week": days_per_week,
+        "minutes_per_session": minutes_per_session,
+        "experience": experience if experience in EXPERIENCE_LEVELS
+        else "first_ultra",
+    }
+    race_plan = get_race_plan(user["id"])
+    inputs = build_plan_inputs(
+        user, get_activities_for_user(user["id"]), race_plan,
+        get_fitness_assessment(user["id"]), form)
+    try:
+        plan = request_ai_plan(inputs)
+    except AIPlanNotConfigured:
+        request.session["plan_message"] = (
+            "AI plans are not set up on this server yet. "
+            "Import a coach plan, or build workouts by hand.")
+        return RedirectResponse("/plan", status_code=303)
+    except AIPlanError as exc:
+        if "failed validation" in str(exc):
+            request.session["plan_message"] = (
+                "The AI plan did not check out, so nothing was "
+                "saved. Generate again - it usually lands clean "
+                "on a second try.")
+        else:
+            request.session["plan_message"] = (
+                f"Could not generate a plan: {exc}")
+        return RedirectResponse("/plan", status_code=303)
+    return _plan_review_response(
+        request, user, plan, "ai",
+        "Generated by the AI from your training numbers.",
+        goal_race_name=inputs.get("goal_race") or "",
+        goal_race_date=inputs.get("goal_race_date") or "",
+        goal_distance_km=goal_km if goal_km is not None else
+        ((race_plan or {}).get("distance_km") or ""))
+
+
+@app.get("/plan/import")
+def plan_import_page(request: Request):
+    """Coach-plan import form: paste or upload, then review."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    ctx = _plan_page_context(request, user)
+    ctx["has_plan"] = get_training_plan(user["id"]) is not None
+    ctx["start_date"] = _next_monday(date.today()).isoformat()
+    return templates.TemplateResponse(request, "plan_import.html", ctx)
+
+
+@app.post("/plan/import")
+@limiter.limit("10/hour")
+async def plan_import_route(request: Request,
+                            plan_text: str = Form(""),
+                            plan_file: UploadFile = File(None),
+                            start_date: str = Form("")):
+    """Translate a pasted/uploaded coach plan and show it for review.
+
+    Only the plan text goes to the AI translator. The parsed plan is
+    validated strictly; problems are shown on the review page with
+    the parsed days, and nothing is stored until confirm."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    today = date.today()
+    try:
+        start = date.fromisoformat(start_date.strip()) \
+            if start_date.strip() else _next_monday(today)
+    except ValueError:
+        start = None
+    if start is None or start < today \
+            or (start - today).days > 14:
+        request.session["plan_message"] = (
+            "Pick a start date from today through 14 days out - "
+            "that is as far ahead as COROS lets a plan begin.")
+        return RedirectResponse("/plan/import", status_code=303)
+    try:
+        if plan_file is not None and plan_file.filename:
+            data = await _read_upload_capped(
+                plan_file, MAX_IMPORT_FILE_BYTES,
+                "That file is too big to import (limit 5 MB). "
+                "Upload just the training-plan pages or sheet.")
+            text = extract_plan_text(plan_file.filename, data)
+        elif plan_text.strip():
+            text = clean_pasted_text(plan_text)
+        else:
+            raise PlanImportError(
+                "Paste the plan or choose a plan file first.")
+    except (PlanImportError, UploadTooBig) as exc:
+        request.session["plan_message"] = str(exc)
+        return RedirectResponse("/plan/import", status_code=303)
+    try:
+        plan, notes = translate_plan_text(text, start, validate=False)
+    except AIPlanNotConfigured:
+        request.session["plan_message"] = (
+            "Plan import is not set up on this server yet "
+            "(no AI translator key).")
+        return RedirectResponse("/plan/import", status_code=303)
+    except AIPlanError as exc:
+        request.session["plan_message"] = (
+            f"Could not translate that plan: {exc}")
+        return RedirectResponse("/plan/import", status_code=303)
+    validation_errors = None
+    try:
+        validate_plan(plan)
+    except AIPlanError as exc:
+        validation_errors = str(exc)
+    return _plan_review_response(
+        request, user, plan, "import",
+        "Translated from your coach's plan.",
+        import_notes=notes,
+        validation_errors=validation_errors,
+        retry_url="/plan/import")
+
+
+@app.post("/plan/confirm")
+async def plan_confirm_route(request: Request):
+    """Store a reviewed plan as the active plan.
+
+    The plan comes back from the review form and is re-validated
+    here, so what lands in the database is always a plan that passed
+    strict validation, with any days the user unticked removed."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    form = await request.form()
+    raw = form.get("plan_json") or ""
+    source = form.get("source") or ""
+    retry_url = "/plan/import" if source == "import" else "/plan"
+    try:
+        if len(raw) > 300000:
+            raise ValueError("plan too large")
+        plan = json.loads(raw)
+        if not isinstance(plan, dict):
+            raise ValueError("plan is not an object")
+    except ValueError:
+        request.session["plan_message"] = (
+            "That plan could not be read back. Generate or import "
+            "it again.")
+        return RedirectResponse(retry_url, status_code=303)
+    include = set(form.getlist("include_day"))
+    if include:
+        plan["days"] = [day for day in plan.get("days") or []
+                        if isinstance(day, dict)
+                        and day.get("date") in include]
+    name = (form.get("plan_name") or "").strip()
+    if name:
+        plan["name"] = name[:100]
+    try:
+        validate_plan(plan)
+    except AIPlanError as exc:
+        return _plan_review_response(
+            request, user, plan, source,
+            "This plan still needs a fix before it can be saved.",
+            goal_race_name=form.get("goal_race_name") or "",
+            goal_race_date=form.get("goal_race_date") or "",
+            goal_distance_km=form.get("goal_distance_km") or "",
+            validation_errors=str(exc), retry_url=retry_url)
+    goal_km = _parse_float(form.get("goal_distance_km") or "")
+    saved = save_training_plan(
+        user["id"], plan,
+        goal_race_name=(form.get("goal_race_name") or "").strip()
+        or None,
+        goal_race_date=(form.get("goal_race_date") or "").strip()
+        or None,
+        goal_distance_km=goal_km,
+        ai_model=AI_PLAN_MODEL if source == "ai" else None)
+    set_training_plan_status(saved["id"], "active")
+    save_planned_workouts(saved["id"], user["id"], plan["days"])
+    request.session["plan_message"] = (
+        f"Saved '{plan['name']}'. Push it to COROS when ready - "
+        "every upcoming workout lands on your watch.")
+    return RedirectResponse("/calendar", status_code=303)
+
+
+@app.post("/plan/push")
+def plan_push_route(request: Request):
+    """Push every upcoming plan day to COROS, skipping what is
+    already there. Per-day results come back as one plain message."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        summary = push_plan_to_coros(user["id"])
+    except CorosNotConnected as exc:
+        request.session["plan_message"] = (
+            f"{exc} Connect in Settings, then push again.")
+    except CorosSyncError as exc:
+        request.session["plan_message"] = str(exc)
+    else:
+        request.session["plan_message"] = plan_push_summary_text(summary)
+    return RedirectResponse("/calendar", status_code=303)
+
+
+@app.post("/plan/delete")
+def plan_delete_route(request: Request):
+    """Delete the saved plan. Workouts already on COROS stay there;
+    COROS has no delete through this connection."""
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if delete_training_plan(user["id"]):
+        request.session["plan_message"] = (
+            "Plan deleted from Tsukiyo. Workouts already pushed "
+            "stay on your COROS calendar - delete those in the "
+            "COROS app if you want them gone.")
+    else:
+        request.session["plan_message"] = "No plan to delete."
+    return RedirectResponse("/calendar", status_code=303)
 
 
 def _coros_redirect_uri(request: Request):

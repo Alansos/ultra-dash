@@ -1,0 +1,415 @@
+"""Coach-plan import: paste or upload a plan, get a validated plan.
+
+A coach sends a PDF, a spreadsheet, or plain text. This module turns
+that file into text with hard bounds (the parser-amplification lesson
+from the Dec 11 security audit: every parser here has a size, page,
+row, and output cap, and oversized input is rejected with a plain
+message instead of being read into memory whole), then sends ONLY
+that plan text to OpenAI to translate into the Slice A plan format.
+The reply goes through the same strict ai_plan.validate_plan as an
+AI-generated plan before anything is shown for review or stored.
+
+Privacy: the imported plan text itself goes to OpenAI - that is the
+user's own plan content and translation is impossible without it. No
+GPS, activity, account, or profile data goes with it.
+
+Anything the translator cannot map cleanly (weeks beyond the 16-week
+cap, unclear workouts, missing dates) must come back in the reply's
+"import_notes" field and is shown to the user at review. Nothing is
+silently dropped or guessed.
+"""
+
+import csv
+import io
+import json
+import os
+import zipfile
+from datetime import date
+from xml.etree import ElementTree
+
+import httpx
+
+from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MODEL,
+                         OPENAI_API_URL, validate_plan)
+
+# Bounds. A coach plan is a few pages or a few hundred spreadsheet
+# rows; anything past these caps is not a training plan.
+MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+MAX_IMPORT_TEXT_CHARS = 60000
+MAX_PDF_PAGES = 60
+MAX_SPREADSHEET_ROWS = 2000
+MAX_SPREADSHEET_SHEETS = 5
+MAX_CELLS_PER_ROW = 40
+MAX_ZIP_ENTRIES = 200
+MAX_ZIP_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
+TIMEOUT_S = 90
+MAX_COMPLETION_TOKENS = 8000
+
+SUPPORTED_EXTENSIONS = (".txt", ".md", ".text", ".csv", ".tsv",
+                        ".pdf", ".xlsx", ".docx")
+
+IMPORT_SYSTEM_PROMPT = (
+    "You translate a coach's training plan into one JSON object. "
+    "Preserve the coach's workouts, order, and intent exactly; do not "
+    "invent workouts, do not drop workouts, and do not change the "
+    "training. Reply with ONLY one JSON object, no other text, no "
+    "markdown, in exactly this shape: "
+    "{\"name\": \"plan name\", \"weeks\": <4-16>, "
+    "\"start_date\": \"YYYY-MM-DD\", \"import_notes\": \"anything that "
+    "did not map cleanly, or an empty string\", "
+    "\"days\": [{\"date\": \"YYYY-MM-DD\", "
+    "\"name\": \"workout name\", \"kind\": \"easy|long|intervals|tempo|"
+    "recovery|strength|rest\", \"sport\": \"run|cycle|trail\", "
+    "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
+    "\"steps\": [{\"type\": \"warmup|run|recovery|cooldown|interval|rest\", "
+    "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
+    "\"target\": \"pace or effort note or null\", "
+    "\"repeats\": <count or null>}]}]}. "
+    "Rules: start_date is the date given in the user message, and the "
+    "first training week of the source plan starts on that date; map "
+    "each source week onto consecutive calendar weeks from there. "
+    "One day per date, dates in order. Rest days have kind \"rest\" "
+    "and empty steps. Strength or gym days have kind \"strength\". "
+    "Every other day has at least one step, and every step has a "
+    "duration or a distance. All distances in the output are "
+    "kilometres: convert miles to kilometres (1 mile = 1.609 km). "
+    "Trail-running steps must use distance, not duration, when the "
+    "source gives a distance; when the source gives only a duration "
+    "for a trail step, keep the duration. Weeks must be 4-16: if the "
+    "source plan is longer than 16 weeks, include the first 16 weeks "
+    "and say so in import_notes; if it is shorter than 4 weeks, set "
+    "weeks to 4, keep the real days in the first weeks, and say so "
+    "in import_notes. Anything unclear, ambiguous, or left out MUST "
+    "be described in import_notes so the athlete can check it. "
+    "Do not give medical advice."
+)
+
+
+class PlanImportError(ValueError):
+    """The uploaded/pasted plan could not be read. User-facing."""
+
+
+def _check_text_size(text):
+    if len(text) > MAX_IMPORT_TEXT_CHARS:
+        raise PlanImportError(
+            "That plan text is too long to import at once "
+            f"({len(text)} characters, limit {MAX_IMPORT_TEXT_CHARS}). "
+            "Paste or upload just the training weeks you want, "
+            "up to 16 weeks.")
+    return text
+
+
+def _decode_text(data):
+    if b"\x00" in data:
+        raise PlanImportError(
+            "That file does not look like plain text. Upload a PDF, "
+            "spreadsheet, CSV, or text file, or paste the plan.")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+def _csv_to_text(data, delimiter):
+    text = _decode_text(data)
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    lines = []
+    for row in reader:
+        if len(lines) >= MAX_SPREADSHEET_ROWS:
+            raise PlanImportError(
+                "That spreadsheet has too many rows to import "
+                f"(limit {MAX_SPREADSHEET_ROWS}). Upload just the "
+                "training-plan sheet.")
+        cells = [c.strip() for c in row[:MAX_CELLS_PER_ROW]]
+        if any(cells):
+            lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
+def _pdf_to_text(data):
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+    except ImportError as exc:  # pragma: no cover - dep is pinned
+        raise PlanImportError(
+            "PDF import is not available on this server yet. "
+            "Paste the plan text instead.") from exc
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise PlanImportError(
+                "That PDF is password-protected. Upload an unlocked "
+                "copy, or paste the plan text.")
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise PlanImportError(
+                "That PDF has too many pages to import "
+                f"({len(reader.pages)}, limit {MAX_PDF_PAGES}). "
+                "Upload just the training-plan pages.")
+        parts = []
+        total = 0
+        for page in reader.pages:
+            page_text = page.extract_text() or ""
+            total += len(page_text)
+            if total > MAX_IMPORT_TEXT_CHARS:
+                raise PlanImportError(
+                    "That PDF has too much text to import at once. "
+                    "Upload just the training-plan pages, up to "
+                    "16 weeks.")
+            parts.append(page_text)
+    except PlanImportError:
+        raise
+    except Exception as exc:
+        raise PlanImportError(
+            "Could not read that PDF. It may be a scanned image "
+            "with no text layer - paste the plan text instead."
+        ) from exc
+    return "\n".join(parts)
+
+
+def _open_zip(data):
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise PlanImportError(
+            "Could not read that file. Upload a PDF, spreadsheet "
+            "(.xlsx), CSV, or text file, or paste the plan.") from exc
+    infos = archive.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        raise PlanImportError("That file has too many parts to import.")
+    total = sum(info.file_size for info in infos)
+    if total > MAX_ZIP_UNCOMPRESSED_BYTES:
+        raise PlanImportError(
+            "That file expands to too much data to import safely.")
+    return archive
+
+
+def _zip_member(archive, name):
+    try:
+        return archive.read(name)
+    except KeyError:
+        return None
+
+
+def _parse_xml(data, label):
+    # Reject DTDs outright: entity expansion is the classic XML
+    # amplification trick, and real spreadsheets never need one.
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise PlanImportError(f"Could not read that {label}.")
+    try:
+        return ElementTree.fromstring(data)
+    except ElementTree.ParseError as exc:
+        raise PlanImportError(f"Could not read that {label}.") from exc
+
+
+def _local_name(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _xlsx_to_text(data):
+    archive = _open_zip(data)
+    shared = []
+    shared_data = _zip_member(archive, "xl/sharedStrings.xml")
+    if shared_data is not None:
+        root = _parse_xml(shared_data, "spreadsheet")
+        for item in root:
+            if _local_name(item.tag) != "si":
+                continue
+            shared.append("".join(
+                node.text or "" for node in item.iter()
+                if _local_name(node.tag) == "t"))
+            if len(shared) > MAX_SPREADSHEET_ROWS * MAX_CELLS_PER_ROW:
+                raise PlanImportError(
+                    "That spreadsheet is too large to import.")
+    sheet_names = sorted(
+        name for name in archive.namelist()
+        if name.startswith("xl/worksheets/sheet")
+        and name.endswith(".xml"))
+    if not sheet_names:
+        raise PlanImportError(
+            "Could not find any sheets in that spreadsheet.")
+    if len(sheet_names) > MAX_SPREADSHEET_SHEETS:
+        raise PlanImportError(
+            "That spreadsheet has too many sheets to import "
+            f"(limit {MAX_SPREADSHEET_SHEETS}). Upload just the "
+            "training-plan sheet.")
+    lines = []
+    for sheet_name in sheet_names:
+        root = _parse_xml(archive.read(sheet_name), "spreadsheet")
+        for row in root.iter():
+            if _local_name(row.tag) != "row":
+                continue
+            if len(lines) >= MAX_SPREADSHEET_ROWS:
+                raise PlanImportError(
+                    "That spreadsheet has too many rows to import "
+                    f"(limit {MAX_SPREADSHEET_ROWS}). Upload just "
+                    "the training-plan sheet.")
+            cells = []
+            for cell in row:
+                if _local_name(cell.tag) != "c":
+                    continue
+                if len(cells) >= MAX_CELLS_PER_ROW:
+                    break
+                cell_type = cell.get("t")
+                value = ""
+                for child in cell:
+                    child_name = _local_name(child.tag)
+                    if child_name == "v":
+                        value = child.text or ""
+                    elif child_name == "is":
+                        value = "".join(
+                            node.text or "" for node in child.iter()
+                            if _local_name(node.tag) == "t")
+                if cell_type == "s" and value:
+                    try:
+                        value = shared[int(value)]
+                    except (ValueError, IndexError):
+                        value = ""
+                cells.append(value.strip())
+            if any(cells):
+                lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
+def _docx_to_text(data):
+    archive = _open_zip(data)
+    document = _zip_member(archive, "word/document.xml")
+    if document is None:
+        raise PlanImportError("Could not read that document.")
+    root = _parse_xml(document, "document")
+    lines = []
+    for para in root.iter():
+        if _local_name(para.tag) != "p":
+            continue
+        text = "".join(
+            node.text or "" for node in para.iter()
+            if _local_name(node.tag) == "t")
+        if text.strip():
+            lines.append(text.strip())
+        if len(lines) > MAX_SPREADSHEET_ROWS:
+            raise PlanImportError(
+                "That document is too long to import at once.")
+    return "\n".join(lines)
+
+
+def extract_plan_text(filename, data):
+    """Uploaded file bytes -> plan text, with hard bounds.
+
+    Dispatches on extension: text, CSV/TSV, PDF, XLSX, DOCX.
+    Raises PlanImportError with a plain message for anything
+    oversized, unsupported, or unreadable. Never returns more than
+    MAX_IMPORT_TEXT_CHARS characters."""
+    if data is None or not data:
+        raise PlanImportError("That file was empty.")
+    if len(data) > MAX_IMPORT_FILE_BYTES:
+        raise PlanImportError(
+            "That file is too big to import "
+            f"(limit {MAX_IMPORT_FILE_BYTES // (1024 * 1024)} MB). "
+            "Upload just the training-plan pages or sheet.")
+    name = (filename or "").lower()
+    if name.endswith((".txt", ".md", ".text")):
+        text = _decode_text(data)
+    elif name.endswith(".csv"):
+        text = _csv_to_text(data, ",")
+    elif name.endswith(".tsv"):
+        text = _csv_to_text(data, "\t")
+    elif name.endswith(".pdf"):
+        text = _pdf_to_text(data)
+    elif name.endswith(".xlsx"):
+        text = _xlsx_to_text(data)
+    elif name.endswith(".docx"):
+        text = _docx_to_text(data)
+    else:
+        raise PlanImportError(
+            "That file type is not supported for plan import. "
+            "Upload a PDF, spreadsheet (.xlsx), CSV, Word document, "
+            "or text file - or paste the plan text.")
+    text = (text or "").strip()
+    if len(text) < 20:
+        raise PlanImportError(
+            "Could not find plan text in that file. If it is a "
+            "scanned image, paste the plan text instead.")
+    return _check_text_size(text)
+
+
+def clean_pasted_text(text):
+    """Pasted plan text, checked against the same bounds."""
+    text = (text or "").strip()
+    if len(text) < 20:
+        raise PlanImportError(
+            "Paste the training plan first - a few weeks of "
+            "workouts, in whatever format your coach sent.")
+    return _check_text_size(text)
+
+
+def translate_plan_text(plan_text, start_date, api_key=None,
+                        http_client=None, today=None, validate=True):
+    """Send ONLY the plan text to OpenAI for translation into the
+    Slice A plan format. Returns (plan, import_notes).
+
+    Raises AIPlanNotConfigured without a key, AIPlanError on API
+    failure or non-JSON reply. With validate=True (default) the plan
+    must also pass strict validation or AIPlanError is raised. The
+    import route passes validate=False so it can show the parsed
+    plan alongside the validation problems at review; it validates
+    itself before anything is stored. The notes describe anything
+    that did not map cleanly and must be shown to the user."""
+    if today is None:
+        today = date.today()
+    key = api_key or os.environ.get("OPENAI_API_KEY")
+    if not key:
+        raise AIPlanNotConfigured("OPENAI_API_KEY is not set.")
+    if isinstance(start_date, date):
+        start_text = start_date.isoformat()
+    else:
+        start_text = str(start_date)
+    messages = [
+        {"role": "system", "content": IMPORT_SYSTEM_PROMPT},
+        {"role": "user", "content": (
+            f"Plan start date: {start_text}\n\n"
+            "Coach's plan to translate:\n\n" + plan_text)},
+    ]
+    body = {
+        "model": MODEL,
+        "messages": messages,
+        "max_completion_tokens": MAX_COMPLETION_TOKENS,
+    }
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    post = http_client.post if http_client is not None else httpx.post
+    try:
+        resp = post(OPENAI_API_URL, json=body, headers=headers,
+                    timeout=TIMEOUT_S)
+        resp.raise_for_status()
+        payload = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise AIPlanError(f"OpenAI request failed: {exc}") from exc
+    try:
+        text = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise AIPlanError(
+            "OpenAI returned an unexpected response.") from exc
+    text = (text or "").strip()
+    if not text:
+        raise AIPlanError("OpenAI returned an empty translation.")
+    if text.startswith("```"):
+        lines = text.splitlines()[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        plan = json.loads(text)
+    except ValueError as exc:
+        raise AIPlanError(
+            "The plan translation did not come back as structured "
+            "data. Try again, or paste a cleaner copy of the plan."
+        ) from exc
+    notes = ""
+    if isinstance(plan, dict):
+        raw_notes = plan.pop("import_notes", "")
+        if isinstance(raw_notes, str):
+            notes = raw_notes.strip()[:2000]
+    if validate:
+        plan = validate_plan(plan, today=today)
+    return plan, notes

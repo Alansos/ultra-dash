@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .plan-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; }
+  .plan-grid .wide { grid-column:1 / -1; }
+  .plan-grid input, .plan-grid select, .plan-grid textarea { width:100%; box-sizing:border-box; }
+  .plan-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin-top:1rem; align-items:center; }
+  @media (max-width:760px) { .plan-grid { grid-template-columns:1fr; } }
+</style>
+
+<h1>Import a coach plan</h1>
+{% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
+<p class="muted">Paste the plan your coach sent, or upload the file - PDF, spreadsheet (.xlsx), CSV, Word document, or text. Tsukiyo translates it into calendar workouts; you review every day before anything is saved or pushed. Anything that does not translate cleanly is flagged for you, never silently dropped.</p>
+<p class="muted">The plan text is sent to the AI translator to do the conversion. No GPS, activity, or account data goes with it.</p>
+{% if has_plan %}
+<p class="warn">You already have a plan. Confirming an imported one replaces it here; workouts already pushed stay on your COROS calendar.</p>
+{% endif %}
+
+<form action="/plan/import" method="post" enctype="multipart/form-data">
+  <div class="plan-grid">
+    <div class="wide">
+      <label>Paste the plan</label>
+      <textarea name="plan_text" rows="12" placeholder="Week 1&#10;Mon: Rest&#10;Tue: 45 min easy, Zone 2&#10;Wed: 6 x 3 min at threshold, 2 min jog between&#10;..."></textarea>
+    </div>
+    <div>
+      <label>Or upload the file</label>
+      <label class="btn" for="plan_file">Choose a plan file</label>
+      <input type="file" id="plan_file" name="plan_file" accept=".pdf,.xlsx,.csv,.tsv,.docx,.txt,.md,.text">
+      <span id="planFileName" class="muted">No file chosen</span>
+    </div>
+    <div>
+      <label>First training week starts</label>
+      <input type="date" name="start_date" value="{{ start_date }}" min="{{ today }}" max="{{ max_start }}">
+    </div>
+  </div>
+  <div class="plan-actions">
+    <button type="submit">Translate plan</button>
+    <a class="btn btn-secondary" href="/calendar">Back to calendar</a>
+  </div>
+</form>
+<script>
+  (function () {
+    var input = document.getElementById('plan_file');
+    var label = document.getElementById('planFileName');
+    if (input && label) {
+      input.addEventListener('change', function () {
+        label.textContent = input.files.length ? input.files[0].name : 'No file chosen';
+      });
+    }
+  })();
+</script>
+{% endblock %}

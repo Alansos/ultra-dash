@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .cal-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin:1rem 0; }
+  .cal-day { border:1px solid var(--border); border-radius:12px; padding:1rem; margin-bottom:.75rem; background:var(--midnight); }
+  .cal-day-head { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+  .cal-day-head strong { font-family:'Oswald', 'Inter', sans-serif; letter-spacing:.06em; text-transform:uppercase; }
+  .cal-day ul { margin:.5rem 0 0; padding-left:1.1rem; }
+  .cal-day.today { border-color:var(--accent); }
+</style>
+
+<h1>Training calendar</h1>
+{% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
+
+{% if plan %}
+<p class="muted">{{ plan.name }} - {{ plan.weeks }} weeks from {{ plan.start_date }}{% if plan.goal_race_name %} - goal: {{ plan.goal_race_name }}{% if plan.goal_race_date %} on {{ plan.goal_race_date }}{% endif %}{% endif %}</p>
+{% if plan_summary_text %}<p>{{ plan_summary_text }}</p>{% endif %}
+{% if not coros_connected %}
+<p class="warn">COROS is not connected yet. Connect it in Settings, then push the plan and every upcoming workout lands on your watch.</p>
+{% endif %}
+<div class="cal-actions">
+  <form action="/plan/push" method="post">
+    <button type="submit">Push plan to COROS</button>
+  </form>
+  <a class="btn btn-secondary" href="/plan">New AI plan</a>
+  <a class="btn btn-secondary" href="/plan/import">Import a coach plan</a>
+  <form action="/plan/delete" method="post" onsubmit="return confirm('Delete this plan from Tsukiyo? Workouts already pushed stay on your COROS calendar.');">
+    <button type="submit" class="btn-danger">Delete plan</button>
+  </form>
+</div>
+<p class="muted">Pushing sends every upcoming workout inside COROS's 90-day window. Days already on the watch are skipped, so pushing again never duplicates. Rest days need no push; strength days stay here because COROS workouts cover run, cycle, and trail only. Replacing this plan does not remove workouts already pushed to COROS.</p>
+
+{% for week in weeks_list %}
+<h2>Week {{ week.number }} <span class="muted">({{ week.label }})</span></h2>
+  {% for day in week.days %}
+  <div class="cal-day{% if day.is_today %} today{% endif %}">
+    <div class="cal-day-head">
+      <strong>{{ day.weekday }} {{ day.date }}</strong>
+      <span class="{{ day.status_class }}">{{ day.status_label }}</span>
+    </div>
+    <p>{{ day.name }} - {{ day.kind }} - {{ day.sport }}{% if day.duration_min %} - {{ day.duration_min }} min{% endif %}{% if day.distance_display %} - {{ day.distance_display }}{% endif %}</p>
+    {% if day.step_lines %}
+    <ul>
+      {% for line in day.step_lines %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+{% endfor %}
+
+{% else %}
+<div class="card">
+  <h2>No training plan yet</h2>
+  <p class="muted">Two ways in. Let the AI build a plan from your training data and goal race, or import the plan your coach already made - paste it or upload the file, check it here, and every day becomes a workout your watch walks you through.</p>
+  <div class="cal-actions">
+    <a class="btn" href="/plan">Generate an AI plan</a>
+    <a class="btn btn-secondary" href="/plan/import">Import a coach plan</a>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

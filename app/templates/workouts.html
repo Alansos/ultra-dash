@@ -3,7 +3,7 @@
 <h1>Workouts</h1>
 {% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
 <p class="muted">Structured workouts you built in Tsukiyo. Push one to COROS and your watch guides each step.</p>
-<p><a class="btn" href="/workouts/new">Build a workout</a></p>
+<p><a class="btn" href="/workouts/new">Build a workout</a> <a class="btn btn-secondary" href="/calendar">Training calendar</a></p>
 
 {% if workouts %}
   {% for workout in workouts %}

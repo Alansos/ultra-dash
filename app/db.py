@@ -813,6 +813,60 @@ def set_planned_workout_status(user_id, workout_id, status):
     return cur.rowcount > 0
 
 
+def list_plan_days(user_id, plan_id):
+    """One plan's workout rows, earliest first. Owner-scoped: another
+    user's plan id returns nothing. Steps parsed as row["steps"]."""
+    conn = get_connection()
+    rows = conn.execute(
+        """SELECT * FROM planned_workouts
+           WHERE user_id = ? AND plan_id = ?
+           ORDER BY date ASC, id ASC""",
+        (user_id, plan_id)).fetchall()
+    conn.close()
+    return [_planned_workout_row(r) for r in rows]
+
+
+def set_plan_day_coros_library(user_id, workout_id,
+                               coros_library_workout_id):
+    """Record the COROS library id for a plan day, as soon as
+    createSingleWorkout succeeds and before scheduling, so a retry
+    reuses the same library copy. Owner-scoped, plan rows only;
+    returns False for another user's day or a builder workout."""
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts
+           SET coros_library_workout_id = ?
+           WHERE id = ? AND user_id = ? AND plan_id IS NOT NULL""",
+        (coros_library_workout_id, workout_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
+def set_plan_day_scheduled(user_id, workout_id,
+                           coros_library_workout_id=None,
+                           coros_scheduled_id=None):
+    """Mark a plan day scheduled on COROS. The plan date never moves:
+    a plan day pushes on its own date or not at all. Owner-scoped,
+    plan rows only; returns False for another user's day."""
+    ledger_id = coros_scheduled_id or coros_library_workout_id
+    conn = get_connection()
+    cur = conn.execute(
+        """UPDATE planned_workouts
+           SET coros_workout_id = ?,
+               coros_library_workout_id = COALESCE(?, coros_library_workout_id),
+               coros_scheduled_id = ?, coros_scheduled = 1,
+               coros_pushed_at = ?
+           WHERE id = ? AND user_id = ? AND plan_id IS NOT NULL""",
+        (ledger_id, coros_library_workout_id, coros_scheduled_id,
+         datetime.now(timezone.utc).isoformat(), workout_id, user_id),
+    )
+    conn.commit()
+    conn.close()
+    return cur.rowcount > 0
+
+
 def create_saved_workout(user_id, name, description, sport, kind,
                          workout_date, duration_min, distance_km, steps):
     """Save one standalone builder workout (plan_id NULL).

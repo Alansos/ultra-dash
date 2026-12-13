@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .cal-day { border:1px solid var(--border); border-radius:12px; padding:1rem; margin-bottom:.75rem; background:var(--midnight); }
+  .cal-day-head { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+  .cal-day-head strong { font-family:'Oswald', 'Inter', sans-serif; letter-spacing:.06em; text-transform:uppercase; }
+  .cal-day ul { margin:.5rem 0 0; padding-left:1.1rem; }
+  .plan-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin:1rem 0; align-items:center; }
+  .review-name input { width:100%; box-sizing:border-box; }
+</style>
+
+<h1>Review your plan</h1>
+<p class="muted">{{ source_label }} Nothing is saved yet. Check every day, untick anything you do not want, then confirm. Pushing to COROS is a separate step on the calendar.</p>
+{% if plan_summary_text %}<p>{{ plan_summary_text }}</p>{% endif %}
+{% if import_notes %}
+<div class="card">
+  <h2>Check these before confirming</h2>
+  <p class="warn">{{ import_notes }}</p>
+</div>
+{% endif %}
+{% if validation_errors %}
+<div class="card">
+  <h2>This plan did not pass validation</h2>
+  <p class="flag">{{ validation_errors }}</p>
+  <p class="muted">Nothing was saved. Fix the source plan or try again - Tsukiyo will not guess its way past a plan that does not check out.</p>
+  <div class="plan-actions">
+    <a class="btn" href="{{ retry_url }}">Try again</a>
+    <a class="btn btn-secondary" href="/calendar">Back to calendar</a>
+  </div>
+</div>
+{% endif %}
+
+<form action="/plan/confirm" method="post">
+  <input type="hidden" name="plan_json" value="{{ plan_json }}">
+  <input type="hidden" name="source" value="{{ source }}">
+  <input type="hidden" name="goal_race_name" value="{{ goal_race_name }}">
+  <input type="hidden" name="goal_race_date" value="{{ goal_race_date }}">
+  <input type="hidden" name="goal_distance_km" value="{{ goal_distance_km }}">
+  <div class="review-name">
+    <label>Plan name</label>
+    <input type="text" name="plan_name" value="{{ plan.name }}" maxlength="100">
+  </div>
+
+  {% for week in weeks_list %}
+  <h2>Week {{ week.number }} <span class="muted">({{ week.label }})</span></h2>
+    {% for day in week.days %}
+    <div class="cal-day">
+      <div class="cal-day-head">
+        <strong>{{ day.weekday }} {{ day.date }}</strong>
+        <label><input type="checkbox" name="include_day" value="{{ day.date }}" checked> Include</label>
+      </div>
+      <p>{{ day.name }} - {{ day.kind }} - {{ day.sport }}{% if day.duration_min %} - {{ day.duration_min }} min{% endif %}{% if day.distance_display %} - {{ day.distance_display }}{% endif %}</p>
+      {% if day.kind == 'strength' %}<p class="muted">Strength days stay on the Tsukiyo calendar; COROS workouts cover run, cycle, and trail only.</p>{% endif %}
+      {% if day.step_lines %}
+      <ul>
+        {% for line in day.step_lines %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% endfor %}
+
+  {% if not validation_errors %}
+  <div class="plan-actions">
+    <button type="submit">Confirm plan</button>
+    <a class="btn btn-secondary" href="/calendar">Discard</a>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

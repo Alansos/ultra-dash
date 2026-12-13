@@ -209,6 +209,224 @@ def push_saved_workout_to_coros(user_id, workout_id, chosen_date,
             today=today)
 
 
+# ---------------------------------------------------------------------------
+# Plan push (Slice C): every upcoming day of the active plan
+# ---------------------------------------------------------------------------
+
+PLAN_PUSH_WINDOW_DAYS = 90
+
+
+def normalize_plan_steps(day):
+    """Plan steps made pushable, plus plain notes about any change.
+
+    COROS trail-running workouts cannot use a time target (distance,
+    climb, or open-ended only), but AI and coach plans often write
+    trail steps as durations. A duration-only trail step becomes
+    open-ended on the watch - the athlete laps it when the planned
+    time is up - and the change is reported, never silent. Steps
+    that already carry a distance are left alone: the course builder
+    prefers distance for trail. Other sports pass through unchanged.
+    Returns (steps, notes)."""
+    steps = [dict(step) for step in day.get("steps") or []
+             if isinstance(step, dict)]
+    notes = []
+    if (day.get("sport") or "run") != "trail":
+        return steps, notes
+    for step in steps:
+        duration = step.get("duration_min")
+        if duration is None and step.get("duration_s") is not None:
+            duration = round(step["duration_s"] / 60)
+        has_distance = (step.get("distance_km") is not None
+                        or step.get("distance_m") is not None
+                        or step.get("climb_m") is not None
+                        or step.get("free"))
+        if duration is not None and not has_distance:
+            step.pop("duration_min", None)
+            step.pop("duration_s", None)
+            step["free"] = True
+            notes.append(
+                f"The {step.get('type', 'training')} step was planned "
+                f"as {duration} min; COROS trail steps cannot use "
+                "time, so it is open-ended on the watch - press lap "
+                "when the time is up.")
+    return steps, notes
+
+
+def _plan_day_description(plan_name, day, notes):
+    kind = (day.get("kind") or "training").replace("_", " ")
+    parts = [f"{kind.capitalize()} day from {plan_name}."]
+    parts.extend(notes)
+    return " ".join(parts)[:1000]
+
+
+def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
+                        today=None):
+    """Push the active plan's upcoming days to the COROS schedule.
+
+    One workout per day through the same library+schedule flow as
+    the builder push, so the duplicate guard holds per day: a day
+    already scheduled is skipped, and re-pushing a plan only sends
+    the days not yet on the watch. Only days inside COROS's window
+    (today through today+90) are pushed; rest days need no push and
+    strength days stay on the Tsukiyo calendar (COROS write tools
+    are run/cycle/trail only). Every skip and failure is reported
+    per day in the returned summary; one bad day never blocks the
+    rest, and a retry pushes only what is still missing.
+
+    Raises CorosNotConnected when there are days to push but no
+    COROS connection, CorosSyncError when there is no plan."""
+    if today is None:
+        today = date.today()
+    plan = db.get_training_plan(user_id)
+    if plan is None:
+        raise CorosSyncError(
+            "No training plan yet. Generate or import a plan first, "
+            "then push it to COROS.")
+    days = db.list_plan_days(user_id, plan["id"])
+    summary = {"pushed": [], "already": [], "rest": [],
+               "strength": [], "outside_window": [], "failed": [],
+               "normalized": []}
+    pending = []
+    window_end = today + timedelta(days=PLAN_PUSH_WINDOW_DAYS)
+    for day in days:
+        entry = {"date": day["date"], "name": day.get("name") or ""}
+        if day.get("kind") == "rest":
+            summary["rest"].append(entry)
+            continue
+        if day.get("kind") == "strength":
+            summary["strength"].append(entry)
+            continue
+        try:
+            day_date = date.fromisoformat(day["date"])
+        except (TypeError, ValueError):
+            summary["failed"].append(
+                dict(entry, error="This day has an unreadable date."))
+            continue
+        if day.get("coros_scheduled"):
+            summary["already"].append(entry)
+            continue
+        if day_date < today or day_date > window_end:
+            summary["outside_window"].append(entry)
+            continue
+        pending.append((day, day_date, entry))
+    if not pending:
+        return summary
+    connection = db.get_coros_connection(user_id)
+    if connection is None:
+        raise CorosNotConnected(
+            "Connect your COROS account first, then push the plan. "
+            f"{len(pending)} workout(s) are ready to push.")
+    access_token = _ensure_access_token(connection,
+                                        http_client=http_client)
+    if client_factory is None:
+        def client_factory(token, _http_client=http_client):
+            return CorosMcpClient(token, http_client=_http_client)
+    client = client_factory(access_token)
+    try:
+        try:
+            client.initialize()
+        except CorosMcpError as exc:
+            raise CorosSyncError(
+                f"Could not reach COROS to push the plan: {exc} "
+                "Nothing was pushed; try again.") from exc
+        for day, day_date, entry in pending:
+            try:
+                steps, notes = normalize_plan_steps(day)
+                course = build_course(
+                    day.get("name"),
+                    _plan_day_description(
+                        plan.get("name") or "your plan", day, notes),
+                    day.get("sport"), steps)
+                library_id = day.get("coros_library_workout_id")
+                if not library_id:
+                    created = client.create_single_workout(course)
+                    library_id = created.get("workout_id")
+                    if not library_id:
+                        raise CorosSyncError(
+                            "COROS saved the workout to your library "
+                            "but did not return a workout id, so it "
+                            "cannot be scheduled safely. Check your "
+                            "COROS library before retrying - a copy "
+                            "may already be there.")
+                    db.set_plan_day_coros_library(
+                        user_id, day["id"], library_id)
+                scheduled = client.schedule_workout(
+                    library_id, day_date, today=today)
+            except (CorosMcpError, CorosSyncError,
+                    WorkoutCourseError) as exc:
+                summary["failed"].append(dict(entry, error=str(exc)))
+                continue
+            db.set_plan_day_scheduled(
+                user_id, day["id"],
+                coros_library_workout_id=library_id,
+                coros_scheduled_id=scheduled.get("id_in_plan"))
+            summary["pushed"].append(entry)
+            if notes:
+                summary["normalized"].append(
+                    dict(entry, notes=notes))
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+    if summary["pushed"]:
+        db.log_event(user_id, "coros_plan_push")
+    return summary
+
+
+def push_plan_to_coros(user_id, client_factory=None, http_client=None,
+                       today=None):
+    """Push the active plan to COROS (see _push_plan_to_coros).
+
+    Serialized with the same lock as single-workout pushes so two
+    clicks cannot race past the per-day ledger checks."""
+    with _PUSH_LOCK:
+        return _push_plan_to_coros(
+            user_id, client_factory=client_factory,
+            http_client=http_client, today=today)
+
+
+def plan_push_summary_text(summary):
+    """A plan push result as one plain message for the calendar."""
+    parts = []
+    pushed = len(summary.get("pushed") or [])
+    if pushed:
+        parts.append(
+            f"Pushed {pushed} workout(s) to your COROS schedule.")
+    already = len(summary.get("already") or [])
+    if already:
+        parts.append(
+            f"{already} day(s) were already on the watch and were "
+            "not pushed again.")
+    outside = summary.get("outside_window") or []
+    if outside:
+        parts.append(
+            f"{len(outside)} day(s) are outside COROS's 90-day "
+            "window (or already past) and will push when they come "
+            "into range - push again closer to those dates.")
+    strength = len(summary.get("strength") or [])
+    if strength:
+        parts.append(
+            f"{strength} strength day(s) stay on the Tsukiyo "
+            "calendar; COROS workouts cover run, cycle, and trail "
+            "only.")
+    failed = summary.get("failed") or []
+    if failed:
+        first = failed[0]
+        parts.append(
+            f"{len(failed)} day(s) failed, starting with "
+            f"{first['date']} ({first['name']}): {first['error']} "
+            "Push again to retry just the missing days.")
+    normalized = summary.get("normalized") or []
+    if normalized:
+        parts.append(
+            f"{len(normalized)} trail day(s) had time-based steps "
+            "made open-ended for COROS; the planned minutes are in "
+            "the workout description on the watch.")
+    if not parts:
+        return "Nothing to push: every plan day is already handled."
+    return " ".join(parts)
+
+
 def _is_fit_limit_error(exc):
     """True when a COROS error looks like the daily FIT-download cap.
     COROS publishes no error code for it, so this matches the error

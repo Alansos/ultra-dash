@@ -283,6 +283,7 @@
     <a class="nav-item{% if request.url.path == '/' %} active{% endif %}" href="/"><span class="dot"></span>Dashboard</a>
     <a class="nav-item{% if request.url.path.startswith('/activities') %} active{% endif %}" href="/activities"><span class="dot"></span>Activities</a>
     <a class="nav-item{% if request.url.path.startswith('/workouts') %} active{% endif %}" href="/workouts"><span class="dot"></span>Workouts</a>
+    <a class="nav-item{% if request.url.path == '/calendar' or request.url.path.startswith('/plan') %} active{% endif %}" href="/calendar"><span class="dot"></span>Calendar</a>
     <a class="nav-item{% if request.url.path == '/race-plan' %} active{% endif %}" href="/race-plan"><span class="dot"></span>Race Plan</a>
     <div class="nav-label">Account</div>
     {% if user.username %}

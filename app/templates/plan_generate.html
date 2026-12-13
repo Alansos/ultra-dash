@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .plan-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; }
+  .plan-grid .wide { grid-column:1 / -1; }
+  .plan-grid input, .plan-grid select, .plan-grid textarea { width:100%; box-sizing:border-box; }
+  .plan-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin-top:1rem; }
+  @media (max-width:760px) { .plan-grid { grid-template-columns:1fr; } }
+</style>
+
+<h1>AI training plan</h1>
+{% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
+<p class="muted">The AI builds a plan from your summarized training numbers - threshold pace, fitness, recent volume - and your goal race. No GPS or raw activity data leaves Tsukiyo. You review the whole plan on the calendar before anything is saved or pushed.</p>
+{% if has_plan %}
+<p class="warn">You already have a plan. Confirming a new one replaces it here; workouts already pushed stay on your COROS calendar.</p>
+{% endif %}
+
+<form action="/plan/generate" method="post">
+  <div class="plan-grid">
+    <div>
+      <label>Goal race</label>
+      <input type="text" name="goal_race_name" value="{{ values.goal_race_name }}" placeholder="Frozen Gnome 50K">
+    </div>
+    <div>
+      <label>Race date</label>
+      <input type="date" name="goal_race_date" value="{{ values.goal_race_date }}">
+    </div>
+    <div>
+      <label>Race distance ({{ unit_label }})</label>
+      <input type="number" name="goal_distance" value="{{ values.goal_distance }}" min="0" step="any" inputmode="decimal">
+    </div>
+    <div>
+      <label>Plan start date</label>
+      <input type="date" name="start_date" value="{{ values.start_date }}" min="{{ today }}" max="{{ max_start }}">
+    </div>
+    <div>
+      <label>Weeks (4-16, blank = until race day)</label>
+      <input type="number" name="weeks" value="{{ values.weeks }}" min="4" max="16" step="1" inputmode="numeric">
+    </div>
+    <div>
+      <label>Training days per week</label>
+      <input type="number" name="days_per_week" value="{{ values.days_per_week }}" min="3" max="7" step="1" inputmode="numeric">
+    </div>
+    <div>
+      <label>Minutes per session</label>
+      <input type="number" name="minutes_per_session" value="{{ values.minutes_per_session }}" min="30" max="180" step="5" inputmode="numeric">
+    </div>
+    <div>
+      <label>Experience</label>
+      <select name="experience">
+        <option value="first_ultra"{% if values.experience == 'first_ultra' %} selected{% endif %}>Training for my first ultra</option>
+        <option value="finished_50k"{% if values.experience == 'finished_50k' %} selected{% endif %}>Finished a 50K</option>
+        <option value="finished_100k"{% if values.experience == 'finished_100k' %} selected{% endif %}>Finished 100K or longer</option>
+      </select>
+    </div>
+  </div>
+  <div class="plan-actions">
+    <button type="submit">Generate plan</button>
+    <a class="btn btn-secondary" href="/calendar">Back to calendar</a>
+  </div>
+</form>
+<p class="muted">Have a coach already? <a href="/plan/import">Import their plan instead</a> - paste it or upload the file.</p>
+{% endblock %}
