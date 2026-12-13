@@ -393,7 +393,10 @@ def validate_plan(plan, today=None):
     if seen and _is_int(weeks) and start is not None:
         last = seen[-1]
         if last < start + timedelta(days=(weeks - 1) * 7):
-            errors.append("the plan does not reach its final week")
+            errors.append(
+                f"the plan is labeled {weeks} weeks but its "
+                f"workouts end on {last.isoformat()}, before the "
+                "final week")
     if not errors:
         _check_weekly_ramp(days, errors)
     if errors:

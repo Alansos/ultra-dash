@@ -29,8 +29,9 @@ from xml.etree import ElementTree
 
 import httpx
 
-from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MODEL,
-                         OPENAI_API_URL, validate_plan)
+from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MAX_WEEKS,
+                         MIN_WEEKS, MODEL, OPENAI_API_URL,
+                         validate_plan)
 
 # Bounds. A coach plan is a few pages or a few hundred spreadsheet
 # rows; anything past these caps is not a training plan.
@@ -75,13 +76,18 @@ IMPORT_SYSTEM_PROMPT = (
     "kilometres: convert miles to kilometres (1 mile = 1.609 km). "
     "Trail-running steps must use distance, not duration, when the "
     "source gives a distance; when the source gives only a duration "
-    "for a trail step, keep the duration. Weeks must be 4-16: if the "
-    "source plan is longer than 16 weeks, include the first 16 weeks "
-    "and say so in import_notes; if it is shorter than 4 weeks, set "
-    "weeks to 4, keep the real days in the first weeks, and say so "
-    "in import_notes. Anything unclear, ambiguous, or left out MUST "
-    "be described in import_notes so the athlete can check it. "
-    "Do not give medical advice."
+    "for a trail step, keep the duration. Weeks must equal the "
+    "number of 7-day blocks from start_date through the last day "
+    "you emit, inclusive: floor((last_date - start_date) / 7) + 1. "
+    "A partial final week still counts as a week; do not use a "
+    "different count of calendar weeks touched in the source. "
+    "Weeks must be 4-16: if the source plan is longer than 16 "
+    "weeks, include the first 16 weeks and say so in import_notes; "
+    "if it is shorter than 4 weeks, set weeks to 4, keep the real "
+    "days in the first weeks, and say so in import_notes. Anything "
+    "unclear, ambiguous, or left out MUST be described in "
+    "import_notes so the athlete can check it. Do not give medical "
+    "advice."
 )
 
 
@@ -341,6 +347,47 @@ def clean_pasted_text(text):
     return _check_text_size(text)
 
 
+def _normalize_import_weeks(plan, notes):
+    """Reconcile a one-week label mismatch from the translator.
+
+    Real coach plans often end mid-week, and a translator can label
+    that span with the source document's calendar-week count while
+    emitting one fewer 7-day block of workouts. Validation already
+    accepts a partial final week, so the safe import-only fix is to
+    set weeks to the span the emitted days actually cover and flag
+    it for review. Only a one-week mismatch is normalized: a plan
+    whose workouts stop two or more weeks early is still rejected
+    as truncated, and AI-generated plans never pass through here.
+    """
+    if not isinstance(plan, dict):
+        return notes
+    weeks = plan.get("weeks")
+    days = plan.get("days")
+    if type(weeks) is not int or not isinstance(days, list) \
+            or not days:
+        return notes
+    try:
+        start = date.fromisoformat(plan.get("start_date") or "")
+        dates = [date.fromisoformat(day.get("date") or "")
+                 for day in days if isinstance(day, dict)]
+    except ValueError:
+        return notes
+    if len(dates) != len(days) or min(dates) < start:
+        return notes
+    actual_weeks = (max(dates) - start).days // 7 + 1
+    if actual_weeks == weeks \
+            or not MIN_WEEKS <= actual_weeks <= MAX_WEEKS \
+            or abs(actual_weeks - weeks) != 1:
+        return notes
+    plan["weeks"] = actual_weeks
+    note = (
+        f"Plan length was set to {actual_weeks} weeks to match the "
+        f"{actual_weeks} weeks of workouts in the translated plan "
+        f"(the translator labeled it {weeks} weeks). Check the "
+        "final week before confirming.")
+    return f"{note} {notes}".strip()[:2000]
+
+
 def translate_plan_text(plan_text, start_date, api_key=None,
                         http_client=None, today=None, validate=True):
     """Send ONLY the plan text to OpenAI for translation into the
@@ -410,6 +457,7 @@ def translate_plan_text(plan_text, start_date, api_key=None,
         raw_notes = plan.pop("import_notes", "")
         if isinstance(raw_notes, str):
             notes = raw_notes.strip()[:2000]
+    notes = _normalize_import_weeks(plan, notes)
     if validate:
         plan = validate_plan(plan, today=today)
     return plan, notes

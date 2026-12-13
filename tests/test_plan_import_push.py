@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 import app.db as db
 import app.main as main
-from app.ai_plan import AIPlanError
+from app.ai_plan import AIPlanError, validate_plan
 from app.auth import get_user_by_email
 from app.coros_mcp import CorosMcpClient, CorosMcpError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
@@ -208,6 +208,73 @@ def test_translate_invalid_plan_raises():
     with pytest.raises(AIPlanError, match="failed validation"):
         translate_plan_text(
             "some coach plan text here", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client([], reply))
+
+
+def _span_plan(weeks, last_offset):
+    start = _next_monday()
+    days = []
+    for offset in range(0, last_offset + 1, 7):
+        for delta in (0, 2, 5):
+            if offset + delta > last_offset:
+                continue
+            days.append({
+                "date": (start + timedelta(
+                    days=offset + delta)).isoformat(),
+                "name": "Easy run", "kind": "easy", "sport": "run",
+                "duration_min": 45, "distance_km": 8.0,
+                "steps": [{"type": "run", "duration_min": 45,
+                           "distance_km": 8.0, "target": None,
+                           "repeats": None}]})
+    return {"name": "Coach build", "weeks": weeks,
+            "start_date": start.isoformat(), "days": days}
+
+
+def test_translate_partial_final_week_imports():
+    # A 9-week coach plan ending mid-week is valid as labeled.
+    reply = dict(_span_plan(9, 57), import_notes="")
+    out, notes = translate_plan_text(
+        "nine week coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 9
+    assert notes == ""
+
+
+def test_translate_one_week_label_mismatch_normalized_with_note():
+    # The live Dec 12 failure: labeled 9 weeks, workouts cover 8.
+    reply = dict(_span_plan(9, 55),
+                 import_notes="Source plan is 9 weeks.")
+    # Strict validation alone still rejects it: normalization is an
+    # import-only reconciliation, AI plans keep the strict rule.
+    with pytest.raises(AIPlanError, match="labeled 9 weeks"):
+        validate_plan(reply)
+    out, notes = translate_plan_text(
+        "nine week coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 8
+    assert "set to 8 weeks" in notes
+    assert "labeled it 9 weeks" in notes
+    assert "Source plan is 9 weeks." in notes
+    assert validate_plan(out) is out
+
+
+def test_translate_label_shorter_than_span_normalized():
+    reply = dict(_span_plan(8, 57), import_notes="")
+    out, notes = translate_plan_text(
+        "coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 9
+    assert "set to 9 weeks" in notes
+    assert validate_plan(out) is out
+
+
+def test_translate_truncated_plan_still_rejected():
+    # Workouts stop two weeks early: not a labeling mismatch.
+    reply = dict(_span_plan(9, 48), import_notes="")
+    with pytest.raises(AIPlanError, match="before the final week"):
+        translate_plan_text(
+            "truncated coach plan", _next_monday(),
             api_key="test-key",
             http_client=_openai_client([], reply))
 
