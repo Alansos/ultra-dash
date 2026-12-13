@@ -545,3 +545,207 @@ def test_normalize_plan_steps_only_trail_duration():
     steps, notes = normalize_plan_steps(run_day)
     assert steps[0]["duration_min"] == 30
     assert notes == []
+
+
+# ---------------------------------------------------------------------------
+# Short coach plans: coaches who send one week at a time (Dec 12)
+# ---------------------------------------------------------------------------
+
+def test_translate_short_plans_pass_1_to_3_weeks():
+    for weeks, last_offset in ((1, 5), (2, 12), (3, 19)):
+        reply = dict(_span_plan(weeks, last_offset), import_notes="")
+        calls = []
+        out, notes = translate_plan_text(
+            "short coach plan, one week at a time", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client(calls, reply))
+        assert out["weeks"] == weeks
+        assert notes == ""
+        system_prompt = calls[0]["messages"][0]["content"]
+        assert "<1-16>" in system_prompt
+        assert "one week at a time" in system_prompt
+        assert "Never pad a short plan to 4" in system_prompt
+        assert "set weeks to 4" not in system_prompt
+
+
+def test_translate_17_week_plan_rejected_with_guidance():
+    reply = dict(_span_plan(17, 117), import_notes="")
+    with pytest.raises(AIPlanError, match="1-16"):
+        translate_plan_text(
+            "seventeen week coach plan", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client([], reply))
+    try:
+        translate_plan_text(
+            "seventeen week coach plan", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client([], reply))
+    except AIPlanError as exc:
+        assert "import the first 16 weeks" in str(exc)
+
+
+def test_ai_generated_floor_unchanged_short_plan_rejected():
+    # The 4-week floor is for AI-generated blocks and must not move:
+    # strict default validation still rejects a 2-week plan, while
+    # the import floor accepts the same plan.
+    plan = _span_plan(2, 12)
+    with pytest.raises(AIPlanError, match="4-16"):
+        validate_plan(plan)
+    assert validate_plan(plan, min_weeks=1) is plan
+
+
+def test_confirm_short_plan_import_door_only(client):
+    user = _register(client)
+    plan = _span_plan(2, 12)
+    data = {
+        "plan_json": json.dumps(plan),
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]],
+    }
+    resp = client.post("/plan/confirm",
+                       data=dict(data, source="ai"),
+                       follow_redirects=False)
+    assert resp.status_code == 200
+    assert "did not pass validation" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+    resp = client.post("/plan/confirm",
+                       data=dict(data, source="import"),
+                       follow_redirects=False)
+    assert resp.status_code == 303
+    assert db.get_training_plan(user["id"])["weeks"] == 2
+
+
+def test_translate_short_plan_ramp_guard_intact():
+    # A 3-week import still cannot jump a week by over 30%.
+    reply = dict(_span_plan(3, 19), import_notes="")
+    start = _next_monday()
+    for day in reply["days"]:
+        offset = (date.fromisoformat(day["date"]) - start).days
+        km = 10.0 if offset >= 14 else 5.0
+        day["distance_km"] = km
+        day["steps"][0]["distance_km"] = km
+    with pytest.raises(AIPlanError, match="over 30%"):
+        translate_plan_text(
+            "three week coach plan", _next_monday(),
+            api_key="test-key",
+            http_client=_openai_client([], reply))
+
+
+def test_translate_short_label_mismatch_normalized_with_note():
+    # Labeled 2 weeks, workouts cover 1: reconciled down with a note.
+    reply = dict(_span_plan(2, 5), import_notes="")
+    out, notes = translate_plan_text(
+        "one week coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 1
+    assert "set to 1 week" in notes
+    assert "labeled it 2 weeks" in notes
+    # Labeled 1 week, workouts cover 2: reconciled up with a note.
+    reply = dict(_span_plan(1, 12), import_notes="")
+    out, notes = translate_plan_text(
+        "two week coach plan", _next_monday(), api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 2
+    assert "set to 2 weeks" in notes
+    assert "labeled it 1 week" in notes
+
+
+def _one_week_plan(name, start):
+    def day(offset, day_name, kind, km, minutes):
+        steps = [] if kind == "rest" else [{
+            "type": "run", "duration_min": minutes,
+            "distance_km": km, "target": None, "repeats": None}]
+        return {"date": (start + timedelta(days=offset)).isoformat(),
+                "name": day_name, "kind": kind, "sport": "run",
+                "duration_min": minutes, "distance_km": km,
+                "steps": steps}
+
+    return {"name": name, "weeks": 1,
+            "start_date": start.isoformat(),
+            "days": [day(0, "Easy run", "easy", 8.0, 45),
+                     day(1, "Rest", "rest", None, None),
+                     day(2, "Strength", "strength", None, 40),
+                     day(4, "Long run", "long", 16.0, 90)]}
+
+
+def test_one_week_import_review_confirm_calendar_push(client,
+                                                      monkeypatch):
+    user = _register(client)
+    plan = _one_week_plan("This week from coach", date.today())
+    monkeypatch.setattr(
+        main, "translate_plan_text",
+        lambda text, start, validate=False: (plan, ""))
+    resp = client.post("/plan/import", data={
+        "plan_text": "Mon easy, Tue rest, Wed strength, Fri long",
+        "start_date": date.today().isoformat()})
+    assert resp.status_code == 200
+    assert "Review your plan" in resp.text
+    assert "did not pass validation" not in resp.text
+    assert "Confirm plan" in resp.text
+    assert "1 week," in resp.text
+    assert "peak week 24.0" in resp.text
+    assert "longest run 16.0" in resp.text
+    assert db.get_training_plan(user["id"]) is None
+
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(plan), "source": "import",
+        "plan_name": plan["name"],
+        "include_day": [d["date"] for d in plan["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 303
+    saved = db.get_training_plan(user["id"])
+    assert saved["weeks"] == 1
+    assert len(db.list_plan_days(user["id"], saved["id"])) == 4
+
+    resp = client.get("/calendar")
+    assert "This week from coach" in resp.text
+    assert "1 week from" in resp.text
+    assert "Week 1" in resp.text
+    assert "Week 2" not in resp.text
+    assert "Rest day" in resp.text
+    assert "Strength - Tsukiyo calendar only" in resp.text
+
+    _save_connection(user["id"])
+    fake = _FakeCoros()
+    summary = push_plan_to_coros(
+        user["id"], client_factory=lambda token: fake)
+    assert [d["name"] for d in summary["pushed"]] == [
+        "Easy run", "Long run"]
+    assert len(summary["rest"]) == 1
+    assert len(summary["strength"]) == 1
+    assert summary["failed"] == []
+
+    # Week-by-week flow: next week's import replaces this one, and
+    # the import page warns pushed workouts stay on COROS.
+    resp = client.get("/plan/import")
+    assert "One week at a time is fine" in resp.text
+    assert "already pushed stay on your COROS calendar" in resp.text
+    next_week = _one_week_plan(
+        "Next week from coach", date.today() + timedelta(days=7))
+    resp = client.post("/plan/confirm", data={
+        "plan_json": json.dumps(next_week), "source": "import",
+        "plan_name": next_week["name"],
+        "include_day": [d["date"] for d in next_week["days"]]},
+        follow_redirects=False)
+    assert resp.status_code == 303
+    saved = db.get_training_plan(user["id"])
+    assert saved["name"] == "Next week from coach"
+    assert saved["weeks"] == 1
+    assert len(db.list_plan_days(user["id"], saved["id"])) == 4
+
+
+def test_one_week_plan_starting_midweek_no_false_ramp():
+    # Regression: ramp/peak grouping used ISO calendar weeks, so a
+    # one-week plan starting Saturday split across two calendar
+    # weeks and falsely tripped the 30% ramp guard (8 km then
+    # 16 km). Plan weeks count from start_date; one week has no
+    # prior week and cannot ramp.
+    today = date.today()
+    saturday = today + timedelta(days=(5 - today.weekday()) % 7)
+    plan = _one_week_plan("Saturday start week", saturday)
+    reply = dict(plan, import_notes="")
+    out, notes = translate_plan_text(
+        "one week coach plan", saturday, api_key="test-key",
+        http_client=_openai_client([], reply))
+    assert out["weeks"] == 1
+    assert notes == ""

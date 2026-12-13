@@ -6,8 +6,10 @@ from the Dec 11 security audit: every parser here has a size, page,
 row, and output cap, and oversized input is rejected with a plain
 message instead of being read into memory whole), then sends ONLY
 that plan text to OpenAI to translate into the Slice A plan format.
-The reply goes through the same strict ai_plan.validate_plan as an
-AI-generated plan before anything is shown for review or stored.
+The reply goes through ai_plan.validate_plan with the import floor
+(1-16 weeks: many coaches send one week at a time) before anything
+is shown for review or stored. AI-generated plans keep their
+4-week floor; every other validation rule is shared.
 
 Privacy: the imported plan text itself goes to OpenAI - that is the
 user's own plan content and translation is impossible without it. No
@@ -30,7 +32,7 @@ from xml.etree import ElementTree
 import httpx
 
 from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MAX_WEEKS,
-                         MIN_WEEKS, MODEL, OPENAI_API_URL,
+                         MIN_IMPORT_WEEKS, MODEL, OPENAI_API_URL,
                          validate_plan)
 
 # Bounds. A coach plan is a few pages or a few hundred spreadsheet
@@ -55,7 +57,7 @@ IMPORT_SYSTEM_PROMPT = (
     "invent workouts, do not drop workouts, and do not change the "
     "training. Reply with ONLY one JSON object, no other text, no "
     "markdown, in exactly this shape: "
-    "{\"name\": \"plan name\", \"weeks\": <4-16>, "
+    "{\"name\": \"plan name\", \"weeks\": <1-16>, "
     "\"start_date\": \"YYYY-MM-DD\", \"import_notes\": \"anything that "
     "did not map cleanly, or an empty string\", "
     "\"days\": [{\"date\": \"YYYY-MM-DD\", "
@@ -81,10 +83,13 @@ IMPORT_SYSTEM_PROMPT = (
     "you emit, inclusive: floor((last_date - start_date) / 7) + 1. "
     "A partial final week still counts as a week; do not use a "
     "different count of calendar weeks touched in the source. "
-    "Weeks must be 4-16: if the source plan is longer than 16 "
-    "weeks, include the first 16 weeks and say so in import_notes; "
-    "if it is shorter than 4 weeks, set weeks to 4, keep the real "
-    "days in the first weeks, and say so in import_notes. Anything "
+    "Weeks must be 1-16. A short plan is valid exactly as sent: "
+    "many coaches send one week at a time, so a 1-, 2-, or 3-week "
+    "source stays 1, 2, or 3 weeks. Never pad a short plan to 4 "
+    "weeks and never invent extra weeks or workouts to lengthen "
+    "it. If the source plan is longer than 16 weeks, include the "
+    "first 16 weeks and say so in import_notes; the rest can be "
+    "imported later as a new plan. Anything "
     "unclear, ambiguous, or left out MUST be described in "
     "import_notes so the athlete can check it. Do not give medical "
     "advice."
@@ -342,8 +347,8 @@ def clean_pasted_text(text):
     text = (text or "").strip()
     if len(text) < 20:
         raise PlanImportError(
-            "Paste the training plan first - a few weeks of "
-            "workouts, in whatever format your coach sent.")
+            "Paste the training plan first - the workouts your "
+            "coach sent, in whatever format, even just one week.")
     return _check_text_size(text)
 
 
@@ -376,15 +381,17 @@ def _normalize_import_weeks(plan, notes):
         return notes
     actual_weeks = (max(dates) - start).days // 7 + 1
     if actual_weeks == weeks \
-            or not MIN_WEEKS <= actual_weeks <= MAX_WEEKS \
+            or not MIN_IMPORT_WEEKS <= actual_weeks <= MAX_WEEKS \
             or abs(actual_weeks - weeks) != 1:
         return notes
     plan["weeks"] = actual_weeks
+    actual_word = "week" if actual_weeks == 1 else "weeks"
+    labeled_word = "week" if weeks == 1 else "weeks"
     note = (
-        f"Plan length was set to {actual_weeks} weeks to match the "
-        f"{actual_weeks} weeks of workouts in the translated plan "
-        f"(the translator labeled it {weeks} weeks). Check the "
-        "final week before confirming.")
+        f"Plan length was set to {actual_weeks} {actual_word} to "
+        f"match the {actual_weeks} {actual_word} of workouts in "
+        f"the translated plan (the translator labeled it {weeks} "
+        f"{labeled_word}). Check the final week before confirming.")
     return f"{note} {notes}".strip()[:2000]
 
 
@@ -459,5 +466,6 @@ def translate_plan_text(plan_text, start_date, api_key=None,
             notes = raw_notes.strip()[:2000]
     notes = _normalize_import_weeks(plan, notes)
     if validate:
-        plan = validate_plan(plan, today=today)
+        plan = validate_plan(plan, today=today,
+                             min_weeks=MIN_IMPORT_WEEKS)
     return plan, notes

@@ -42,6 +42,11 @@ STEP_TYPES = ("warmup", "run", "recovery", "cooldown", "interval",
               "rest")
 EXPERIENCE_LEVELS = ("first_ultra", "finished_50k", "finished_100k")
 MIN_WEEKS = 4
+# Coach-plan import floor: many coaches send one week at a time, so
+# an imported plan may be 1-16 weeks. The 4-week floor above stays
+# for AI-generated plans, which are training blocks, not weekly
+# coach assignments.
+MIN_IMPORT_WEEKS = 1
 MAX_WEEKS = 16
 MAX_PUSH_START_DAYS = 14
 MAX_WEEKLY_RAMP = 1.3
@@ -287,11 +292,16 @@ def _strip_fences(text):
     return stripped
 
 
-def validate_plan(plan, today=None):
+def validate_plan(plan, today=None, min_weeks=MIN_WEEKS):
     """Check a plan dict against the strict schema. Returns the plan
     unchanged when it passes. Raises AIPlanError listing every problem
     when it does not. Never let model output past this check reach
-    the database or the calendar."""
+    the database or the calendar.
+
+    min_weeks defaults to the AI-generated floor (4). Coach-plan
+    import passes MIN_IMPORT_WEEKS (1): a coach sending one week at
+    a time is a real plan, and every other rule (ramp guard, final
+    week, start window, 16-week cap) still applies unchanged."""
     if today is None:
         today = date.today()
     errors = []
@@ -301,8 +311,14 @@ def validate_plan(plan, today=None):
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         errors.append("name must be a short non-empty string")
     weeks = plan.get("weeks")
-    if not _is_int(weeks) or not MIN_WEEKS <= weeks <= MAX_WEEKS:
-        errors.append(f"weeks must be a whole number {MIN_WEEKS}-{MAX_WEEKS}")
+    if not _is_int(weeks) or not min_weeks <= weeks <= MAX_WEEKS:
+        message = (f"weeks must be a whole number "
+                   f"{min_weeks}-{MAX_WEEKS}")
+        if _is_int(weeks) and weeks > MAX_WEEKS \
+                and min_weeks < MIN_WEEKS:
+            message += ("; import the first 16 weeks now and the "
+                        "rest as a later plan")
+        errors.append(message)
     start = _parse_date(plan.get("start_date"))
     if start is None:
         errors.append("start_date must be YYYY-MM-DD")
@@ -398,14 +414,27 @@ def validate_plan(plan, today=None):
                 f"workouts end on {last.isoformat()}, before the "
                 "final week")
     if not errors:
-        _check_weekly_ramp(days, errors)
+        _check_weekly_ramp(days, errors, start)
     if errors:
         raise AIPlanError("Plan failed validation: " + "; ".join(errors))
     return plan
 
 
-def _check_weekly_ramp(days, errors):
+def _plan_week_number(day_date, start):
+    """Which plan week a date falls in, counting 7-day blocks from
+    start_date. Plan weeks, not ISO calendar weeks: a one-week
+    coach plan starting on a Saturday is still one week, and
+    grouping it by calendar week would invent a ramp jump (and a
+    split peak week) that the coach never wrote."""
+    if start is None:
+        return day_date.isocalendar()[:2]
+    return (day_date - start).days // 7
+
+
+def _check_weekly_ramp(days, errors, start=None):
     """No week more than 30% above the previous week by distance.
+    Weeks are plan weeks (7-day blocks from start_date), so a
+    one-week plan has no prior week and can never trip this.
     Weeks with no distance data are skipped, not treated as zero."""
     weekly = {}
     for day in days:
@@ -415,7 +444,7 @@ def _check_weekly_ramp(days, errors):
         distance = day.get("distance_km")
         if day_date is None or not _is_num(distance):
             continue
-        key = day_date.isocalendar()[:2]
+        key = _plan_week_number(day_date, start)
         weekly[key] = weekly.get(key, 0.0) + float(distance)
     ordered = [weekly[k] for k in sorted(weekly)]
     for prev, cur in zip(ordered, ordered[1:]):
@@ -474,6 +503,7 @@ def plan_summary(plan, units=UNITS_KM):
     total and peak-week distance, longest single day. Distances are
     shown in the user's units; stored values stay in km."""
     days = plan.get("days") or []
+    start = _parse_date(plan.get("start_date"))
     total_km = sum(float(d.get("distance_km") or 0) for d in days
                    if isinstance(d, dict))
     weekly = {}
@@ -486,7 +516,7 @@ def plan_summary(plan, units=UNITS_KM):
         day_date = _parse_date(day.get("date"))
         if day_date is None:
             continue
-        key = day_date.isocalendar()[:2]
+        key = _plan_week_number(day_date, start)
         weekly[key] = weekly.get(key, 0.0) + dist
     peak_km = max(weekly.values()) if weekly else 0.0
     weeks = plan.get("weeks") or 0
@@ -495,6 +525,7 @@ def plan_summary(plan, units=UNITS_KM):
     peak = round(convert_distance(peak_km, units), 1)
     longest = round(convert_distance(longest_km, units), 1)
     per_week = round(len(days) / weeks, 1) if weeks else 0
+    week_word = "week" if weeks == 1 else "weeks"
     return {
         "weeks": weeks,
         "workouts_per_week": per_week,
@@ -502,7 +533,7 @@ def plan_summary(plan, units=UNITS_KM):
         "peak_week": peak,
         "longest": longest,
         "unit_label": unit_label,
-        "text": (f"{weeks} weeks, {per_week} workouts/week, "
+        "text": (f"{weeks} {week_word}, {per_week} workouts/week, "
                  f"{total} {unit_label} total, peak week {peak} "
                  f"{unit_label}, longest run {longest} {unit_label}"),
     }

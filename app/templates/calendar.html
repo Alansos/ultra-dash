@@ -13,7 +13,7 @@
 {% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
 
 {% if plan %}
-<p class="muted">{{ plan.name }} - {{ plan.weeks }} weeks from {{ plan.start_date }}{% if plan.goal_race_name %} - goal: {{ plan.goal_race_name }}{% if plan.goal_race_date %} on {{ plan.goal_race_date }}{% endif %}{% endif %}</p>
+<p class="muted">{{ plan.name }} - {{ plan.weeks }} week{% if plan.weeks != 1 %}s{% endif %} from {{ plan.start_date }}{% if plan.goal_race_name %} - goal: {{ plan.goal_race_name }}{% if plan.goal_race_date %} on {{ plan.goal_race_date }}{% endif %}{% endif %}</p>
 {% if plan_summary_text %}<p>{{ plan_summary_text }}</p>{% endif %}
 {% if not coros_connected %}
 <p class="warn">COROS is not connected yet. Connect it in Settings, then push the plan and every upcoming workout lands on your watch.</p>

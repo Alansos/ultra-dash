@@ -45,7 +45,8 @@ from app.workout_course import (WorkoutCourseError, build_course,
                                 parse_schedule_date, workout_totals)
 from app.ai_feedback import AIFeedbackError, AIFeedbackNotConfigured, build_run_summary, request_ai_feedback
 from app.ai_plan import (AIPlanError, AIPlanNotConfigured,
-                         EXPERIENCE_LEVELS, MODEL as AI_PLAN_MODEL,
+                         EXPERIENCE_LEVELS, MIN_IMPORT_WEEKS,
+                         MODEL as AI_PLAN_MODEL,
                          build_plan_inputs, plan_summary,
                          request_ai_plan, validate_plan)
 from app.plan_import import (MAX_IMPORT_FILE_BYTES, PlanImportError,
@@ -1460,7 +1461,9 @@ async def plan_import_route(request: Request,
         return RedirectResponse("/plan/import", status_code=303)
     validation_errors = None
     try:
-        validate_plan(plan)
+        # Import floor is 1 week (coaches send week by week); the
+        # AI-generated floor stays 4. See ai_plan.MIN_IMPORT_WEEKS.
+        validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS)
     except AIPlanError as exc:
         validation_errors = str(exc)
     return _plan_review_response(
@@ -1505,7 +1508,12 @@ async def plan_confirm_route(request: Request):
     if name:
         plan["name"] = name[:100]
     try:
-        validate_plan(plan)
+        # Same floor as the door the plan came through: imported
+        # coach plans may be 1 week, AI-generated plans stay 4+.
+        if source == "import":
+            validate_plan(plan, min_weeks=MIN_IMPORT_WEEKS)
+        else:
+            validate_plan(plan)
     except AIPlanError as exc:
         return _plan_review_response(
             request, user, plan, source,
