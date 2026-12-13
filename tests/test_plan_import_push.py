@@ -195,7 +195,11 @@ def test_translate_wire_shape_and_notes():
     assert notes == "Week 17+ left out: 16-week cap."
     body = calls[0]
     assert body["model"] == "gpt-5.4-mini"
-    assert body["max_completion_tokens"] == 8000
+    assert body["max_completion_tokens"] == 16000
+    fmt = body["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["strict"] is True
+    assert "import_notes" in fmt["json_schema"]["schema"]["required"]
     user_message = body["messages"][1]["content"]
     assert "Week 1: Tue 45 min easy" in user_message
     assert _next_monday().isoformat() in user_message

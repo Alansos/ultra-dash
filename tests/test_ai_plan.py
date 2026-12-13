@@ -296,7 +296,7 @@ def test_request_fenced_json_accepted():
 
 def test_request_bad_json_raises():
     client = _mock_client("this is not json")
-    with pytest.raises(AIPlanError, match="not JSON"):
+    with pytest.raises(AIPlanError, match="could not read"):
         request_ai_plan(_inputs(), api_key="test-key",
                         http_client=client, today=TODAY)
 
@@ -346,6 +346,14 @@ def test_request_asserts_wire_shape():
         body = json.loads(request.content)
         assert body["model"] == MODEL
         assert body["max_completion_tokens"] == MAX_COMPLETION_TOKENS
+        assert MAX_COMPLETION_TOKENS >= 16000
+        fmt = body["response_format"]
+        assert fmt["type"] == "json_schema"
+        assert fmt["json_schema"]["strict"] is True
+        schema = fmt["json_schema"]["schema"]
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) == {
+            "name", "weeks", "start_date", "days"}
         assert body["messages"][0]["role"] == "system"
         seen["ok"] = True
         return httpx.Response(200, json={

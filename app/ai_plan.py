@@ -20,6 +20,7 @@ gpt-5.4-mini rates.
 """
 
 import json
+import logging
 import math
 import os
 from datetime import date, timedelta
@@ -33,7 +34,14 @@ from app.units import (UNITS_KM, UNITS_MI, convert_distance,
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 MODEL = "gpt-5.4-mini"
 TIMEOUT_S = 60
-MAX_COMPLETION_TOKENS = 4000
+# A 16-week plan is 112 day objects with steps, and reasoning tokens
+# count against this cap on GPT-5 models. 4,000 truncated real plans
+# mid-JSON (live failure Dec 13); 16,000 leaves room for the largest
+# plan plus reasoning. The cap is a ceiling, not a charge: billing is
+# on tokens actually produced.
+MAX_COMPLETION_TOKENS = 16000
+
+logger = logging.getLogger(__name__)
 
 PLAN_KINDS = ("easy", "long", "intervals", "tempo", "recovery",
               "strength", "rest")
@@ -523,48 +531,162 @@ def ramp_warnings(plan, units=UNITS_KM):
     return warnings
 
 
+def plan_response_format(include_import_notes=False):
+    """Structured Outputs format constraining the reply to the plan
+    schema at decode time (supported on GPT-5 models). Strict mode
+    requires every property in required and additionalProperties
+    false on every object; optional fields are nullable instead.
+    validate_plan still runs after: schema shape is not training
+    sanity (dates, ramp, final week)."""
+    nullable_int = {"type": ["integer", "null"]}
+    nullable_num = {"type": ["number", "null"]}
+    step = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "duration_min", "distance_km", "target",
+                     "repeats"],
+        "properties": {
+            "type": {"type": "string", "enum": list(STEP_TYPES)},
+            "duration_min": nullable_int,
+            "distance_km": nullable_num,
+            "target": {"type": ["string", "null"]},
+            "repeats": nullable_int,
+        },
+    }
+    day = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["date", "name", "kind", "sport", "duration_min",
+                     "distance_km", "steps"],
+        "properties": {
+            "date": {"type": "string"},
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": list(PLAN_KINDS)},
+            "sport": {"type": "string", "enum": list(PLAN_SPORTS)},
+            "duration_min": nullable_int,
+            "distance_km": nullable_num,
+            "steps": {"type": "array", "items": step},
+        },
+    }
+    properties = {
+        "name": {"type": "string"},
+        "weeks": {"type": "integer"},
+        "start_date": {"type": "string"},
+        "days": {"type": "array", "items": day},
+    }
+    required = ["name", "weeks", "start_date", "days"]
+    if include_import_notes:
+        properties["import_notes"] = {"type": "string"}
+        required.append("import_notes")
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "training_plan",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": required,
+                "properties": properties,
+            },
+        },
+    }
+
+
+def parse_plan_json(text):
+    """Parse a plan reply tolerantly: markdown fences, leading or
+    trailing prose, then the outermost JSON object. Raises ValueError
+    when no JSON object can be read (truncated replies included).
+    The strict validator is still the guard after this."""
+    stripped = _strip_fences(text)
+    try:
+        plan = json.loads(stripped)
+    except ValueError:
+        start = stripped.find("{")
+        if start < 0:
+            raise
+        plan, _end = json.JSONDecoder().raw_decode(stripped[start:])
+    if not isinstance(plan, dict):
+        raise ValueError("plan reply is not a JSON object")
+    return plan
+
+
+_CORRECTIVE_MESSAGE = {
+    "role": "user",
+    "content": ("Your previous reply could not be read as JSON. "
+                "Reply again with ONLY one valid JSON object "
+                "matching the schema exactly: no markdown, no "
+                "explanation, no text before or after it."),
+}
+
+
+def call_openai_for_plan(messages, api_key, http_client=None,
+                         timeout=TIMEOUT_S,
+                         max_completion_tokens=MAX_COMPLETION_TOKENS,
+                         include_import_notes=False,
+                         unreadable_message=None):
+    """One plan-shaped OpenAI call with structured outputs, tolerant
+    parsing, and exactly one automatic retry on an unreadable reply.
+    Shared by AI plan generation and coach-plan import so both doors
+    get the same wire shape. Raises AIPlanError with plain-language
+    text; raw model output is logged truncated server-side only."""
+    if unreadable_message is None:
+        unreadable_message = ("The AI returned a plan we could not "
+                              "read. Try again.")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    post = http_client.post if http_client is not None else httpx.post
+    attempt_messages = list(messages)
+    for attempt in (1, 2):
+        body = {
+            "model": MODEL,
+            "messages": attempt_messages,
+            "max_completion_tokens": max_completion_tokens,
+            "response_format": plan_response_format(
+                include_import_notes=include_import_notes),
+        }
+        try:
+            resp = post(OPENAI_API_URL, json=body, headers=headers,
+                        timeout=timeout)
+            resp.raise_for_status()
+            payload = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise AIPlanError(f"OpenAI request failed: {exc}") from exc
+        try:
+            choice = payload["choices"][0]
+            text = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise AIPlanError(
+                "OpenAI returned an unexpected response.") from exc
+        try:
+            return parse_plan_json(text or "")
+        except ValueError:
+            logger.warning(
+                "unreadable plan reply attempt %s finish_reason=%s "
+                "chars=%s head=%r", attempt, finish_reason,
+                len(text or ""), (text or "")[:500])
+            if attempt == 2:
+                raise AIPlanError(unreadable_message) from None
+            attempt_messages = list(messages) + [_CORRECTIVE_MESSAGE]
+    raise AIPlanError(unreadable_message)  # pragma: no cover
+
+
 def request_ai_plan(plan_inputs, api_key=None, http_client=None,
                     today=None):
     """Send the runner summary to OpenAI and return the validated plan
     dict. Raises AIPlanNotConfigured when no key is set, and
-    AIPlanError on any API failure, non-JSON reply, or plan that fails
-    validation. Pass http_client (an httpx client, e.g. with a
-    MockTransport) in tests."""
+    AIPlanError on any API failure, unreadable reply (after one
+    automatic retry), or plan that fails validation. Pass http_client
+    (an httpx client, e.g. with a MockTransport) in tests."""
     key = api_key or os.environ.get("OPENAI_API_KEY")
     if not key:
         raise AIPlanNotConfigured("OPENAI_API_KEY is not set.")
-    body = {
-        "model": MODEL,
-        "messages": plan_inputs["messages"],
-        "max_completion_tokens": MAX_COMPLETION_TOKENS,
-    }
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-    }
-    post = http_client.post if http_client is not None else httpx.post
-    try:
-        resp = post(OPENAI_API_URL, json=body, headers=headers,
-                    timeout=TIMEOUT_S)
-        resp.raise_for_status()
-        payload = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise AIPlanError(f"OpenAI request failed: {exc}") from exc
-    try:
-        text = payload["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise AIPlanError(
-            "OpenAI returned an unexpected response.") from exc
-    text = (text or "").strip()
-    if not text:
-        raise AIPlanError("OpenAI returned empty feedback.")
-    try:
-        plan = json.loads(_strip_fences(text))
-    except ValueError as exc:
-        raise AIPlanError(
-            "OpenAI returned text that is not JSON.") from exc
+    plan = call_openai_for_plan(plan_inputs["messages"], key,
+                                http_client=http_client)
     return validate_plan(plan, today=today)
-
 
 def plan_summary(plan, units=UNITS_KM):
     """A plan's headline numbers for the UI: weeks, workouts per week,

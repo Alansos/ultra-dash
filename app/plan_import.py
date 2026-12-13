@@ -29,7 +29,6 @@ silently dropped or guessed.
 
 import csv
 import io
-import json
 import os
 import zipfile
 from datetime import date
@@ -39,7 +38,8 @@ import httpx
 
 from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MAX_WEEKS,
                          MIN_IMPORT_WEEKS, MODEL, OPENAI_API_URL,
-                         STEP_TYPES, validate_plan)
+                         STEP_TYPES, call_openai_for_plan,
+                         validate_plan)
 
 # Bounds. A coach plan is a few pages or a few hundred spreadsheet
 # rows; anything past these caps is not a training plan.
@@ -52,7 +52,9 @@ MAX_CELLS_PER_ROW = 40
 MAX_ZIP_ENTRIES = 200
 MAX_ZIP_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 TIMEOUT_S = 90
-MAX_COMPLETION_TOKENS = 8000
+# Same ceiling as AI generation: a 16-week translated plan plus
+# reasoning tokens must not truncate mid-JSON.
+MAX_COMPLETION_TOKENS = 16000
 
 SUPPORTED_EXTENSIONS = (".txt", ".md", ".text", ".csv", ".tsv",
                         ".pdf", ".xlsx", ".docx")
@@ -562,43 +564,13 @@ def translate_plan_text(plan_text, start_date, api_key=None,
             f"Plan start date: {start_text}\n\n"
             "Coach's plan to translate:\n\n" + plan_text)},
     ]
-    body = {
-        "model": MODEL,
-        "messages": messages,
-        "max_completion_tokens": MAX_COMPLETION_TOKENS,
-    }
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-    }
-    post = http_client.post if http_client is not None else httpx.post
-    try:
-        resp = post(OPENAI_API_URL, json=body, headers=headers,
-                    timeout=TIMEOUT_S)
-        resp.raise_for_status()
-        payload = resp.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise AIPlanError(f"OpenAI request failed: {exc}") from exc
-    try:
-        text = payload["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise AIPlanError(
-            "OpenAI returned an unexpected response.") from exc
-    text = (text or "").strip()
-    if not text:
-        raise AIPlanError("OpenAI returned an empty translation.")
-    if text.startswith("```"):
-        lines = text.splitlines()[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        plan = json.loads(text)
-    except ValueError as exc:
-        raise AIPlanError(
+    plan = call_openai_for_plan(
+        messages, key, http_client=http_client, timeout=TIMEOUT_S,
+        max_completion_tokens=MAX_COMPLETION_TOKENS,
+        include_import_notes=True,
+        unreadable_message=(
             "The plan translation did not come back as structured "
-            "data. Try again, or paste a cleaner copy of the plan."
-        ) from exc
+            "data. Try again, or paste a cleaner copy of the plan."))
     notes = ""
     if isinstance(plan, dict):
         raw_notes = plan.pop("import_notes", "")

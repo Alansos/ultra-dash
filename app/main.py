@@ -1469,6 +1469,11 @@ def plan_generate_page(request: Request):
         "minutes_per_session": 60,
         "experience": "first_ultra",
     }
+    # A failed generation redirects back here; restore exactly what
+    # the user submitted instead of resetting the form to defaults.
+    submitted = request.session.pop("plan_form_values", None)
+    if isinstance(submitted, dict):
+        ctx["values"].update(submitted)
     return templates.TemplateResponse(request, "plan_generate.html", ctx)
 
 
@@ -1509,19 +1514,33 @@ def plan_generate_route(request: Request,
     inputs = build_plan_inputs(
         user, get_activities_for_user(user["id"]), race_plan,
         get_fitness_assessment(user["id"]), form)
+    submitted_values = {
+        "goal_race_name": goal_race_name,
+        "goal_race_date": goal_race_date,
+        "goal_distance": goal_distance,
+        "start_date": start_date,
+        "weeks": weeks,
+        "days_per_week": days_per_week,
+        "minutes_per_session": minutes_per_session,
+        "experience": experience,
+    }
     try:
         plan = request_ai_plan(inputs)
     except AIPlanNotConfigured:
+        request.session["plan_form_values"] = submitted_values
         request.session["plan_message"] = (
             "AI plans are not set up on this server yet. "
             "Import a coach plan, or build workouts by hand.")
         return RedirectResponse("/plan", status_code=303)
     except AIPlanError as exc:
+        request.session["plan_form_values"] = submitted_values
         if "failed validation" in str(exc):
             request.session["plan_message"] = (
                 "The AI plan did not check out, so nothing was "
                 "saved. Generate again - it usually lands clean "
                 "on a second try.")
+        elif "could not read" in str(exc):
+            request.session["plan_message"] = str(exc)
         else:
             request.session["plan_message"] = (
                 f"Could not generate a plan: {exc}")
