@@ -278,6 +278,43 @@ def build_plan_inputs(user, activities, race_plan, fitness, form,
         lines.append(
             f"- Longest run last 8 weeks: {values['longest_km_56d']} "
             f"{unit_label}")
+    # Hard rules, computed server-side. The model must not do its
+    # own calendar arithmetic: live plans were rejected for weeks
+    # labels and dates that did not match the requested block, and
+    # for weekly distance jumps over the 30% ramp guard, which the
+    # prompt only mentioned in passing. State every number the
+    # validator enforces so the first attempt usually passes.
+    end = start + timedelta(days=weeks * 7 - 1)
+    final_week_start = start + timedelta(days=(weeks - 1) * 7)
+    lines.append("")
+    lines.append("Hard rules - a plan that breaks any of these is "
+                 "rejected automatically:")
+    lines.append(f"- Set \"weeks\" to exactly {weeks} and "
+                 f"\"start_date\" to exactly {start.isoformat()}.")
+    lines.append(f"- Every workout date must fall between "
+                 f"{start.isoformat()} and {end.isoformat()} "
+                 f"inclusive, in date order, one workout per date.")
+    lines.append(f"- The first workout must fall on or before "
+                 f"{(start + timedelta(days=6)).isoformat()}, and at "
+                 f"least one workout must fall in the final week, "
+                 f"{final_week_start.isoformat()} to "
+                 f"{end.isoformat()}.")
+    lines.append(f"- Exactly {days_per_week} training days in each "
+                 f"of the {weeks} weeks (rest days may be included "
+                 f"as kind \"rest\" with empty steps, or left out).")
+    lines.append(f"- Sessions are about {minutes} minutes; the "
+                 f"weekend long run may run longer. Every "
+                 f"duration_min must be a whole number 10-600 and "
+                 f"every distance_km 1-200.")
+    lines.append("- Weekly distance totals: add up each week's "
+                 "distance_km. No week may total more than 30% "
+                 "above the week before it - aim for at most 20% "
+                 "to stay safely inside the limit, and make taper "
+                 "weeks lower, never higher. Check your weekly "
+                 "totals before replying.")
+    lines.append("- Step repeats must be a whole number 2-30, or "
+                 "null when the step runs once - never 1. Names "
+                 "must be under 100 characters.")
     values["text"] = "\n".join(lines)
     values["messages"] = [
         {"role": "system", "content": _system_prompt(units)},
@@ -499,13 +536,18 @@ def _ramp_jumps(days, start=None):
 def _check_weekly_ramp(days, errors, start=None):
     """Hard-error form of the ramp guard, for AI-generated plans:
     no week more than 30% above the previous week by distance."""
-    jumps = _ramp_jumps(days, start)
-    if jumps:
-        jump = jumps[0]
+    # Every jump, named by week with the exact cap, so a repair
+    # prompt (or a log line) can fix all of them in one pass
+    # instead of re-rolling into the next one.
+    for jump in _ramp_jumps(days, start):
+        cap = jump["prev_km"] * MAX_WEEKLY_RAMP
+        subject = (f"week {jump['week']}" if jump["week"]
+                   else "a week")
         errors.append(
-            f"a week jumps from {jump['prev_km']:g} km to "
+            f"{subject} jumps from {jump['prev_km']:g} km to "
             f"{jump['cur_km']:g} km "
-            f"(over 30% more than the week before)")
+            f"(over 30% more than the week before; that week must "
+            f"total at most {cap:.1f} km)")
 
 
 def ramp_warnings(plan, units=UNITS_KM):
@@ -674,19 +716,150 @@ def call_openai_for_plan(messages, api_key, http_client=None,
     raise AIPlanError(unreadable_message)  # pragma: no cover
 
 
+def _reconcile_ai_plan_labels(plan, plan_inputs):
+    """Deterministic label repairs for AI-generated plans, applied
+    before validation. Only metadata the server already computed is
+    corrected, never training content:
+
+    - weeks / start_date labels that disagree with the requested
+      block while the emitted days actually fit that block (the
+      model wrote the right plan and labeled it wrong);
+    - days emitted out of date order (sorted, nothing changed);
+    - step repeats of 1, which means "run once" - the same as null.
+
+    Content problems (ramp jumps, wrong plan length, duplicate
+    dates, out-of-range durations) are NOT edited here. Those go
+    back to the model in the repair loop, because silently
+    rewriting a prescribed workout is how a plan stops being the
+    one that was reviewed."""
+    if not isinstance(plan, dict):
+        return plan
+    days = plan.get("days")
+    if isinstance(days, list) and days:
+        dated = [(_parse_date(day.get("date")), day)
+                 for day in days if isinstance(day, dict)]
+        if len(dated) == len(days) and all(d for d, _ in dated):
+            plan["days"] = [day for _, day in sorted(
+                dated, key=lambda pair: pair[0])]
+            days = plan["days"]
+            dates = [d for d, _ in dated]
+            want_weeks = (plan_inputs or {}).get("weeks")
+            want_start = _parse_date(
+                (plan_inputs or {}).get("start_date"))
+            if _is_int(want_weeks) and want_start is not None:
+                end = want_start + timedelta(days=want_weeks * 7 - 1)
+                final_week = want_start + timedelta(
+                    days=(want_weeks - 1) * 7)
+                if min(dates) >= want_start and max(dates) <= end \
+                        and max(dates) >= final_week:
+                    if plan.get("weeks") != want_weeks:
+                        plan["weeks"] = want_weeks
+                    if plan.get("start_date") != want_start.isoformat():
+                        plan["start_date"] = want_start.isoformat()
+    if isinstance(days, list):
+        for day in days:
+            if not isinstance(day, dict):
+                continue
+            steps = day.get("steps")
+            if not isinstance(steps, list):
+                continue
+            for step in steps:
+                if isinstance(step, dict) \
+                        and step.get("repeats") == 1:
+                    step["repeats"] = None
+    return plan
+
+
+def _plan_shape_summary(plan):
+    """One-line shape of a rejected plan for server logs: labels,
+    day count, date span, weekly distance totals. No user data
+    beyond the plan the model just wrote, so the next live failure
+    is diagnosable from Fly logs alone."""
+    if not isinstance(plan, dict):
+        return f"not a dict ({type(plan).__name__})"
+    days = plan.get("days")
+    days = days if isinstance(days, list) else []
+    start = _parse_date(plan.get("start_date"))
+    dates = [d for d in (_parse_date(day.get("date"))
+                         for day in days if isinstance(day, dict))
+             if d is not None]
+    weekly = {}
+    for day in days:
+        if not isinstance(day, dict):
+            continue
+        day_date = _parse_date(day.get("date"))
+        distance = day.get("distance_km")
+        if day_date is None or not _is_num(distance):
+            continue
+        key = _plan_week_number(day_date, start)
+        weekly[key] = weekly.get(key, 0.0) + float(distance)
+    totals = ",".join(f"{weekly[k]:g}" for k in sorted(weekly))
+    span = (f"{min(dates).isoformat()}..{max(dates).isoformat()}"
+            if dates else "no dates")
+    return (f"weeks={plan.get('weeks')!r} "
+            f"start_date={plan.get('start_date')!r} "
+            f"days={len(days)} span={span} weekly_km=[{totals}]")
+
+
+MAX_REPAIR_ATTEMPTS = 2
+
+
 def request_ai_plan(plan_inputs, api_key=None, http_client=None,
                     today=None):
     """Send the runner summary to OpenAI and return the validated plan
     dict. Raises AIPlanNotConfigured when no key is set, and
     AIPlanError on any API failure, unreadable reply (after one
-    automatic retry), or plan that fails validation. Pass http_client
-    (an httpx client, e.g. with a MockTransport) in tests."""
+    automatic retry), or plan that still fails validation after
+    repair. Pass http_client (an httpx client, e.g. with a
+    MockTransport) in tests.
+
+    Self-repair: structured outputs guarantee JSON shape, not
+    training sanity, so a readable plan can still break the strict
+    rules (ramp jump, wrong length, duplicate dates). Instead of
+    bouncing that to the user as "generate again", the model gets
+    its own plan plus the exact validation errors and up to
+    MAX_REPAIR_ATTEMPTS chances to return a corrected plan. The
+    strict rules do not move; generation succeeds inside them.
+    Cost is bounded: at most 1 + MAX_REPAIR_ATTEMPTS plan calls
+    (each with its own unreadable-reply retry), and the route rate
+    limit is unchanged."""
     key = api_key or os.environ.get("OPENAI_API_KEY")
     if not key:
         raise AIPlanNotConfigured("OPENAI_API_KEY is not set.")
-    plan = call_openai_for_plan(plan_inputs["messages"], key,
-                                http_client=http_client)
-    return validate_plan(plan, today=today)
+    messages = list(plan_inputs["messages"])
+    for attempt in range(1, MAX_REPAIR_ATTEMPTS + 2):
+        plan = call_openai_for_plan(messages, key,
+                                    http_client=http_client)
+        plan = _reconcile_ai_plan_labels(plan, plan_inputs)
+        try:
+            return validate_plan(plan, today=today)
+        except AIPlanError as exc:
+            logger.warning(
+                "ai plan validation failed attempt %s: %s | %s",
+                attempt, exc, _plan_shape_summary(plan))
+            if attempt > MAX_REPAIR_ATTEMPTS:
+                raise
+            messages = list(plan_inputs["messages"]) + [
+                {"role": "assistant",
+                 "content": json.dumps(plan)},
+                {"role": "user", "content": (
+                    "That plan was rejected by automatic checks "
+                    "for these exact reasons:\n"
+                    + str(exc).removeprefix(
+                        "Plan failed validation: ")
+                    + "\n\nReturn the complete corrected plan as "
+                    "one JSON object in the same schema. Keep the "
+                    "workouts that already work and fix every "
+                    "problem listed. Before replying, re-check: "
+                    "the weeks and start_date labels, every date "
+                    "inside the plan window in order with one "
+                    "workout per date, a workout in the final "
+                    "week, and each week's total distance_km at "
+                    "most 30% above the week before it (aim for "
+                    "at most 20%).")},
+            ]
+    raise AIPlanError(  # pragma: no cover
+        "Plan failed validation: repair attempts exhausted")
 
 def plan_summary(plan, units=UNITS_KM):
     """A plan's headline numbers for the UI: weeks, workouts per week,
