@@ -16,7 +16,7 @@
 </style>
 
 <h1>Workout builder</h1>
-{% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
+{% if workout_message %}<p class="notice" role="status">{{ workout_message }}</p>{% endif %}
 <p class="muted">Build the steps once, save them here, and push the workout to your COROS calendar. Your watch then walks you through each step with countdowns.</p>
 {% if not coros_connected %}
 <p class="warn">COROS is not connected yet. You can save the workout now, then connect COROS in Settings before pushing.</p>
@@ -136,7 +136,7 @@
 
   <div class="workout-actions">
     <button type="submit" name="action" value="save" class="btn-secondary">Save workout</button>
-    <button type="submit" name="action" value="push">Save + push to COROS</button>
+    <button type="submit" name="action" value="push" data-slow-label="Saving + pushing to COROS...">Save + push to COROS</button>
     <a class="btn btn-secondary" href="/workouts">Saved workouts</a>
   </div>
 </form>

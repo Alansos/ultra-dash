@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ workout.name }}</h1>
-{% if workout_message %}<p class="muted">{{ workout_message }}</p>{% endif %}
+{% if workout_message %}<p class="notice" role="status">{{ workout_message }}</p>{% endif %}
 <p><a href="/workouts">All workouts</a> - <a href="/workouts/new">Build another</a></p>
 
 <div class="card">
@@ -32,7 +32,7 @@
     <form action="/workouts/{{ workout.id }}/push" method="post">
       <label for="push-date">Schedule date</label>
       <input type="date" id="push-date" name="push_date" value="{{ workout.date }}" min="{{ today }}" max="{{ max_date }}" required>
-      <p><button type="submit">Push to COROS</button></p>
+      <p><button type="submit" data-slow-label="Pushing to COROS...">Push to COROS</button></p>
     </form>
     <p class="muted">COROS schedules today through 90 days ahead. After the push, check the COROS app calendar and sync your watch.</p>
   {% endif %}

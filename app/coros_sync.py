@@ -409,6 +409,9 @@ def plan_push_summary_text(summary):
             f"{strength} strength day(s) stay on the Tsukiyo "
             "calendar; COROS workouts cover run, cycle, and trail "
             "only.")
+    rest = len(summary.get("rest") or [])
+    if rest:
+        parts.append(f"{rest} rest day(s) need no push.")
     failed = summary.get("failed") or []
     if failed:
         first = failed[0]

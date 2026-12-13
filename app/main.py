@@ -1139,6 +1139,15 @@ def _push_workout_response(request, user, workout_id, chosen_date):
             "after you connect in Settings.")
     except (CorosSyncError, WorkoutCourseError) as exc:
         request.session["workout_message"] = str(exc)
+    except Exception:
+        # Same rule as the plan push: never a bare error page that
+        # reads as "nothing happened". The library id is recorded
+        # before scheduling, so a retry cannot duplicate.
+        request.session["workout_message"] = (
+            "Something went wrong pushing this workout to COROS. "
+            "It is still saved here - push again to retry; a retry "
+            "reuses the same COROS library copy, so nothing "
+            "duplicates.")
     else:
         request.session["workout_message"] = (
             f"Pushed '{workout['name']}' to COROS for {workout['date']}. "
@@ -1579,6 +1588,15 @@ def plan_push_route(request: Request):
             f"{exc} Connect in Settings, then push again.")
     except CorosSyncError as exc:
         request.session["plan_message"] = str(exc)
+    except Exception:
+        # A push must never end in a bare error page that reads as
+        # "nothing happened". Per-day ledger rows make a retry safe:
+        # days that did land are skipped next time.
+        request.session["plan_message"] = (
+            "Something went wrong pushing the plan to COROS. "
+            "Some days may have landed - check the statuses below, "
+            "then push again; days already on the watch are "
+            "skipped, so nothing duplicates.")
     else:
         request.session["plan_message"] = plan_push_summary_text(summary)
     return RedirectResponse("/calendar", status_code=303)

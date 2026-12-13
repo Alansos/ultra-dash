@@ -77,6 +77,7 @@
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px 22px; margin-bottom:1rem; }
+  .notice { background:var(--surface); border:1px solid var(--border); border-left:4px solid var(--accent); border-radius:12px; padding:14px 18px; margin:1rem 0; color:var(--moonlight); }
   .label { font-size:11px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--silver); margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; }
   .label .tag { color:var(--accent); letter-spacing:.02em; text-transform:none; font-weight:500; font-size:12px; }
   .num { font-variant-numeric:tabular-nums; }
@@ -445,6 +446,27 @@
     });
   };
 })();
+</script>
+<script>
+// Slow submits: buttons marked data-slow-label start a request that
+// takes a while (a plan push is one COROS call per workout, so it
+// can run a minute or two). Without feedback the tap looks dead and
+// a second tap queues behind the first. On submit, disable the
+// button and swap its label so the wait is visible. The form still
+// posts normally; this only changes what the user sees.
+document.addEventListener('submit', function (e) {
+  var btn = e.submitter;
+  if (!btn || !btn.hasAttribute || !btn.hasAttribute('data-slow-label')) return;
+  var form = e.target;
+  if (form.dataset.slowSubmitted) { e.preventDefault(); return; }
+  form.dataset.slowSubmitted = '1';
+  btn.setAttribute('aria-busy', 'true');
+  btn.textContent = btn.getAttribute('data-slow-label');
+  // Disable after this submit is under way: disabling the button
+  // inside the handler would drop its name/value from the form
+  // data (the builder's action=push rides on the button).
+  setTimeout(function () { btn.disabled = true; }, 0);
+});
 </script>
 <script>
 // Installability: register the service worker. It only caches the

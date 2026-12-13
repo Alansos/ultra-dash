@@ -10,7 +10,7 @@
 </style>
 
 <h1>Training calendar</h1>
-{% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
+{% if plan_message %}<p class="notice" role="status">{{ plan_message }}</p>{% endif %}
 
 {% if plan %}
 <p class="muted">{{ plan.name }} - {{ plan.weeks }} week{% if plan.weeks != 1 %}s{% endif %} from {{ plan.start_date }}{% if plan.goal_race_name %} - goal: {{ plan.goal_race_name }}{% if plan.goal_race_date %} on {{ plan.goal_race_date }}{% endif %}{% endif %}</p>
@@ -20,7 +20,7 @@
 {% endif %}
 <div class="cal-actions">
   <form action="/plan/push" method="post">
-    <button type="submit">Push plan to COROS</button>
+    <button type="submit" data-slow-label="Pushing to COROS...">Push plan to COROS</button>
   </form>
   <a class="btn btn-secondary" href="/plan">New AI plan</a>
   <a class="btn btn-secondary" href="/plan/import">Import a coach plan</a>
@@ -28,7 +28,7 @@
     <button type="submit" class="btn-danger">Delete plan</button>
   </form>
 </div>
-<p class="muted">Pushing sends every upcoming workout inside COROS's 90-day window. Days already on the watch are skipped, so pushing again never duplicates. Rest days need no push; strength days stay here because COROS workouts cover run, cycle, and trail only. Replacing this plan does not remove workouts already pushed to COROS.</p>
+<p class="muted">Pushing sends every upcoming workout inside COROS's 90-day window, one COROS call per workout, so a full plan can take a minute or two. Keep this page open until the summary appears at the top. Days already on the watch are skipped, so pushing again never duplicates. Rest days need no push; strength days stay here because COROS workouts cover run, cycle, and trail only. Replacing this plan does not remove workouts already pushed to COROS.</p>
 
 {% for week in weeks_list %}
 <h2>Week {{ week.number }} <span class="muted">({{ week.label }})</span></h2>
