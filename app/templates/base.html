@@ -55,6 +55,7 @@
   .side-search input { width:100%; box-sizing:border-box; }
   .sidebar-foot { margin-top:auto; border-top:1px solid var(--border); padding:14px 12px 0; display:flex; align-items:center; gap:10px; }
   .avatar { width:32px; height:32px; border-radius:50%; background:var(--elevated); color:var(--moonlight); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex:none; }
+  .avatar-img { width:32px; height:32px; border-radius:50%; object-fit:cover; border:1px solid var(--border); flex:none; display:block; }
   .sidebar-foot .who { font-size:13px; font-weight:600; }
   .sidebar-foot .handle { font-size:12px; color:var(--silver); }
   .sidebar-foot .logout { font-size:12px; color:var(--silver); margin-left:auto; }
@@ -249,8 +250,17 @@
   .icon-btn { background:transparent; color:var(--moonlight); border:1px solid var(--border); border-radius:8px; padding:.5rem .6rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; line-height:1; }
   .icon-btn:hover { background:var(--elevated); color:var(--moonlight); border-color:var(--accent); }
   .icon-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-  .share-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:20; }
-  .share-sheet { position:fixed; left:50%; transform:translateX(-50%); bottom:0; z-index:21; width:100%; max-width:480px; background:var(--surface); border:1px solid var(--border); border-bottom:none; border-radius:16px 16px 0 0; padding:16px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow:0 -8px 32px rgba(0,0,0,.5); }
+  .share-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:20; overscroll-behavior:contain; }
+  /* The sheet caps its height inside the viewport and scrolls
+     internally: the format picker plus six options is taller
+     than most screens, and without the cap the top of the sheet
+     clipped off-screen while wheel/touch scrolling moved the
+     page behind it, leaving cards unreachable. dvh tracks the
+     mobile browser chrome; vh is the fallback. The body lock
+     class is toggled by the sheet script (with a fixed-body
+     scroll save/restore for iOS Safari). */
+  body.share-open { overflow:hidden; }
+  .share-sheet { position:fixed; left:50%; transform:translateX(-50%); bottom:0; z-index:21; width:100%; max-width:480px; box-sizing:border-box; max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; background:var(--surface); border:1px solid var(--border); border-bottom:none; border-radius:16px 16px 0 0; padding:16px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow:0 -8px 32px rgba(0,0,0,.5); }
   .share-sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
   .share-sheet-head strong { font-family:'Oswald', 'Inter', sans-serif; font-size:1rem; letter-spacing:.08em; text-transform:uppercase; }
   .share-close { background:transparent; border:none; color:var(--silver); font-size:1.5rem; line-height:1; padding:.25rem .5rem; cursor:pointer; }
@@ -296,7 +306,7 @@
   </nav>
   <form class="side-search" action="/users" method="get" role="search"><input type="text" name="q" placeholder="Search runners" aria-label="Search runners"></form>
   <div class="sidebar-foot">
-    <div class="avatar">{{ user.email[:1] | upper }}</div>
+    {% from "_avatar.html" import avatar %}{{ avatar(user.username, user.has_photo, user.email[:1] | upper, img_class="avatar-img", initials_class="avatar") }}
     <div><div class="who">{% if user.username %}@{{ user.username }}{% elif user.display_name %}{{ user.display_name }}{% else %}{{ user.email.split('@')[0] }}{% endif %}</div></div>
     <a class="logout" href="/logout">Log out</a>
   </div>
@@ -347,19 +357,26 @@
     var btn = form.querySelector('button[type="submit"]');
     var msg = form.querySelector('.ajax-msg');
     if (btn) btn.disabled = true;
-    if (msg) { msg.textContent = 'Saving...'; msg.className = 'ajax-msg muted'; }
+    if (msg) { msg.textContent = form.dataset.loading || 'Saving...'; msg.className = 'ajax-msg muted'; }
     try {
-      var res = await fetch(form.action, {
-        method: 'POST',
-        body: new FormData(form),
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-      });
+      var isGet = (form.method || 'get').toLowerCase() === 'get';
+      var url = form.action;
+      var opts = { headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+      if (isGet) {
+        var params = new URLSearchParams(new FormData(form));
+        url += (url.indexOf('?') === -1 ? '?' : '&') + params.toString();
+        opts.method = 'GET';
+      } else {
+        opts.method = 'POST';
+        opts.body = new FormData(form);
+      }
+      var res = await fetch(url, opts);
       if (res.status === 401) { window.location = '/login'; return; }
       var data;
       try { data = await res.json(); }
       catch (err) { data = { ok: false, message: 'Could not save - try again.' }; }
       if (msg) {
-        msg.textContent = data.message || (data.ok ? 'Saved.' : 'Could not save - try again.');
+        msg.textContent = data.message === '' ? '' : (data.message || (data.ok ? 'Saved.' : 'Could not save - try again.'));
         msg.className = 'ajax-msg ' + (data.ok ? 'good' : 'flag');
       }
       if (data.ok && form.dataset.update && updaters[form.dataset.update]) {
@@ -373,6 +390,10 @@
   });
 
   // --- Per-form in-place updates (run after a successful save) ---
+
+  updaters['race-picker'] = function (form, data) {
+    swapInner('race-picker-results', data.results_html);
+  };
 
   updaters.taper = function (form, data) {
     swapInner('taper-guidance', data.guidance_html);
@@ -408,12 +429,13 @@
   updaters.follow = function (form, data) {
     var btn = form.querySelector('button[type="submit"]');
     var name = form.getAttribute('data-profile-name') || '';
+    var toggle = form.hasAttribute('data-follow-toggle');
     if (data.following) {
       form.action = form.action.replace(/\/follow$/, '/unfollow');
-      if (btn) { btn.textContent = 'Following'; btn.className = 'btn-secondary'; }
+      if (btn) { btn.textContent = toggle ? 'Unfollow' : 'Following'; btn.className = 'btn-secondary'; }
     } else {
       form.action = form.action.replace(/\/unfollow$/, '/follow');
-      if (btn) { btn.textContent = name ? 'Follow ' + name : 'Follow'; btn.className = ''; }
+      if (btn) { btn.textContent = toggle ? 'Follow' : (name ? 'Follow ' + name : 'Follow'); btn.className = ''; }
     }
     var followers = document.getElementById('follower-count');
     if (followers && typeof data.followers === 'number') {

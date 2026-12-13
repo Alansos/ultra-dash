@@ -1,0 +1,46 @@
+  {% if picker_query %}
+    {% if picker_results %}
+    <p>From the Tsukiyo directory:</p>
+    {% for r in picker_results %}
+    <div>
+      <p><strong>{{ r.name }}</strong> — {{ r.distance_km }} km{% if r.vert_m is not none %} · {{ r.vert_m }} m vert{% endif %}{% if r.loops %} · {{ r.loops }} loops{% endif %} · {{ r.location }}</p>
+      <form action="/race-plan/pick" method="post">
+        <input type="hidden" name="source" value="seeded">
+        <input type="hidden" name="key" value="{{ r.key }}">
+        <button type="submit">Use this race</button>
+      </form>
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="muted">No matches in the Tsukiyo directory.</p>
+    {% endif %}
+    {% if runsignup_configured %}
+      {% if runsignup_error %}
+      <p class="flag">RunSignup search failed: {{ runsignup_error }}</p>
+      {% elif runsignup_results %}
+      <p>From RunSignup (online search — no vert, fill that in yourself):</p>
+      {% for r in runsignup_results %}
+      <div>
+        <p><strong>{{ r.name }}</strong>{% if r.city %} — {{ r.city }}{% if r.state %}, {{ r.state }}{% endif %}{% endif %}{% if r.race_date %} · {{ r.race_date }}{% endif %}</p>
+        {% for e in r.events %}
+        {% if e.distance_km %}
+        <p>{{ e.name or 'Event' }} — {{ e.distance_km }} km</p>
+        <form action="/race-plan/pick" method="post">
+          <input type="hidden" name="source" value="runsignup">
+          <input type="hidden" name="race_name" value="{{ r.name }}">
+          <input type="hidden" name="distance_km" value="{{ e.distance_km }}">
+          <button type="submit">Use this race</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+      {% else %}
+      <p class="muted">No RunSignup matches for "{{ picker_query }}".</p>
+      {% endif %}
+    {% else %}
+    <p class="muted">Online search needs a RunSignup API key — set RUNSIGNUP_API_KEY and RUNSIGNUP_API_SECRET and restart the server. The directory above still works.</p>
+    {% endif %}
+  {% else %}
+  <p class="muted">Directory: Frozen Gnome, CMAR, Leadville, Mammoth, Potawatomi, Kettle Moraine. Pick one to fill in the form below — or search RunSignup by name.</p>
+  {% endif %}

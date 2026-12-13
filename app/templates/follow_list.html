@@ -1,10 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
+<style>
+  .follow-list-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin:.75rem 0; }
+  .follow-list-row .follow-row { min-width:0; }
+  .follow-list-row .follow-username { overflow-wrap:anywhere; }
+  .follow-list-row form { margin:0; flex:none; text-align:right; }
+  .follow-list-row .ajax-msg { font-size:.8rem; }
+</style>
 <h1>{{ "Followers" if kind == "followers" else "Following" }} — {{ profile_name }}</h1>
 <p><a href="/u/{{ profile_username }}">← Back to {{ profile_name }}'s profile</a></p>
 {% if users %}
 {% for u in users %}
-<p><a href="/u/{{ u.username }}" class="follow-row">{% if u.has_photo %}<img class="avatar-sm" src="/u/{{ u.username }}/photo" alt="Profile photo of {{ u.display_name or u.username }}">{% else %}<span class="avatar-initials-sm" aria-hidden="true">{{ (u.display_name or u.username)|first|upper }}</span>{% endif %}<span>{{ u.display_name or u.username }}</span> <span class="muted">· @{{ u.username }}</span></a></p>
+<div class="follow-list-row">
+  <a href="/u/{{ u.username }}" class="follow-row">{% if u.has_photo %}<img class="avatar-sm" src="/u/{{ u.username }}/photo" alt="Profile photo of @{{ u.username }}">{% else %}<span class="avatar-initials-sm" aria-hidden="true">{{ u.username|first|upper }}</span>{% endif %}<span class="follow-username">@{{ u.username }}</span></a>
+  {% if not u.is_self %}
+  <form action="/u/{{ u.username }}/{{ 'unfollow' if u.viewer_follows else 'follow' }}" method="post" data-ajax data-update="follow" data-follow-toggle>
+    <button type="submit" class="{{ 'btn-secondary' if u.viewer_follows else '' }}">{{ 'Unfollow' if u.viewer_follows else 'Follow' }}</button>
+    <span class="ajax-msg muted"></span>
+  </form>
+  {% endif %}
+</div>
 {% endfor %}
 {% else %}
 <p class="muted">{{ "No followers yet." if kind == "followers" else "Not following anyone yet." }}</p>

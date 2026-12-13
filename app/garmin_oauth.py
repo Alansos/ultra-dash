@@ -198,3 +198,44 @@ def refresh_access_token(refresh_token, http_client=None):
     if not tokens["refresh_token"]:
         tokens["refresh_token"] = refresh_token
     return tokens
+
+
+USER_ID_URL = "https://apis.garmin.com/wellness-api/rest/user/id"
+REGISTRATION_URL = "https://apis.garmin.com/wellness-api/rest/user/registration"
+
+
+def fetch_user_id(access_token, http_client=None):
+    """The Garmin userId for this token. Activity File pings identify
+    the user only by this id, so it is stored at connect time to map
+    pings back to a Tsukiyo account."""
+    client = http_client or httpx.Client(timeout=30)
+    try:
+        resp = client.get(USER_ID_URL, headers={
+            "Authorization": f"Bearer {access_token}"})
+    finally:
+        if http_client is None:
+            client.close()
+    try:
+        payload = resp.json()
+    except Exception:
+        payload = {}
+    if resp.status_code >= 400 or not payload.get("userId"):
+        raise GarminOAuthError(
+            f"Garmin user id lookup failed ({resp.status_code}).")
+    return str(payload["userId"])
+
+
+def delete_registration(access_token, http_client=None):
+    """Tell Garmin to deregister this user (disconnect). Best effort:
+    returns True on success, False on any failure - the local tokens
+    are deleted either way."""
+    client = http_client or httpx.Client(timeout=30)
+    try:
+        resp = client.delete(REGISTRATION_URL, headers={
+            "Authorization": f"Bearer {access_token}"})
+        return resp.status_code < 400
+    except Exception:
+        return False
+    finally:
+        if http_client is None:
+            client.close()

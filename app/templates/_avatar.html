@@ -1,0 +1,14 @@
+{# Shared avatar: profile photo when one is set, initial-letter
+   fallback only when there is no photo. Every surface that shows a
+   person's avatar should use this macro so the photo is never
+   silently ignored in favor of the initial.
+
+   username: public username, or none for the logged-in user before
+             they pick one (their own photo is served at
+             /settings/photo, which needs no username).
+   has_photo: truthy when a profile photo is set.
+   initial: letter shown when there is no photo.
+   img_class / initials_class: sizing classes for this surface. #}
+{% macro avatar(username, has_photo, initial, img_class="avatar-sm", initials_class="avatar-initials-sm") -%}
+{% if has_photo %}<img class="{{ img_class }}" src="{% if username %}/u/{{ username }}/photo{% else %}/settings/photo{% endif %}" alt="Profile photo{% if username %} of @{{ username }}{% endif %}">{% else %}<span class="{{ initials_class }}" aria-hidden="true">{{ initial }}</span>{% endif %}
+{%- endmacro %}

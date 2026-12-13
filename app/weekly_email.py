@@ -12,16 +12,26 @@ the sender is onboarding@resend.dev until a domain is verified
 (RESEND_FROM env var). No new dependency: plain httpx, already in
 the freeze.
 
-Delivery: `send_all_weekly_emails()` is the scheduled-job unit - a
-cron runs `python -m app.weekly_email` once a week (Sunday evening
-or Monday morning, TBD). There is also a "send now" button in
-Settings, for testing. The opt-in governs the scheduled send only:
-a manual send is an explicit request, so it sends even when the
-weekly send is off.
+Delivery: Sundays at 10:00 America/Chicago (Alan's pick, Dec 13).
+There is no separate cron: the Fly scheduled Machine that POSTs
+/internal/auto-sync every 15 minutes for COROS sync also drives
+this - the background pass calls `run_due_weekly_emails()`, which
+sends only inside the Sunday 10:00 window (with a catch-up day if
+the app was down) and claims each user's week in the DB first, so
+any number of triggers still means exactly one email per user per
+week. There is also a "send now" button in Settings, for testing.
+The opt-in governs the scheduled send only: a manual send is an
+explicit request, so it sends even when the weekly send is off,
+and it does NOT consume the week's scheduled slot - Sunday's
+email still comes.
+
+Timezone limitation, stated plainly: no per-user timezone is
+stored, so everyone is on America/Chicago. Fine while beta users
+are mostly US; a timezone setting is a later slice, not this one.
 """
 
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -389,7 +399,9 @@ def send_weekly_email_for_user(user_id, api_key=None, http_client=None,
 
 
 def send_all_weekly_emails(api_key=None, http_client=None, today=None):
-    """The scheduled-job unit: send to every opted-in user.
+    """Manual all-send: every opted-in user, right now, ignoring
+    the schedule and the once-a-week claim. Kept for operator use;
+    the scheduled path is run_due_weekly_emails() below.
     Returns {user_id: (subject, body) or an error string}."""
     from app.auth import get_all_users
 
@@ -406,9 +418,125 @@ def send_all_weekly_emails(api_key=None, http_client=None, today=None):
     return results
 
 
+# ---------------------------------------------------------------------------
+# Scheduled send: Sundays 10:00 America/Chicago
+# ---------------------------------------------------------------------------
+
+WEEKLY_EMAIL_SEND_HOUR = 10  # 10:00 local, Sundays
+# If the app or trigger is down at 10:00 Sunday, the email still
+# goes out when things recover, up to this long after the slot.
+# Past that the week is skipped rather than sending a stale
+# summary mid-week; next Sunday sends normally.
+WEEKLY_EMAIL_CATCH_UP = timedelta(hours=24)
+# A failed scheduled send retries no sooner than this after the
+# last attempt, so a broken Resend config cannot storm every
+# 15-minute trigger. Within the 24-hour catch-up window that still
+# allows a few retries for a transient outage.
+WEEKLY_EMAIL_RETRY_AFTER = timedelta(hours=6)
+
+
+def _nth_weekday(year, month, weekday, n):
+    """Date of the n-th weekday (Mon=0) of a month."""
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (n - 1))
+
+
+def chicago_local(now):
+    """An aware UTC datetime -> naive America/Chicago wall time.
+
+    Hand-rolled US Central rules instead of zoneinfo: the Fly image
+    is python:3.11-slim with no tzdata, and adding the tzdata
+    package just for one fixed zone is not worth a dependency (or
+    a pip install on Alan's machine). Rules, unchanged since 2007:
+    CDT (UTC-5) from the second Sunday of March at 02:00 local
+    (08:00 UTC) to the first Sunday of November at 02:00 local
+    (07:00 UTC); CST (UTC-6) the rest of the year. One code path
+    everywhere, so tests here prove behaviour on Fly."""
+    utc = now.astimezone(timezone.utc).replace(tzinfo=None)
+    dst_start = datetime.combine(
+        _nth_weekday(utc.year, 3, 6, 2), datetime.min.time()) \
+        + timedelta(hours=8)
+    dst_end = datetime.combine(
+        _nth_weekday(utc.year, 11, 6, 1), datetime.min.time()) \
+        + timedelta(hours=7)
+    offset = timedelta(hours=-5) if dst_start <= utc < dst_end \
+        else timedelta(hours=-6)
+    return utc + offset
+
+
+def weekly_email_due_week(now):
+    """The week key (that Sunday's date, ISO) when a scheduled
+    send is due at aware datetime `now`, else None.
+
+    Due from Sunday 10:00 Chicago through the catch-up window
+    (Monday 10:00). The summary itself covers the Monday-Sunday
+    week ending that Sunday, so a Monday-morning catch-up still
+    summarises the week that just ended."""
+    local = chicago_local(now)
+    days_since_sunday = (local.weekday() + 1) % 7
+    sunday = local.date() - timedelta(days=days_since_sunday)
+    slot = datetime.combine(sunday, datetime.min.time()) \
+        + timedelta(hours=WEEKLY_EMAIL_SEND_HOUR)
+    if slot <= local < slot + WEEKLY_EMAIL_CATCH_UP:
+        return sunday.isoformat()
+    return None
+
+
+def run_due_weekly_emails(now=None, api_key=None, http_client=None):
+    """The scheduled pass, called from the 15-minute auto-sync
+    background task. Outside the Sunday window this is a cheap
+    no-op ({}). Inside it, each opted-in user is claimed in the DB
+    before sending (exactly one send per user per week, however
+    often the trigger fires), failures are isolated per user and
+    logged, and a failed user retries only after
+    WEEKLY_EMAIL_RETRY_AFTER. Returns
+    {user_id: (subject, body) or an error string} for users
+    attempted this pass."""
+    from app.auth import get_all_users
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+    week_key = weekly_email_due_week(now)
+    if week_key is None:
+        return {}
+    today = chicago_local(now).date()
+    # A Monday catch-up summarises the week that ended Sunday,
+    # not the new week that started today.
+    if today.isoformat() != week_key:
+        today = date.fromisoformat(week_key)
+    now_iso = now.astimezone(timezone.utc).isoformat()
+    retry_cutoff_iso = (now - WEEKLY_EMAIL_RETRY_AFTER) \
+        .astimezone(timezone.utc).isoformat()
+
+    results = {}
+    for user in get_all_users():
+        if not user.get("email_opt_in", 1):
+            continue
+        if not db.claim_weekly_email_attempt(
+                user["id"], week_key, now_iso, retry_cutoff_iso):
+            continue
+        try:
+            result = send_weekly_email_for_user(
+                user["id"], api_key=api_key, http_client=http_client,
+                today=today)
+        except Exception as exc:  # one user never blocks the rest
+            print(f"weekly email: user {user['id']} failed - {exc}")
+            results[user["id"]] = str(exc)
+            continue
+        if result is None:  # opted out between listing and claiming
+            continue
+        db.mark_weekly_email_sent(user["id"], week_key)
+        print(f"weekly email: user {user['id']} sent - {result[0]}")
+        results[user["id"]] = result
+    return results
+
+
 if __name__ == "__main__":
+    # Operator entry point: run the same due-check the trigger
+    # runs, so a manual invocation can never double-send a week.
     db.init_db()
-    for user_id, result in send_all_weekly_emails().items():
+    for user_id, result in run_due_weekly_emails().items():
         if isinstance(result, tuple):
             print(f"user {user_id}: sent - {result[0]}")
         else:

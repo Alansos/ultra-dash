@@ -276,7 +276,7 @@ def test_activity_detail_404_for_missing_and_other_user(client):
     assert r.status_code == 404
 
 
-def test_dashboard_shows_fade_trend(client):
+def test_race_page_shows_fade_trend(client):
     user = _register(client)
     for day, h1, h2 in (("2026-08-15", 300.0, 390.0), ("2026-09-27", 330.0, 510.0)):
         insert_activity(
@@ -286,7 +286,7 @@ def test_dashboard_shows_fade_trend(client):
              "ngp_first_half_s_per_km": h1, "ngp_second_half_s_per_km": h2},
             user["id"],
         )
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Night fade trend" in r.text
     # Both runs start 06:00 and run 30.75 h, so their second halves
@@ -295,9 +295,9 @@ def test_dashboard_shows_fade_trend(client):
     assert "night fade 54.5%" in r.text
 
 
-def test_dashboard_fade_empty_state(client):
+def test_race_page_fade_empty_state(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Upload a run over 50 km or 6 hours" in r.text
 

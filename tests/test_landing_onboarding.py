@@ -33,7 +33,7 @@ def test_logged_out_root_renders_landing_page(client):
     assert 'href="/register"' in r.text
     assert 'href="/login"' in r.text
     # The landing page sells the product; it is not the dashboard.
-    assert "Know what the night does to you." in r.text
+    assert "Your plan, on your watch." in r.text
     assert "Night fade" in r.text
     assert "Fuel against your targets" in r.text
     assert "Race execution plans" in r.text

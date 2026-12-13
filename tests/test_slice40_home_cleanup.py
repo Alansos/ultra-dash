@@ -1,6 +1,7 @@
 """Slice 40 (Home cleanup): Home renders exactly five sections, in
-the spec order - Next race, Fitness, Night fade trend, Sleep, Recent
-activities - and nothing else. The sections that used to live on Home
+the spec order - Today hero, Next race, Fitness, Sleep, Recent
+activities - and nothing else. (Fade trend moved to the Race page
+Dec 13; the Today hero took its slot.) The sections that used to live on Home
 (heatmap + weekly volume, race prep + plan, setup) live on the pages
 they belong to: Activities, Race, Settings.
 
@@ -64,7 +65,7 @@ def _seed_populated(client, user):
 def _order(html):
     """Positions of the five Home sections, in page order."""
     return (
-        html.index("Night fade trend"),
+        html.index("today-hero"),
         html.index("Next race"),
         html.index("Fitness"),
         html.index("Sleep"),
@@ -76,9 +77,10 @@ def test_home_has_five_sections_in_spec_order(client):
     _register(client)
     r = client.get("/")
     assert r.status_code == 200
-    fade, nxt, fit, sleep, recent = _order(r.text)
-    # Fade-first home: the fade hero leads, the rest drop below it.
-    assert fade < nxt < fit < sleep < recent
+    today, nxt, fit, sleep, recent = _order(r.text)
+    # Today-first home: the plan hero leads, the rest drop below it.
+    assert today < nxt < fit < sleep < recent
+    assert "Night fade trend" not in r.text
 
 
 def test_home_sections_in_order_with_data(client):
@@ -90,11 +92,11 @@ def test_home_sections_in_order_with_data(client):
     # Every section actually renders its content, not just its heading.
     assert "Frozen Gnome" in html
     assert "CTL" in html
-    assert "night fade 30.0%" in html
+    assert "night fade 30.0%" not in html
     assert "No sleep data yet" in html
     assert "Recent activities" in html
-    nxt, fit, fade, sleep, recent = _order(html)
-    assert nxt < fit < fade < sleep < recent
+    today, nxt, fit, sleep, recent = _order(html)
+    assert today < nxt < fit < sleep < recent
 
 
 def test_home_has_no_moved_sections(client):
@@ -129,7 +131,8 @@ def test_relocated_sections_live_on_their_pages(client):
     r = client.get("/race-plan")
     assert r.status_code == 200
     for heading in ("Race preparation", "Taper guidance",
-                    "Race predictions", "Descent load"):
+                    "Race predictions", "Descent load",
+                    "Night fade trend"):
         assert heading in r.text, heading
     r = client.get("/settings")
     assert r.status_code == 200

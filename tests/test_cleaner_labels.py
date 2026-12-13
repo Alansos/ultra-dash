@@ -1,6 +1,6 @@
 """Tests for the cleaner slice: plain-language labels/tooltips and the
-dashboard fade card restyled to mockup C (bare type - no card chrome,
-no image, no kanji watermark, no left-edge bar).
+fade trend card's plain-language copy (the card itself moved to
+the Race page Dec 13 when fade was demoted from the Home hero).
 
 Adyn's Dec 2 feedback was that normal runners do not understand
 NGP/rTSS. Every jargon metric now carries a one-line plain-language
@@ -39,49 +39,38 @@ def _seed_long_runs(user_id):
 
 
 def _fade_section(html):
-    """The fade hero <section>...</section> block. The bare hero is
-    the only section with id="fade-hero", so anchor on its opening
-    tag (not the label text, which also appears in a comment)."""
-    start = html.index('<section id="fade-hero"')
-    end = html.index("</section>", start)
+    """The fade trend card block on the Race page (demoted from the
+    Home hero Dec 13), anchored on its opening tag."""
+    start = html.index('<div class="card" id="fade-trend">')
+    end = html.index('id="night-timeline"', start)
     return html[start:end]
 
 
-def _assert_no_card_container(section):
-    """No .card container around the fade display: the old markup was
-    <section class="card span-4">. The heading's card-icon SVG is
-    not a card container, so match the `card` class token itself
-    (with a space or closing quote after it), not the bare prefix
-    `class="card`, which also matches `class="card-icon"."""
-    assert 'class="card ' not in section
-    assert 'class="card"' not in section
-
-
 # ---------------------------------------------------------------------------
-# Fade card C: bare type
+# Fade trend card on the Race page
 # ---------------------------------------------------------------------------
 
-def test_dashboard_fade_card_is_bare_mockup_c(client):
+def test_race_page_fade_card_plain_language(client):
     _register(client)
     from app.auth import get_user_by_email
     user_id = get_user_by_email("alan@test.com")["id"]
     _seed_long_runs(user_id)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     section = _fade_section(r.text)
-    assert section.startswith('<section id="fade-hero"')
-    _assert_no_card_container(section)
+    assert section.startswith('<div class="card" id="fade-trend">')
     assert "watermark" not in section.lower()
     assert "fadeChart" in section
-    # Mockup C's big volt number, larger than the old 40px card number.
-    assert "font-size:56px" in section
+    # Supporting-card number, not the old 56px hero number.
+    assert "font-size:34px" in section
+    assert "font-size:56px" not in section
     # Plain-language meaning of the number, last long run first.
     assert "Second half 54.5% slower than the first half" in r.text
-    assert ("title=\"Fade — how much slower your second half was"
+    assert ("title=\"Fade - how much slower your second half was"
             " than your first half\"") in r.text
 
 
-def test_dashboard_fade_negative_reads_faster(client):
+def test_race_page_fade_negative_reads_faster(client):
     _register(client)
     from app.auth import get_user_by_email
     user_id = get_user_by_email("alan@test.com")["id"]
@@ -93,18 +82,17 @@ def test_dashboard_fade_negative_reads_faster(client):
          "ngp_second_half_s_per_km": 360.0},
         user_id,
     )
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     assert "Second half 10.0% faster than the first half" in r.text
 
 
-def test_dashboard_fade_card_empty_state_still_bare(client):
+def test_race_page_fade_card_empty_state(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     section = _fade_section(r.text)
-    assert section.startswith('<section id="fade-hero"')
-    _assert_no_card_container(section)
+    assert section.startswith('<div class="card" id="fade-trend">')
     assert "Upload a run over 50 km or 6 hours" in r.text
 
 

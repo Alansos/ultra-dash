@@ -1,4 +1,8 @@
 # See https://fly.io/docs/app-guides/continuous-deployment-with-github-actions/
+#
+# Tests gate the deploy: the full pytest suite runs in parallel on GitHub's
+# machines first, and Fly only deploys if every test passes. A red suite
+# blocks the deploy and GitHub emails the failure.
 
 name: Fly Deploy
 on:
@@ -7,8 +11,25 @@ on:
       - main
       - master
 jobs:
+  test:
+    name: Run tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      # pytest-xdist is CI-only: it parallelizes the suite across the
+      # runner's cores. It is deliberately not in requirements.txt, so
+      # local environments stay unchanged.
+      - run: pip install pytest-xdist==3.9.0
+      - run: python -m pytest -q -n auto
   deploy:
     name: Deploy app
+    needs: test
     runs-on: ubuntu-latest
     concurrency: deploy-group    # optional: ensure only one action runs at a time
     steps:

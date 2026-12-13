@@ -1,12 +1,12 @@
-"""Tests for the fade-first home screen + night timeline.
+"""Tests for the night timeline + fade trend as a supporting
+diagnostic on the Race page (demoted from the Home hero Dec 13:
+fade decreasing can just mean a fitter runner, so plan and fuel
+lead and fade is evidence inside the race report).
 
-The dashboard leads with the fade hero (the Night fade trend
-section, moved first and kept bare - mockup C, no card chrome, no
-image, no watermark, no edge bar) and a night timeline right under
-it: night hours (22:00-05:00) shaded, pace as an ice-blue line, drawn
-from the same run's quarter NGP data. The existing cards (Next
-race, Fitness, Sleep, Recent activities) stay, only re-ordered
-below the hero.
+The Race page carries the Night fade trend card and the night
+timeline under it: night hours (22:00-05:00) shaded, pace as an
+ice-blue line, drawn from the same run's quarter NGP data. Home
+leads with today instead and shows no fade hero.
 """
 
 import pytest
@@ -58,23 +58,13 @@ def _seed_day_run(user_id):
 
 
 def _hero_section(html):
-    start = html.index('<section id="fade-hero"')
-    return html[start:html.index("</section>", start)]
-
-
-def _assert_no_card_container(section):
-    """No .card container around the fade display: the old markup was
-    <section class="card span-4">. The heading's card-icon SVG is
-    not a card container, so match the `card` class token itself
-    (with a space or closing quote after it), not the bare prefix
-    `class="card`, which also matches `class="card-icon"."""
-    assert 'class="card ' not in section
-    assert 'class="card"' not in section
+    start = html.index('<div class="card" id="fade-trend">')
+    return html[start:html.index('id="night-timeline"', start)]
 
 
 def _timeline_section(html):
-    start = html.index('<section id="night-timeline"')
-    return html[start:html.index("</section>", start)]
+    start = html.index('<div id="night-timeline">')
+    return html[start:html.index("</div>\n</div>", start)]
 
 
 # ---------------------------------------------------------------------------
@@ -152,19 +142,18 @@ def test_latest_fade_activity_picks_the_newest_with_quarters():
 
 
 # ---------------------------------------------------------------------------
-# Dashboard: hero first, timeline under it, cards below
+# Race page: fade trend card, timeline under it; Home has neither
 # ---------------------------------------------------------------------------
 
-def test_hero_is_first_and_shows_correct_fade_number(client):
+def test_race_page_fade_card_shows_correct_fade_number(client):
     _register(client)
     _seed_miami_like(_user_id(client))
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     html = r.text
     hero = _hero_section(html)
-    assert html.index("fade-hero") < html.index("Next race")
-    assert hero.startswith('<section id="fade-hero"')
-    _assert_no_card_container(hero)
+    assert hero.startswith('<div class="card" id="fade-trend">')
+    assert "supporting diagnostic" in hero
     # (397 - 346) / 346 = 14.7%: the halves formula, unchanged.
     assert "14.7%" in hero
     assert "Second half 14.7% slower than the first half" in hero
@@ -177,11 +166,10 @@ def test_hero_is_first_and_shows_correct_fade_number(client):
 def test_timeline_renders_night_shading(client):
     _register(client)
     _seed_miami_like(_user_id(client))
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     html = r.text
-    assert html.index("night-timeline") > html.index("fade-hero")
-    assert html.index("night-timeline") < html.index("Next race")
+    assert html.index("night-timeline") > html.index("fade-trend")
     section = _timeline_section(html)
     assert "<svg" in section
     assert "NIGHT" in section
@@ -195,7 +183,7 @@ def test_timeline_renders_night_shading(client):
 def test_timeline_day_run_has_line_but_no_shading(client):
     _register(client)
     _seed_day_run(_user_id(client))
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     section = _timeline_section(r.text)
     assert "<svg" in section
@@ -207,7 +195,7 @@ def test_timeline_day_run_has_line_but_no_shading(client):
 
 def test_no_long_run_shows_empty_states(client):
     _register(client)
-    r = client.get("/")
+    r = client.get("/race-plan")
     assert r.status_code == 200
     hero = _hero_section(r.text)
     assert "Upload a run over 50 km or 6 hours" in hero
@@ -216,12 +204,13 @@ def test_no_long_run_shows_empty_states(client):
     assert "night timeline will show here" in section
 
 
-def test_existing_cards_still_below_the_hero(client):
+def test_home_leads_with_today_not_fade(client):
     _register(client)
     _seed_miami_like(_user_id(client))
     r = client.get("/")
     assert r.status_code == 200
     html = r.text
-    hero_pos = html.index("fade-hero")
-    for heading in ("Next race", "Fitness", "Sleep", "Recent activities"):
-        assert html.index(heading) > hero_pos, heading
+    assert "fade-hero" not in html
+    assert "Night fade trend" not in html
+    assert "night-timeline" not in html
+    assert html.index("today-hero") < html.index("Next race")

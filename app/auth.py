@@ -126,10 +126,14 @@ def invalidate_password(user_id: int):
     conn.close()
 
 def get_user_by_id(user_id: int):
-    """Return the user (id, email, display_name, username, email_opt_in, email_verified, google_id, race_date, share_token, units, created_at) or None."""
+    """Return the user (id, email, display_name, username, email_opt_in, email_verified, google_id, race_date, share_token, units, created_at, has_photo) or None.
+
+    has_photo is a boolean flag only - the photo bytes are never loaded
+    here, so every page can render the sidebar avatar (photo when set,
+    initial otherwise) without dragging a BLOB through each request."""
     conn = get_connection()
     row = conn.execute(
-      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, google_id, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, google_id, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at, (photo IS NOT NULL) AS has_photo FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -268,7 +272,7 @@ def search_users(query: str, limit: int = 20):
     like = f"%{q}%"
     conn = get_connection()
     rows = conn.execute(
-        "SELECT id, display_name, username, created_at FROM users "
+        "SELECT id, display_name, username, created_at, (photo IS NOT NULL) AS has_photo FROM users "
         "WHERE username IS NOT NULL AND username != '' "
         "AND (LOWER(username) LIKE LOWER(?) OR LOWER(display_name) LIKE LOWER(?)) "
         "ORDER BY username LIMIT ?",
@@ -278,11 +282,14 @@ def search_users(query: str, limit: int = 20):
 
 
 def get_all_users():
-    """All users (id, email, display_name, username, email_opt_in),
+    """All users (id, email, display_name, username, email_opt_in,
+    weekly_email_last_sent_week, weekly_email_last_attempt_at),
     for the scheduled weekly email."""
     conn = get_connection()
     rows = conn.execute(
-        "SELECT id, email, display_name, username, email_opt_in FROM users ORDER BY id"
+        "SELECT id, email, display_name, username, email_opt_in, "
+        "weekly_email_last_sent_week, weekly_email_last_attempt_at "
+        "FROM users ORDER BY id"
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]

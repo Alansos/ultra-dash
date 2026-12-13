@@ -57,68 +57,23 @@ h2 .card-icon { vertical-align: -5px; }
 </div>
 {% endif %}
 
-<!-- Fade hero: the Night fade trend section, moved first on the page
-     and kept bare (mockup C) - no card chrome, no image, no
-     watermark, no edge bar. Just the number, the quarter bars, and
-     the trend chart on midnight, like a results sheet. The hero
-     supersedes card C's in-grid position, not its treatment. -->
-<section id="fade-hero" style="padding:6px 4px 0; margin-bottom:28px;">
-  <div style="font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--hero); font-weight:600;"><svg class="card-icon" data-card="night-fade" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13.5A8.5 8.5 0 0 1 10.5 4 8.5 8.5 0 1 0 20 13.5z"/><path d="M18.5 2.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#A78BFA" stroke="none"/></svg> Night fade trend <span style="color:var(--silver);">&nbsp;&middot;&nbsp; Long runs</span></div>
-  {% if fade_trend %}
-  <div style="font-family:'Oswald', 'Inter', sans-serif; font-size:56px; font-weight:700; line-height:1.05; color:var(--hero); margin:6px 0 2px;" title="Fade — how much slower your second half was than your first half">{{ fade_trend[-1].fade_pct }}%</div>
-  <p style="font-size:13px; color:var(--silver); line-height:1.5;">{% if fade_trend[-1].fade_pct >= 0 %}Second half {{ fade_trend[-1].fade_pct }}% slower than the first half{% else %}Second half {{ fade_trend[-1].fade_pct | abs }}% faster than the first half{% endif %} &middot; Last long run {{ fade_trend[-1].date }} &middot; {{ fade_trend[-1].km }} {{ unit_label }}</p>
-  {% if night_timeline %}
-  <div style="display:flex; gap:8px; align-items:flex-end; margin-top:16px; height:118px;">
-    {% for q in night_timeline.quarters %}
-    <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%;">
-      <div style="font-size:11px; font-weight:600; color:var(--moonlight); margin-bottom:4px;">{{ q.pace }}</div>
-      <div style="width:100%; height:{{ q.bar_pct }}%; max-height:82px; background:var(--hero); border-radius:4px 4px 0 0; opacity:.85;"></div>
-      <div style="font-size:10px; color:var(--silver); margin-top:4px;">{{ q.label }}</div>
-    </div>
-    {% endfor %}
-  </div>
-  <p class="muted">NGP pace by quarter, {{ pace_label }} — taller is slower. Last long run {{ night_timeline.date }}.</p>
-  {% endif %}
-  <canvas id="fadeChart"></canvas>
-  {% for r in fade_trend %}
-  <p>{{ r.date }} — {{ r.km }} {{ unit_label }} · {% if r.is_night_fade %}night fade{% else %}fade{% endif %} {{ r.fade_pct }}%</p>
-  {% endfor %}
-  <p class="muted">Fade % is descriptive arithmetic on your watch data, not a prediction.</p>
+<!-- Today hero: Home leads with the plan, not fade (Dec 13
+     demotion). Today's scheduled workout, or rest, or the clean
+     no-plan state pointing at import / AI plan. Fade trend and
+     the night timeline live on the Race page as supporting
+     diagnostics. -->
+<section id="today-hero" style="padding:6px 4px 0; margin-bottom:28px;">
+  <div style="font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--hero); font-weight:600;"><svg class="card-icon" data-card="today" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg> Today <span style="color:var(--silver);">&nbsp;&middot;&nbsp; {{ today_summary.today_label }}</span></div>
+  <div style="font-family:'Oswald', 'Inter', sans-serif; font-size:44px; font-weight:700; line-height:1.08; color:var(--moonlight); margin:8px 0 4px;">{{ today_summary.headline }}</div>
+  {% if today_summary.state == 'no_plan' %}
+  <p style="font-size:14px; color:var(--silver); line-height:1.55; max-width:560px;">No training plan yet. Import your coach's plan as-is, or generate one with AI, then push it to your watch for step-by-step guidance.</p>
+  <p style="margin-top:14px;"><a class="btn" href="/plan/import">Import a coach plan</a> <a class="btn btn-secondary" href="/plan">Build me an AI plan</a></p>
   {% else %}
-  <p class="muted">Upload a run over 50 km or 6 hours and your fade trend will show here.</p>
+  <p style="font-size:14px; color:var(--silver); line-height:1.55; max-width:560px;">{{ today_summary.detail }}</p>
+  {% if next_workout and today_summary.state in ('rest', 'gap', 'strength') %}
+  <p style="font-size:14px; color:var(--silver); line-height:1.55;">Next workout: <strong style="color:var(--moonlight);">{{ next_workout.name }}</strong> &middot; {{ next_workout.date_label }} &middot; {{ next_workout.status_label }}</p>
   {% endif %}
-</section>
-
-<!-- Night timeline: where the fade happened. Night hours (22:00-05:00)
-     are shaded, pace is the ice-blue line - drawn from the same run's
-     quarter NGP data, never invented. -->
-<section id="night-timeline" style="padding:6px 4px 0; margin-bottom:28px;">
-  <div style="font-size:10.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--silver); font-weight:600;"><span style="color:var(--hero);">Night timeline</span>{% if night_timeline %} &nbsp;&middot;&nbsp; {{ night_timeline.date }} &middot; {{ night_timeline.km }} {{ unit_label }} &middot; {{ night_timeline.duration_display }}{% endif %}</div>
-  {% if night_timeline %}
-  <p style="font-size:13px; color:var(--silver); line-height:1.5; margin-top:6px;">Where the fade happened. Night hours are shaded, pace is the ice-blue line.</p>
-  <svg viewBox="0 0 335 190" xmlns="http://www.w3.org/2000/svg" style="display:block; width:100%; height:auto; margin-top:10px;" role="img" aria-label="Night timeline for {{ night_timeline.date }}">
-    {% for b in night_timeline.night_bands %}
-    <rect x="{{ b.svg_x }}" y="18" width="{{ b.svg_width }}" height="118" fill="#152032" />
-    {% if b.svg_width > 40 %}
-    <text x="{{ b.svg_x + b.svg_width / 2 }}" y="32" fill="#8FB6E4" font-size="10" text-anchor="middle" letter-spacing="2">&#9790; NIGHT</text>
-    <text x="{{ b.svg_x + b.svg_width / 2 }}" y="46" fill="#8A97AC" font-size="9" text-anchor="middle">{{ b.label }}</text>
-    {% endif %}
-    {% endfor %}
-    <polyline points="{% for q in night_timeline.quarters %}{{ q.svg_x }},{{ q.svg_y }} {% endfor %}" fill="none" stroke="#8FB6E4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
-    {% for q in night_timeline.quarters %}
-    <circle cx="{{ q.svg_x }}" cy="{{ q.svg_y }}" r="4" fill="#060A13" stroke="#8FB6E4" stroke-width="2" />
-    <text x="{{ q.svg_x }}" y="{{ q.svg_y - 10 }}" fill="#E9EEF6" font-size="10.5" text-anchor="middle" font-weight="600">{{ q.pace }}</text>
-    {% endfor %}
-    <line x1="8" y1="150" x2="327" y2="150" stroke="#1D2B42" />
-    {% for a in night_timeline.axis %}
-    <text x="{{ a.svg_x }}" y="166" fill="#8A97AC" font-size="9" text-anchor="{% if loop.first %}start{% elif loop.last %}end{% else %}middle{% endif %}">{{ a.label }}</text>
-    {% endfor %}
-  </svg>
-  {% if night_timeline.is_night_fade %}
-  <p style="font-size:13px; color:var(--silver); line-height:1.5; margin-top:10px;"><span style="color:var(--hero);">&#9790;</span> The second half ran at night. Pace falls off inside the shaded band — that is night fade, drawn instead of described.</p>
-  {% endif %}
-  {% else %}
-  <p class="muted">Run a long run over 50 km or 6 hours and the night timeline will show here.</p>
+  <p style="margin-top:14px;"><a class="btn btn-secondary" href="/calendar">Training calendar &rarr;</a></p>
   {% endif %}
 </section>
 
@@ -242,7 +197,6 @@ h2 .card-icon { vertical-align: -5px; }
 
 <script>
 const pmcSeries = {{ pmc.series | tojson if pmc else '[]' }};
-const fadeTrend = {{ fade_trend | tojson }};
 const hrvSeries7 = {{ hrv.series_7d | tojson }};
 const hrvSeries30 = {{ hrv.series_30d | tojson }};
 const hrvBaseline = {{ hrv.baseline_ms | tojson }};
@@ -252,15 +206,15 @@ if (document.getElementById('hrvChart')) {
   var hrvChart = null;
   function drawHrvChart(days) {
     var series = days === 7 ? hrvSeries7 : hrvSeries30;
-    var datasets = [{ label: 'HRV (ms)', data: series.map(p => p.hrv_ms), borderColor: '#8FB6E4', tension: 0.2 }];
+    var datasets = [{ label: 'HRV (ms)', data: series.map(p => p.hrv_ms), borderColor: '#8FB6E4', tension: 0.2, pointRadius: 0, pointHoverRadius: 4 }];
     if (hrvBaseline !== null) {
-      datasets.push({ label: 'Baseline', data: series.map(() => hrvBaseline), borderColor: '#8A97AC', borderDash: [5, 5], pointRadius: 0, tension: 0 });
+      datasets.push({ label: 'Baseline', data: series.map(() => hrvBaseline), borderColor: '#8A97AC', borderDash: [5, 5], pointRadius: 0, pointHoverRadius: 0, tension: 0 });
     }
     if (hrvChart) hrvChart.destroy();
     hrvChart = new Chart(hrvCtx, {
       type: 'line',
       data: { labels: series.map(p => p.date), datasets: datasets },
-      options: { plugins: { legend: { labels: { color: '#8A97AC' } } },
+      options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { labels: { color: '#8A97AC' } } },
         scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: 8 } }, y: { ticks: { color: '#8A97AC' }, title: { display: true, text: 'HRV ms', color: '#8A97AC' } } } }
     });
     document.querySelectorAll('.hrv-range').forEach(function (btn) {
@@ -274,29 +228,21 @@ if (document.getElementById('hrvChart')) {
 }
 
 if (pmcSeries.length) {
-  // On a phone 90 daily points smoosh into a blob of overlapping markers,
-  // so hide the markers and thin the x-axis labels; desktop keeps the dots.
+  // 90 daily points with a marker on every point reads as a crowded
+  // blob of dots on any screen, so the lines stay clean (hover/tap
+  // still shows the exact daily values) and phone x-axis labels thin out.
   var isMobileChart = window.matchMedia('(max-width: 640px)').matches;
   new Chart(document.getElementById('pmcChart'), {
     type: 'line',
     data: { labels: pmcSeries.map(p => p.date),
       datasets: [
-        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#8FB6E4', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 },
-        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#8A97AC', borderDash: [5, 5], tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 },
+        { label: 'CTL (fitness)', data: pmcSeries.map(p => p.ctl), borderColor: '#8FB6E4', tension: 0.2, pointRadius: 0, pointHoverRadius: 4 },
+        { label: 'ATL (fatigue)', data: pmcSeries.map(p => p.atl), borderColor: '#8A97AC', borderDash: [5, 5], tension: 0.2, pointRadius: 0, pointHoverRadius: 4 },
       ] },
-    options: { plugins: { legend: { labels: { color: '#8A97AC' } } },
+    options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { labels: { color: '#8A97AC' } } },
       scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8A97AC' } } } }
   });
 }
 
-if (fadeTrend.length) {
-  new Chart(document.getElementById('fadeChart'), {
-    type: 'line',
-    data: { labels: fadeTrend.map(r => r.date),
-      datasets: [{ label: 'Fade %', data: fadeTrend.map(r => r.fade_pct), borderColor: '#8FB6E4', tension: 0.2 }] },
-    options: { plugins: { legend: { display: false } },
-      scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: 8 } }, y: { ticks: { color: '#8A97AC' }, title: { display: true, text: 'fade %', color: '#8A97AC' } } } }
-  });
-}
 </script>
 {% endblock %}

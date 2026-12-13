@@ -11,8 +11,9 @@
   {% if results %}
   <div class="card">
     <h2>Results</h2>
+    {% from "_avatar.html" import avatar %}
     {% for r in results %}
-    <p><a href="/u/{{ r.username }}">{{ r.display_name or r.username }}</a> <span class="muted">@{{ r.username }}</span></p>
+    <p class="follow-row">{{ avatar(r.username, r.has_photo, r.username|first|upper) }}<a href="/u/{{ r.username }}">{{ r.display_name or r.username }}</a> <span class="muted">@{{ r.username }}</span></p>
     {% endfor %}
   </div>
   {% else %}

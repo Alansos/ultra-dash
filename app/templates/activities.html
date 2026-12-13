@@ -102,14 +102,15 @@ new Chart(document.getElementById('weeklyChart'), {
     scales: { x: { ticks: { color: '#8A97AC' } }, y: { ticks: { color: '#8A97AC' } } } }
 });
 
-// On a phone 90+ daily points smoosh into a blob of overlapping markers,
-// so hide the markers and thin the x-axis labels; desktop keeps the dots.
+// 90+ daily points with a marker on every point reads as a crowded
+// blob of dots on any screen, so the line stays clean (hover/tap
+// still shows the exact value) and phone x-axis labels thin out.
 var isMobileChart = window.matchMedia('(max-width: 640px)').matches;
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#8FB6E4', tension: 0.2, pointRadius: isMobileChart ? 0 : 3, pointHoverRadius: isMobileChart ? 4 : 3 }] },
-  options: { plugins: { legend: { display: false } },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#8FB6E4', tension: 0.2, pointRadius: 0, pointHoverRadius: 4 }] },
+  options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false } },
     scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: isMobileChart ? 4 : 8, maxRotation: isMobileChart ? 0 : 50 } }, y: { ticks: { color: '#8A97AC' } } } }
 });
 </script>

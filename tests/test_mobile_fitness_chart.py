@@ -1,8 +1,8 @@
-"""Tests for the mobile Fitness / PMC chart fix: on a phone the 90
-daily CTL/ATL points smoosh into a blob of overlapping markers with
-crowded angled x-axis labels. On small screens the chart hides the
-point markers and thins the x-axis ticks; desktop keeps the dots
-and the full 90-point series."""
+"""Tests for the Fitness / PMC chart marker fix: 90 daily CTL/ATL
+points with a marker on every point read as a crowded blob of dots
+on any screen (Alan, Dec 13). Lines are clean everywhere - no
+per-point markers, hover/tap still shows exact daily values - and
+small screens thin the x-axis ticks. Full 90-point series kept."""
 
 import json
 import re
@@ -52,15 +52,14 @@ def _dashboard_html(client):
     return r.text
 
 
-def test_mobile_chart_hides_point_markers(client):
-    # The mobile branch is a matchMedia check; markers are off (0)
-    # on small screens and stay on (3) on desktop.
+def test_chart_hides_point_markers_everywhere(client):
+    # No per-point dots on desktop or phone; hover/tap marker stays
+    # so exact daily CTL/ATL values are still one tap away.
     text = _dashboard_html(client)
     assert "window.matchMedia('(max-width: 640px)')" in text
-    assert "pointRadius: isMobileChart ? 0 : 3" in text
-    # Hover still shows a marker so tapping a point on the phone
-    # still reveals its values.
-    assert "pointHoverRadius: isMobileChart ? 4 : 3" in text
+    assert text.count("pointRadius: 0, pointHoverRadius: 4") >= 2
+    assert "pointRadius: isMobileChart" not in text
+    assert "interaction: { mode: 'index', intersect: false }" in text
 
 
 def test_mobile_chart_thins_x_axis_labels(client):
@@ -70,10 +69,9 @@ def test_mobile_chart_thins_x_axis_labels(client):
 
 
 def test_mobile_chart_config_only_in_pmc_chart(client):
-    # The mobile branch belongs to the Fitness chart only; the HRV
-    # and fade charts are untouched.
+    # The mobile x-axis branch belongs to the Fitness chart only.
     text = _dashboard_html(client)
-    assert text.count("isMobileChart") == 7
+    assert text.count("isMobileChart") == 3
     pmc_block = text.index("if (pmcSeries.length)")
     assert "isMobileChart" not in text[:pmc_block]
 

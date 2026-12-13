@@ -35,7 +35,7 @@ CARD_BORDER = 1
 CELL_PAD = 3.2
 INPUT_PAD = 3.2
 INPUT_BORDER = 1
-BTN_PAD = 6.4
+BTN_PAD = 8.0  # .5rem a side
 BTN_BORDER = 1
 BTN_GAP = 4
 HOUR_COL = 26
@@ -112,15 +112,15 @@ def test_fuel_log_mobile_markup_hides_notes_and_vs_target(client):
     style = _fuel_style(html)
     assert "@media (max-width:640px)" in style
     assert ".fuel-log-table .col-mobile-hide { display:none; }" in style
-    assert ".fuel-log-table { table-layout:fixed; }" in style
+    assert ".fuel-log-table { table-layout:fixed; width:100%; }" in style
     # Fixed narrow columns for the hour and the three inputs.
     assert ".fuel-log-table th:nth-child(1) { width:26px; }" in style
     assert ".fuel-log-table th:nth-child(4) { width:48px; }" in style
     # Narrower inputs and smaller preset buttons on phones.
     assert ('.fuel-log-table input[type="number"] { width:100%;'
             ' font-size:.8rem; padding:.3rem .2rem; }') in style
-    assert (".fuel-log-table .fuel-presets .preset { font-size:.65rem;"
-            " padding:.25rem .4rem;") in style
+    assert (".fuel-log-table .fuel-presets .preset { font-size:.7rem;"
+            " padding:.45rem .5rem; min-height:36px;") in style
 
 
 def test_fuel_log_mobile_inputs_and_presets_present(client):
@@ -155,7 +155,7 @@ def test_fuel_log_mobile_measured_width_fits(client):
     hour_font = _font(13.6)   # td font-size .85rem
     input_font = _font(12.8)  # input font-size .8rem
     header_font = _font(8.8)  # th font-size .55rem, letter-spacing 0
-    btn_font = _font(10.4)    # preset font-size .65rem
+    btn_font = _font(11.2)    # preset font-size .7rem
     # Hour column: widest hour label plus cell padding.
     hour_w = hour_font.getlength("28") + 2 * CELL_PAD
     assert hour_w <= HOUR_COL
@@ -168,18 +168,18 @@ def test_fuel_log_mobile_measured_width_fits(client):
     # Headers wrap, so the widest single word must fit its column.
     assert header_font.getlength("SODIUM") + 2 * CELL_PAD <= INPUT_COL
     assert header_font.getlength("CARBS") + 2 * CELL_PAD <= INPUT_COL
-    # Preset buttons wrap two per row inside the leftover column.
+    # Preset buttons wrap inside the leftover column (two per row
+    # at 390px, one per row at 360px with the bigger tap targets);
+    # the widest single button must always fit, so no button is
+    # ever clipped.
     btn_w = {t: btn_font.getlength(t) + 2 * BTN_PAD + 2 * BTN_BORDER
              for t in ("+Tailwind", "+Gel", "+Coke", "+Water")}
-    rows = [["+Tailwind", "+Gel"], ["+Coke", "+Water"]]
     for viewport in (390, 360):
         usable = _usable_width(viewport)
         presets_col = usable - HOUR_COL - 3 * INPUT_COL
         assert presets_col > 0
-        for row in rows:
-            row_w = sum(btn_w[t] for t in row) + BTN_GAP * (len(row) - 1)
-            assert row_w <= presets_col, (viewport, row, row_w,
-                                          presets_col)
+        for label, w in btn_w.items():
+            assert w <= presets_col, (viewport, label, w, presets_col)
         # The fixed columns plus the presets column are the table.
         assert HOUR_COL + 3 * INPUT_COL + presets_col == usable
 
@@ -199,7 +199,7 @@ def test_font_helper_measures_with_basic_layout_engine():
         assert _font(px).getlength(text) == expected
 
 
-def test_fuel_log_desktop_layout_unchanged(client):
+def test_fuel_log_desktop_table_contained(client):
     act_id = _seed_run(client)
     upsert_fuel_log(act_id, 1, 75, 450, 650, "gel")
     html = _fuel_html(client, act_id)
@@ -217,10 +217,20 @@ def test_fuel_log_desktop_layout_unchanged(client):
     assert 'name="notes_1"' in html
     assert "100.0% carbs" in html
     assert "100.0% sodium" in html
-    # The style block is only a max-width:640px media query, so
-    # nothing about the desktop render changes.
-    style = _fuel_style(html).strip()
-    assert style.startswith("@media (max-width:640px)")
+    # Desktop containment rules live outside the media query:
+    # fixed layout, percentage columns, shrinkable inputs, and
+    # wrapping preset buttons keep vs target and the + buttons
+    # inside the card instead of clipping at the right edge.
+    style = _fuel_style(html)
+    desktop = style.split("@media (max-width:640px)")[0]
+    assert ".fuel-log-table { table-layout:fixed; width:100%; }" in desktop
+    assert ".fuel-log-table th:nth-child(7) { width:24%; }" in desktop
+    assert (".fuel-log-table input { width:100%; min-width:0;"
+            " box-sizing:border-box; }") in desktop
+    assert "white-space:nowrap" in desktop
+    # The vs-target bars above the table are contained too.
+    assert ".fuel-strip { max-width:100%; }" in desktop
+    assert ".fuel-strip .fuel-bar { min-width:0; }" in desktop
 
 
 def test_fuel_log_ajax_fragment_keeps_mobile_rules(client):

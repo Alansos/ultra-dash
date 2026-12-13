@@ -68,6 +68,7 @@ def init_db():
     _migrate_users_username()
     _migrate_follows()
     _migrate_users_email_opt_in()
+    _migrate_users_weekly_email_schedule()
     _migrate_race_plans()
     _migrate_users_ultrasignup_url()
     _migrate_users_ultrasignup_age_group()
@@ -1085,6 +1086,15 @@ def _migrate_garmin_connections():
         conn.execute("ALTER TABLE garmin_connections ADD COLUMN refresh_token TEXT")
     if "expires_at" not in cols:
         conn.execute("ALTER TABLE garmin_connections ADD COLUMN expires_at INTEGER")
+    if "garmin_user_id" not in cols:
+        # Activity File pings identify the user only by Garmin's
+        # userId; stored at connect time to map pings to accounts.
+        conn.execute(
+            "ALTER TABLE garmin_connections ADD COLUMN garmin_user_id TEXT")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_garmin_user_id "
+        "ON garmin_connections(garmin_user_id) "
+        "WHERE garmin_user_id IS NOT NULL")
     conn.commit()
     conn.close()
 
@@ -1114,13 +1124,14 @@ def get_garmin_connection(user_id):
         "access_token": access_token,
         "refresh_token": refresh_token,
         "expires_at": data.get("expires_at"),
+        "garmin_user_id": data.get("garmin_user_id"),
         "created_at": data.get("created_at"),
         "updated_at": data.get("updated_at"),
     }
 
 
 def save_garmin_connection(user_id, access_token, refresh_token=None,
-                           expires_at=None):
+                           expires_at=None, garmin_user_id=None):
     """Insert or replace the user's Garmin access token + refresh
     token + expiry. Both tokens are encrypted before they are
     stored; without TOKEN_ENCRYPTION_KEY this raises TokenCryptoError
@@ -1128,18 +1139,35 @@ def save_garmin_connection(user_id, access_token, refresh_token=None,
     conn = get_connection()
     conn.execute(
         """INSERT INTO garmin_connections
-           (user_id, access_token, refresh_token, expires_at, updated_at)
-           VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+           (user_id, access_token, refresh_token, expires_at,
+            garmin_user_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
            ON CONFLICT(user_id) DO UPDATE SET
              access_token = excluded.access_token,
              refresh_token = excluded.refresh_token,
              expires_at = excluded.expires_at,
+             garmin_user_id = COALESCE(excluded.garmin_user_id,
+                                       garmin_connections.garmin_user_id),
              updated_at = CURRENT_TIMESTAMP""",
         (user_id, encrypt_token(access_token),
-         encrypt_token(refresh_token), expires_at),
+         encrypt_token(refresh_token), expires_at, garmin_user_id),
     )
     conn.commit()
     conn.close()
+
+
+def get_garmin_connection_by_garmin_user_id(garmin_user_id):
+    """The connection row for a Garmin userId from a ping, or None."""
+    if not garmin_user_id:
+        return None
+    conn = get_connection()
+    row = conn.execute(
+        "SELECT user_id FROM garmin_connections WHERE garmin_user_id = ?",
+        (garmin_user_id,)).fetchone()
+    conn.close()
+    if row is None:
+        return None
+    return get_garmin_connection(row[0])
 
 
 def delete_garmin_connection(user_id):
@@ -1609,6 +1637,62 @@ def set_email_opt_in(user_id, opted_in):
     conn.execute(
         "UPDATE users SET email_opt_in = ? WHERE id = ?",
         (1 if opted_in else 0, user_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _migrate_users_weekly_email_schedule():
+    """Add the scheduled-weekly-email bookkeeping columns.
+    weekly_email_last_sent_week holds the week key (the Sunday's
+    date, ISO) of the last scheduled send, so the 15-minute trigger
+    can fire any number of times and each user still gets exactly
+    one email per week. weekly_email_last_attempt_at stamps the
+    last scheduled attempt (success or failure) so a failing send
+    retries at most every few hours, never every trigger."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    for col in ("weekly_email_last_sent_week",
+                "weekly_email_last_attempt_at"):
+        if col not in cols:
+            conn.execute(
+                f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    conn.commit()
+    conn.close()
+
+
+def claim_weekly_email_attempt(user_id, week_key, now_iso, retry_cutoff_iso):
+    """Atomically claim this week's scheduled send for one user.
+
+    Succeeds (returns True) only when the user is opted in, this
+    week has not been sent yet, and no attempt was made after
+    retry_cutoff_iso. The claim stamps the attempt time in the same
+    UPDATE, so two triggers racing (or an app restart mid-send) can
+    never both send: exactly one claim wins. A failed send keeps
+    its attempt stamp, so the next retry waits for the cutoff
+    instead of storming every 15 minutes."""
+    conn = get_connection()
+    cur = conn.execute(
+        "UPDATE users SET weekly_email_last_attempt_at = ? "
+        "WHERE id = ? AND email_opt_in = 1 "
+        "AND (weekly_email_last_sent_week IS NULL "
+        "     OR weekly_email_last_sent_week != ?) "
+        "AND (weekly_email_last_attempt_at IS NULL "
+        "     OR weekly_email_last_attempt_at <= ?)",
+        (now_iso, user_id, week_key, retry_cutoff_iso),
+    )
+    conn.commit()
+    claimed = cur.rowcount == 1
+    conn.close()
+    return claimed
+
+
+def mark_weekly_email_sent(user_id, week_key):
+    """Record that this week's scheduled email went out."""
+    conn = get_connection()
+    conn.execute(
+        "UPDATE users SET weekly_email_last_sent_week = ? WHERE id = ?",
+        (week_key, user_id),
     )
     conn.commit()
     conn.close()

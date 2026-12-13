@@ -29,11 +29,15 @@ from app.google_oauth import (GoogleNotConfigured, GoogleOAuthError,
 from app.garmin_oauth import (GarminNotConfigured, GarminOAuthError,
                               authorization_url as garmin_authorization_url,
                               code_challenge as garmin_code_challenge,
+                              delete_registration as garmin_delete_registration,
                               exchange_code as garmin_exchange_code,
+                              fetch_user_id as garmin_fetch_user_id,
                               garmin_configured,
                               get_client_credentials as garmin_client_credentials,
                               new_code_verifier as garmin_new_code_verifier,
                               new_state as garmin_new_state)
+from app.garmin_sync import ensure_fresh_token as garmin_ensure_fresh_token
+from app.garmin_sync import process_ping as garmin_process_ping
 from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             CorosWorkoutAlreadyPushed,
@@ -62,7 +66,7 @@ from app.metrics import weekly_load, rolling_7day, detect_spikes, detect_back_to
 from app.push import (PushNotConfigured, notify_sync_imported,
                       notify_user, send_to_subscription, test_payload,
                       vapid_configured, vapid_public_key, welcome_payload)
-from app.weekly_email import EmailError, send_weekly_email_for_user, send_password_reset_email, send_verification_email
+from app.weekly_email import EmailError, run_due_weekly_emails, send_weekly_email_for_user, send_password_reset_email, send_verification_email
 from app.metrics import race_prep_context, long_runs, race_plan_context, parse_goal_time, suggested_goal_s, search_seeded_races, get_seeded_race, personal_records
 from app.runsignup import RunSignupError, runsignup_configured, search_runsignup_races
 from app.share_image import TEMPLATES, extract_route_points, render_share_image
@@ -553,11 +557,28 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     fitness = get_fitness_assessment(user["id"])
     plan_threshold = threshold_pace or (fitness or {}).get("threshold_pace_s_per_km")
     prs = personal_records(acts)
-    # Fade hero: the most recent run with quarter NGP data drives
-    # both the hero quarter bars and the night timeline below it.
-    hero_activity = latest_fade_activity(acts)
-    hero_timeline = (night_timeline(hero_activity, units=units)
-                     if hero_activity else None)
+    # Home leads with today, not fade (Dec 13 demotion): the active
+    # plan's today summary, same logic as the calendar top card,
+    # owner-scoped like the calendar route. Fade trend + night
+    # timeline live on the Race page as supporting diagnostics.
+    training_plan = get_training_plan(user["id"])
+    plan_days = (list_plan_days(user["id"], training_plan["id"])
+                 if training_plan else [])
+    today = date.today()
+    today_summary = _calendar_today_summary(
+        training_plan, plan_days, units, today)
+    next_workout = None
+    for day in plan_days:
+        try:
+            day_date = date.fromisoformat(day.get("date") or "")
+        except ValueError:
+            continue
+        if day_date > today and day.get("kind") != "rest":
+            next_workout = _plan_day_display(
+                day, units, today, with_status=True)
+            next_workout["date_label"] = (
+                day_date.strftime("%A, %B ") + str(day_date.day))
+            break
 
     return templates.TemplateResponse(request, "index.html", {
     "user": user,
@@ -584,8 +605,8 @@ def dashboard(request: Request, background_tasks: BackgroundTasks):
     "dashboard_message": request.session.pop("dashboard_message", None),
     "acwr_gauge": acwr_gauge(acute_chronic_ratio(acts)),
     "pmc": pmc(acts),
-    "fade_trend": fade_trend(acts, units=units),
-    "night_timeline": hero_timeline,
+    "today_summary": today_summary,
+    "next_workout": next_workout,
     "fuel_targets": get_fuel_targets(user["id"]),
     "sleep": sleep,
     "hrv": hrv,
@@ -694,6 +715,37 @@ def save_threshold_pace(request: Request, threshold_pace: str = Form("")):
                         race_prep_html=_race_prep_fragment(updated, units))
     return RedirectResponse("/settings", status_code=303)
 
+def _race_picker_search(query):
+    """Seeded-directory + RunSignup race lookup for the picker.
+    Shared by the full page (no-JS) and the in-place search."""
+    picker_results = search_seeded_races(query) if query else []
+    runsignup_results = []
+    runsignup_error = None
+    if query and runsignup_configured():
+        try:
+            runsignup_results = search_runsignup_races(query)
+        except RunSignupError as exc:
+            runsignup_error = str(exc)
+    return {"picker_query": query,
+            "picker_results": picker_results,
+            "runsignup_results": runsignup_results,
+            "runsignup_configured": runsignup_configured(),
+            "runsignup_error": runsignup_error}
+
+
+@app.get("/race-plan/search")
+def race_picker_search(request: Request, q: str = ""):
+    """In-place race lookup: returns just the results fragment as
+    JSON so searching never reloads the race-plan page or loses
+    what the user typed below. Login required."""
+    user = current_user(request)
+    if user is None:
+        return _login_response(request)
+    ctx = _race_picker_search((q or "").strip())
+    html = templates.get_template(
+        "_race_picker_results.html").render(ctx)
+    return _json_ok("", results_html=html)
+
 @app.get("/race-plan")
 def race_plan_page(request: Request, q: str = ""):
     """Race execution plan: the inputs form plus the computed plan
@@ -715,14 +767,10 @@ def race_plan_page(request: Request, q: str = ""):
     distance = plan["distance_km"] if plan else 50.0
     suggested = suggested_goal_s(distance, fitness)
     query = (q or "").strip()
-    picker_results = search_seeded_races(query) if query else []
-    runsignup_results = []
-    runsignup_error = None
-    if query and runsignup_configured():
-        try:
-            runsignup_results = search_runsignup_races(query)
-        except RunSignupError as exc:
-            runsignup_error = str(exc)
+    picker = _race_picker_search(query)
+    picker_results = picker["picker_results"]
+    runsignup_results = picker["runsignup_results"]
+    runsignup_error = picker["runsignup_error"]
     prefill = request.session.pop("race_pick", None)
     if prefill:
         form_values = {
@@ -746,6 +794,11 @@ def race_plan_page(request: Request, q: str = ""):
     sleep = sleep_summary(get_sleep_for_user(user["id"]))
     race_prep = _race_prep_context(user, acts, units, sleep=sleep, fitness=fitness)
     descent = descent_load_summary(acts)
+    # Fade demoted to a supporting diagnostic on the Race page
+    # (Dec 13): trend + night timeline sit below the plan itself.
+    fade_activity = latest_fade_activity(acts)
+    fade_timeline = (night_timeline(fade_activity, units=units)
+                     if fade_activity else None)
     race_predictions = _race_prediction_context(fitness, units=units)
     return templates.TemplateResponse(request, "race_plan.html", {
         "user": user,
@@ -760,6 +813,8 @@ def race_plan_page(request: Request, q: str = ""):
         "taper_pct": taper_pct,
         "race_prep": race_prep,
         "descent": descent,
+        "fade_trend": fade_trend(acts, units=units),
+        "night_timeline": fade_timeline,
         "race_predictions": race_predictions,
         "suggested_goal_s": suggested,
         "suggested_goal_display": format_duration(suggested) if suggested else None,
@@ -1299,6 +1354,74 @@ def _plan_review_response(request, user, plan, source, source_label,
     return templates.TemplateResponse(request, "plan_review.html", ctx)
 
 
+def _calendar_today_summary(plan, days, units, today):
+    """What today holds, for the top of the calendar: the scheduled
+    workout (or rest/strength/gap), or where today sits relative to
+    the plan (before it starts, after it ends, no plan at all).
+    Uses date.today() like every other date in the app."""
+    label = today.strftime("%A, %B ") + str(today.day)
+    if plan is None:
+        return {"state": "no_plan", "today_label": label,
+                "headline": "No workout scheduled today",
+                "detail": "You do not have a training plan yet. "
+                          "Generate one with AI or import your "
+                          "coach's plan below.",
+                "day": None}
+    dated = []
+    for day in days:
+        try:
+            dated.append((date.fromisoformat(day.get("date") or ""), day))
+        except ValueError:
+            continue
+    dated.sort(key=lambda pair: pair[0])
+    for day_date, day in dated:
+        if day_date == today:
+            display = _plan_day_display(day, units, today,
+                                         with_status=True)
+            if day.get("kind") == "rest":
+                headline = "Rest day today"
+                detail = "Nothing scheduled - recovery is the workout."
+            elif day.get("kind") == "strength":
+                headline = "Strength today"
+                detail = (display["name"] + " - on your Tsukiyo "
+                          "calendar only, COROS workouts cover run, "
+                          "cycle, and trail.")
+            else:
+                headline = "Today: " + display["name"]
+                bits = [display["kind"], display["sport"]]
+                if display.get("duration_min"):
+                    bits.append(str(display["duration_min"]) + " min")
+                if display.get("distance_display"):
+                    bits.append(display["distance_display"])
+                detail = " - ".join(bits) + ". " + display["status_label"] + "."
+            return {"state": day.get("kind") or "workout",
+                    "today_label": label, "headline": headline,
+                    "detail": detail, "day": display}
+    if dated and today < dated[0][0]:
+        first_date, first = dated[0]
+        wait = (first_date - today).days
+        when = "tomorrow" if wait == 1 else "in " + str(wait) + " days"
+        return {"state": "before_start", "today_label": label,
+                "headline": "No workout scheduled today",
+                "detail": "Your plan starts " + when + " (" +
+                          first_date.strftime("%A, %B ") +
+                          str(first_date.day) + ") with " +
+                          (first.get("name") or "your first workout") + ".",
+                "day": None}
+    if dated and today > dated[-1][0]:
+        return {"state": "after_end", "today_label": label,
+                "headline": "No workout scheduled today",
+                "detail": "This plan ended on " +
+                          dated[-1][0].isoformat() + ". Generate or "
+                          "import the next block when you are ready.",
+                "day": None}
+    return {"state": "gap", "today_label": label,
+            "headline": "No workout scheduled today",
+            "detail": "Nothing on the plan for today - it reads as "
+                      "an unscheduled rest day.",
+            "day": None}
+
+
 @app.get("/calendar")
 def calendar_page(request: Request):
     """The active plan by week, with per-day COROS push status."""
@@ -1310,6 +1433,7 @@ def calendar_page(request: Request):
     ctx["plan"] = plan
     ctx["weeks_list"] = []
     ctx["plan_summary_text"] = None
+    days = []
     if plan is not None:
         days = list_plan_days(user["id"], plan["id"])
         ctx["weeks_list"] = _plan_weeks_list(
@@ -1318,6 +1442,8 @@ def calendar_page(request: Request):
         if plan.get("plan"):
             ctx["plan_summary_text"] = plan_summary(
                 plan["plan"], ctx["units"])["text"]
+    ctx["today_summary"] = _calendar_today_summary(
+        plan, days, ctx["units"], date.today())
     return templates.TemplateResponse(request, "calendar.html", ctx)
 
 
@@ -1802,9 +1928,18 @@ def garmin_callback(request: Request, code: str = "", state: str = "",
         request.session["garmin_message"] = f"Garmin connection failed: {exc}"
         return RedirectResponse("/settings", status_code=303)
     try:
+        # Pings identify the user only by Garmin's userId; without
+        # storing it now, activity sync could never map a ping back
+        # to this account.
+        garmin_user_id = garmin_fetch_user_id(tokens["access_token"])
+    except GarminOAuthError as exc:
+        request.session["garmin_message"] = f"Garmin connection failed: {exc}"
+        return RedirectResponse("/settings", status_code=303)
+    try:
         save_garmin_connection(user["id"], tokens["access_token"],
                                tokens.get("refresh_token"),
-                               tokens.get("expires_at"))
+                               tokens.get("expires_at"),
+                               garmin_user_id=garmin_user_id)
     except TokenCryptoError:
         request.session["garmin_message"] = (
             "Garmin connection failed: token encryption is not set up yet - "
@@ -1816,21 +1951,63 @@ def garmin_callback(request: Request, code: str = "", state: str = "",
 
 @app.post("/garmin/disconnect")
 def garmin_disconnect(request: Request):
-    """Forget the stored Garmin tokens."""
+    """Deregister at Garmin (best effort) and forget the tokens."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    if get_garmin_connection(user["id"]) is not None:
+        try:
+            garmin_delete_registration(
+                garmin_ensure_fresh_token(user["id"]))
+        except Exception:
+            pass  # local disconnect proceeds regardless
     delete_garmin_connection(user["id"])
     request.session["garmin_message"] = "Garmin disconnected."
     return RedirectResponse("/settings", status_code=303)
 
 
+@app.post("/garmin/webhook")
+async def garmin_webhook(request: Request, background_tasks: BackgroundTasks):
+    """Garmin Activity File ping receiver (public, server-to-server).
+
+    Garmin POSTs {"activityFiles": [...]} here when a connected user
+    records a new activity; each entry carries a one-time callback
+    URL for the raw FIT file. Answer 200 immediately and process in
+    the background - Garmin's ping timeout is 30 seconds and holding
+    it open during callbacks is their documented instability cause.
+    The garmin-client-id header must match our client id when Garmin
+    is configured; payload URLs are allowlist-validated in
+    app/garmin_sync.py before any fetch (SSRF guard)."""
+    client_id, _secret = garmin_client_credentials()
+    if client_id and request.headers.get("garmin-client-id") != client_id:
+        return JSONResponse({"ok": False}, status_code=403)
+    body = await request.body()
+    if len(body) > 1024 * 1024:
+        return JSONResponse({"ok": False}, status_code=413)
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        return JSONResponse({"ok": False}, status_code=400)
+    background_tasks.add_task(garmin_process_ping, payload)
+    return JSONResponse({"ok": True})
+
+
 
 def _run_auto_sync_in_background():
     """Background-task wrapper for the scheduled trigger: run every due
-    auto-sync, then release the in-process lock whatever happened."""
+    auto-sync, then release the in-process lock whatever happened.
+    The same 15-minute trigger also drives the scheduled weekly
+    email (Sundays 10:00 America/Chicago): run_due_weekly_emails
+    is a cheap no-op outside that window and claims each user's
+    week in the DB before sending, so riding this trigger needs
+    no second scheduled Machine and can never double-send. An
+    email failure must never break sync, hence its own guard."""
     try:
         run_auto_sync_all()
+        try:
+            run_due_weekly_emails()
+        except Exception as exc:
+            print(f"weekly email pass failed: {exc}")
     finally:
         finish_auto_sync()
 
@@ -2360,7 +2537,6 @@ def public_profile(request: Request, username: str):
         "following": following_count(user["id"]),
         "is_following": bool(viewer and not is_own and is_following(viewer["id"], user["id"])),
         "is_own": is_own,
-        "following_list": get_following(user["id"]) if is_own else [],
         "ultrasignup_url": ultrasignup_url or None,
         "ultrasignup_past": ultrasignup["past"],
         "ultrasignup_upcoming": ultrasignup["upcoming"],
@@ -2380,8 +2556,14 @@ def _follow_list_page(request: Request, username: str, kind: str):
         raise HTTPException(status_code=404, detail="Profile not found")
     users = (get_followers(user["id"]) if kind == "followers"
              else get_following(user["id"]))
+    viewer = current_user(request)
+    viewer_following_ids = ({u["id"] for u in get_following(viewer["id"])}
+                            if viewer else set())
+    for u in users:
+        u["is_self"] = bool(viewer and viewer["id"] == u["id"])
+        u["viewer_follows"] = u["id"] in viewer_following_ids
     return templates.TemplateResponse(request, "follow_list.html", {
-        "user": current_user(request),
+        "user": viewer,
 "pro    file_name": display_name_for(user),
         "profile_name": display_name_for(user),
         "profile_username": user.get("username"),

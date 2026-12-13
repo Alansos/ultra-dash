@@ -118,6 +118,9 @@ def _patch_garmin_http(monkeypatch, captured):
         "app.main.garmin_exchange_code",
         lambda code, redirect_uri, verifier: exchange_code(
             code, redirect_uri, verifier, http_client=http))
+    monkeypatch.setattr(
+        "app.main.garmin_fetch_user_id",
+        lambda access_token: "garmin-user-1")
 
 
 # ---------------------------------------------------------------------------

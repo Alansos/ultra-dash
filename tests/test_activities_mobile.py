@@ -101,10 +101,10 @@ def test_rolling_chart_mobile_and_desktop_config(client):
     # Mobile flag mirrors the dashboard PMC chart.
     assert ("var isMobileChart = window.matchMedia('(max-width: 640px)')"
             ".matches;") in r.text
-    # Rolling dataset: no markers on phones, dots on desktop, hover
-    # still shows values on phones. Line style unchanged.
-    assert "pointRadius: isMobileChart ? 0 : 3" in r.text
-    assert "pointHoverRadius: isMobileChart ? 4 : 3" in r.text
+    # Rolling dataset: clean line everywhere (no per-point dots on
+    # desktop either - crowded), hover/tap still shows values.
+    assert "pointRadius: 0, pointHoverRadius: 4" in r.text
+    assert "pointRadius: isMobileChart" not in r.text
     assert "borderColor: '#8FB6E4', tension: 0.2" in r.text
     # Rolling x-axis: 4 flat ticks on phones, 8 angled on desktop.
     assert "maxTicksLimit: isMobileChart ? 4 : 8" in r.text

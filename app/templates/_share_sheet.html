@@ -176,14 +176,49 @@
     }
   }
 
+  // Body scroll lock while the sheet is open: without it, wheel
+  // and touch scrolling move the page behind the sheet instead
+  // of the sheet's own card list. overflow:hidden alone does not
+  // stop iOS Safari, so the body is also pinned fixed at the
+  // current scroll offset and restored exactly on close. Every
+  // close path (backdrop, close button, Escape, Save, More
+  // options) funnels through closeSheet, so the lock always
+  // releases.
+  var lockedScrollY = null;
+
+  function lockBodyScroll() {
+    if (lockedScrollY !== null) return;
+    lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    document.body.classList.add('share-open');
+    document.body.style.position = 'fixed';
+    document.body.style.top = (-lockedScrollY) + 'px';
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+  }
+
+  function unlockBodyScroll() {
+    if (lockedScrollY === null) return;
+    var y = lockedScrollY;
+    lockedScrollY = null;
+    document.body.classList.remove('share-open');
+    document.body.style.position = '';
+    document.body.style.top = '';
+    document.body.style.left = '';
+    document.body.style.right = '';
+    window.scrollTo(0, y);
+  }
+
   function openSheet() {
     sheet.hidden = false;
     backdrop.hidden = false;
+    sheet.scrollTop = 0;
+    lockBodyScroll();
   }
 
   function closeSheet() {
     sheet.hidden = true;
     backdrop.hidden = true;
+    unlockBodyScroll();
   }
 
   async function fetchPngBlob() {

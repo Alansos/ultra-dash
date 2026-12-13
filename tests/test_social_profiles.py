@@ -182,22 +182,27 @@ def test_duplicate_follow_stays_one(client):
     assert db.follower_count(alan["id"]) == 1
 
 
-def test_following_list_on_own_profile_only(client):
+def test_no_following_list_card_on_profile(client):
     alan = _register(client)
     set_display_name(alan["id"], "Alan Lopez")
     set_username(alan["id"], "alan")
     bob = _register(client, email="bob@test.com")
     set_username(bob["id"], "bob")
     client.post("/u/alan/follow")
-    # Bob's own profile lists who he follows.
+    # No Following list card on any profile, own or someone else's;
+    # the list lives only on its own page behind the count link.
+    for path in ("/u/bob", "/u/alan"):
+        r = client.get(path)
+        assert r.status_code == 200
+        assert "<h2>Following</h2>" not in r.text
+        assert 'class="follow-row"' not in r.text
     r = client.get("/u/bob")
+    assert 'href="/u/bob/following"' in r.text
+    assert 'href="/u/bob/followers"' in r.text
+    r = client.get("/u/bob/following")
     assert r.status_code == 200
-    assert "<h2>Following</h2>" in r.text
-    assert "/u/alan" in r.text
-    assert "Alan Lopez" in r.text
-    # Alan's profile (viewed by Bob) shows no Following list.
-    r = client.get("/u/alan")
-    assert "<h2>Following</h2>" not in r.text
+    assert "@alan" in r.text
+    assert "Alan Lopez" not in r.text
 
 
 # ---------------------------------------------------------------------------

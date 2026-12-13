@@ -94,8 +94,8 @@ new Chart(document.getElementById('weeklyChart'), {
 new Chart(document.getElementById('rollingChart'), {
   type: 'line',
   data: { labels: rolling.map(r => r.date),
-    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69DB7C', tension: 0.2 }] },
-  options: { plugins: { legend: { display: false } },
+    datasets: [{ data: rolling.map(r => r.km_7day), borderColor: '#69DB7C', tension: 0.2, pointRadius: 0, pointHoverRadius: 4 }] },
+  options: { interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false } },
     scales: { x: { ticks: { color: '#8A97AC', maxTicksLimit: 8 } }, y: { ticks: { color: '#8A97AC' } } } }
 });
 </script>

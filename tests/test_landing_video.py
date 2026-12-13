@@ -27,8 +27,9 @@ def test_logged_out_landing_has_video_hero(client):
             'poster="/static/video/hero-poster.jpg">' in r.text)
     assert 'src="/static/video/hero.mp4"' in r.text
     # The Vertix grammar: one big statement + one short line.
-    assert "Know what the night does to you." in r.text
-    assert "measures your fade, your fuel, and your fitness" in r.text
+    assert "Your plan, on your watch." in r.text
+    assert "push it to your COROS watch" in r.text
+    assert "score your fuel against your targets" in r.text
     assert 'href="/register"' in r.text
     assert 'href="/login"' in r.text
 
@@ -45,8 +46,9 @@ def test_landing_spec_strip(client):
     for spec in ("50K", "100 MI", "200 MI"):
         assert spec in r.text
     # The capability cards are still there, one idea each.
-    for card in ("Night fade, by quarter", "Fuel against your targets",
-                 "Race execution plans", "Share cards that are the ad"):
+    for card in ("Plan on your watch", "Fuel against your targets",
+                 "Race execution plans", "Share cards that are the ad",
+                 "Night fade, by quarter"):
         assert card in r.text
 
 

@@ -78,7 +78,7 @@
     <button type="submit">Save</button>
     <span class="ajax-msg muted"></span>
   </form>
-  <p class="muted">Every week: miles, workouts, CTL/ATL/TSB, fade, fueling, sleep — specific numbers, nothing vague. Sent by Resend (free tier) from onboarding@resend.dev until a domain is verified.</p>
+  <p class="muted">Sundays at 10am Central (America/Chicago): miles, workouts, CTL/ATL/TSB, fade, fueling, sleep — specific numbers, nothing vague.</p>
   <form action="/email/weekly" method="post" data-ajax>
     <button type="submit" class="btn-secondary">Send my weekly email now</button>
     <span class="ajax-msg muted"></span>
@@ -134,12 +134,12 @@
   <h2>Garmin watch</h2>
   {% if garmin_message %}<p class="muted">{{ garmin_message }}</p>{% endif %}
   {% if garmin_connected %}
-    <p class="good">Connected to your Garmin account.</p>
+    <p class="good">Connected to your Garmin account. New runs sync automatically after your watch uploads them. Garmin only sends activities recorded after connecting - older runs are not backfilled, so upload those files by hand if you want them here.</p>
     <form action="/garmin/disconnect" method="post">
       <button type="submit" class="btn-secondary">Disconnect</button>
     </form>
   {% else %}
-    <p class="muted">Link your Garmin account and your runs will import automatically — no more exporting files by hand. You'll sign in on Garmin's own page; Tsukiyo never sees your password.</p>
+    <p class="muted">Link your Garmin account and new runs will import automatically after your watch uploads them - no more exporting files by hand. Garmin only sends activities recorded after connecting; older runs are not backfilled. You'll sign in on Garmin's own page; Tsukiyo never sees your password.</p>
     <p><a class="btn" href="/garmin/connect">Connect Garmin</a></p>
   {% endif %}
 </div>

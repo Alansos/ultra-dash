@@ -33,7 +33,7 @@ EXPECTED_ICONS = [
     ("Get started", "get-started"),
     ("Next race", "next-race"),
     ("Fitness", "fitness"),
-    ("Night fade trend", "night-fade"),
+    ("Today", "today"),
     ("Sleep", "sleep"),
     ("HRV trend", "hrv"),
     ("Personal records", "personal-records"),
@@ -89,7 +89,7 @@ def test_dashboard_content_unchanged(client):
     for text in (
         "Next race",
         "Fitness",
-        "Night fade trend",
+        "Today",
         "Sleep",
         "HRV trend",
         "Personal records",

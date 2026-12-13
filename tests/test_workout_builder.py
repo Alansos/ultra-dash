@@ -597,3 +597,23 @@ def test_delete_user_removes_saved_workouts(client):
     assert db.delete_user(user["id"]) is True
     assert db.list_saved_workouts(user["id"]) == []
     assert db.list_planned_workouts(user["id"]) == []
+
+
+def test_workouts_empty_state_has_one_build_button(client):
+    _register(client)
+    page = client.get("/workouts")
+    assert page.status_code == 200
+    assert "No saved workouts yet" in page.text
+    assert "Start with something simple" in page.text
+    assert page.text.count('href="/workouts/new"') == 1
+    assert "Build your first workout" not in page.text
+
+
+def test_workouts_nonempty_state_has_one_build_button(client):
+    _register(client)
+    resp = client.post("/workouts", data=_form(), follow_redirects=False)
+    assert resp.status_code in (200, 303)
+    page = client.get("/workouts")
+    assert page.status_code == 200
+    assert "Easy run + strides" in page.text
+    assert page.text.count('href="/workouts/new"') == 1

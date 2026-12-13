@@ -1,5 +1,5 @@
 """Tests for the Tsukiyo makeover: Home is five blocks (Next race,
-Fitness, Night fade trend, Sleep, Recent activities) and every other
+Fitness, Sleep, Recent activities, led by the Today hero) and every other
 card lives on the page it belongs to - volume on Activities, race
 prep/taper/predictions/descent on Race, COROS/upload/threshold/fuel/
 share on Settings. The race-plan card is a sibling of the descent
@@ -98,13 +98,14 @@ def test_home_has_five_blocks_in_order(client):
     r = client.get("/")
     assert r.status_code == 200
     html = r.text
-    fade = html.index("Night fade trend")
+    fade = html.index("today-hero")
     nxt = html.index("Next race")
     fit = html.index("Fitness")
     sleep = html.index("Sleep")
     recent = html.index("Recent activities")
-    # Fade-first home: the fade hero leads, the rest drop below it.
+    # Today-first home: the plan hero leads, the rest drop below it.
     assert fade < nxt < fit < sleep < recent
+    assert "Night fade trend" not in html
     # The moved cards are gone from Home.
     for heading in (
         "Training heatmap", "Weekly volume", "Workload gauge",
@@ -139,10 +140,11 @@ def test_home_still_renders_all_cards_somewhere(client):
     """The regroup moved cards; it must not have dropped any."""
     _register(client)
     pages = {
-        "/": ("Fitness", "Night fade trend", "Sleep", "Recent activities"),
+        "/": ("Fitness", "Sleep", "Recent activities"),
         "/activities": ("Training heatmap", "Weekly volume"),
         "/race-plan": ("Race preparation", "Taper guidance",
-                       "Race predictions", "Descent load"),
+                       "Race predictions", "Descent load",
+                       "Night fade trend"),
         "/settings": ("COROS watch", "Upload a run", "Threshold pace",
                       "Fuel targets", "Share my profile"),
     }
