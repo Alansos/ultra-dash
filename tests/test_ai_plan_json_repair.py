@@ -89,7 +89,9 @@ def test_failed_generation_preserves_form_inputs(client, monkeypatch):
         "start_date": date.today().isoformat(),
         "weeks": "6",
         "days_per_week": "5",
-        "minutes_per_session": "75",
+        "weekday_minutes": "75",
+            "weekend_long_hours": "4",
+            "weekend_long_extra_minutes": "0",
         "experience": "finished_50k",
     }, follow_redirects=True)
     assert resp.status_code == 200

@@ -501,8 +501,9 @@ def test_plan_push_window_skips_and_partial_failure(client):
         "Easy today", "Trail long"]
     assert len(summary["rest"]) == 1
     assert len(summary["strength"]) == 1
+    assert [d["name"] for d in summary["past"]] == ["Past easy"]
     assert [d["name"] for d in summary["outside_window"]] == [
-        "Past easy", "Far easy"]
+        "Far easy"]
     assert [d["name"] for d in summary["failed"]] == ["Boom intervals"]
     assert len(summary["normalized"]) == 1
     # Trail duration steps became open-ended on the watch.

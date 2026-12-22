@@ -149,7 +149,9 @@ def test_generate_shows_review_and_stores_nothing(client, monkeypatch):
         "goal_race_name": "Frozen Gnome 50K",
         "goal_race_date": "", "goal_distance": "50",
         "start_date": _next_monday().isoformat(), "weeks": "4",
-        "days_per_week": "5", "minutes_per_session": "60",
+        "days_per_week": "5", "weekday_minutes": "60",
+        "weekend_long_hours": "4",
+        "weekend_long_extra_minutes": "0",
         "experience": "first_ultra"})
     assert resp.status_code == 200
     assert "Review your plan" in resp.text
@@ -167,8 +169,11 @@ def test_generate_validation_failure_stores_nothing(client, monkeypatch):
     monkeypatch.setattr(main, "request_ai_plan", bad)
     resp = client.post("/plan/generate", data={
         "goal_race_name": "", "goal_race_date": "",
-        "goal_distance": "", "start_date": "", "weeks": "",
-        "days_per_week": "5", "minutes_per_session": "60",
+        "goal_distance": "50",
+        "start_date": _next_monday().isoformat(), "weeks": "4",
+        "days_per_week": "5", "weekday_minutes": "60",
+        "weekend_long_hours": "4",
+        "weekend_long_extra_minutes": "0",
         "experience": "first_ultra"})
     assert resp.status_code == 200
     assert "did not check out" in resp.text
@@ -184,20 +189,23 @@ def test_generate_not_configured_message(client, monkeypatch):
     monkeypatch.setattr(main, "request_ai_plan", missing)
     resp = client.post("/plan/generate", data={
         "goal_race_name": "", "goal_race_date": "",
-        "goal_distance": "", "start_date": "", "weeks": "",
-        "days_per_week": "5", "minutes_per_session": "60",
+        "goal_distance": "50",
+        "start_date": _next_monday().isoformat(), "weeks": "4",
+        "days_per_week": "5", "weekday_minutes": "60",
+        "weekend_long_hours": "4",
+        "weekend_long_extra_minutes": "0",
         "experience": "first_ultra"})
     assert "not set up on this server" in resp.text
 
 
-def test_generate_form_prefills_from_race_plan(client):
+def test_generate_form_does_not_prefill_optional_race(client):
     user = _register(client)
     db.save_race_plan(user["id"], "Frozen Gnome 50K", 50.0, 1250.0,
                       5, 5 * 3600)
     resp = client.get("/plan")
     assert resp.status_code == 200
-    assert "Frozen Gnome 50K" in resp.text
-    assert 'value="50.0"' in resp.text or 'value="50"' in resp.text
+    assert "Frozen Gnome 50K" not in resp.text
+    assert "Race details (optional)" in resp.text
 
 
 # ---------------------------------------------------------------------------

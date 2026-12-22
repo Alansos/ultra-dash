@@ -107,14 +107,18 @@ def test_inputs_numbers_only():
     assert inputs["messages"][1]["role"] == "user"
 
 
-def test_inputs_weeks_from_race_date():
+def test_inputs_weeks_explicit_and_race_date_optional():
     inputs = build_plan_inputs(
-        _user(race_date="2027-01-09"), [], None, None, {}, today=TODAY)
-    # Dec 14 to Jan 9 is 26 days: 4 weeks.
+        _user(race_date="2027-01-09"), [],
+        {"race_name": "Stored", "race_date": "2027-01-09",
+         "distance_km": 50},
+        None, {"weeks": 4, "goal_distance_km": 50}, today=TODAY)
     assert inputs["weeks"] == 4
     assert inputs["start_date"] == START
     assert inputs["ctl"] is None
-    assert inputs["goal_race_date"] == "2027-01-09"
+    # Optional race details are never filled from stored data.
+    assert inputs["goal_race"] is None
+    assert inputs["goal_race_date"] is None
 
 
 def test_inputs_defaults_with_no_data():
@@ -142,7 +146,7 @@ def test_inputs_form_clamps():
          "weeks": "abc"},
         today=TODAY)
     assert inputs["days_per_week"] == 7
-    assert inputs["minutes_per_session"] == 30
+    assert inputs["minutes_per_session"] == 20
     assert inputs["experience"] == "first_ultra"
     # A past start date becomes today.
     assert inputs["start_date"] == START

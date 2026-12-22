@@ -91,8 +91,10 @@ def test_prompt_states_computed_weeks_dates_and_rules():
     inputs = build_plan_inputs(
         _user(race_date="2027-01-09"), [], None, None,
         {"goal_race_name": "Frozen Gnome 50K",
+         "goal_distance_km": 50, "weeks": 4,
          "start_date": "2026-12-14", "days_per_week": 5,
-         "minutes_per_session": 60, "experience": "first_ultra"},
+         "weekday_minutes": 60, "weekend_long_minutes": 240,
+         "experience": "first_ultra"},
         today=TODAY)
     text = inputs["text"]
     assert inputs["weeks"] == 4

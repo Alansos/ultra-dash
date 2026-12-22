@@ -83,8 +83,9 @@ SYSTEM_PROMPT = (
     "Rest days have kind \"rest\" and empty steps. Every other day has "
     "at least one step, and every step has a duration or a distance. "
     "Build volume up gradually (no week more than 30% above the "
-    "previous week), put the longest run on the weekend, and taper in "
-    "the last 2 weeks before the goal race. Do not give medical advice."
+    "previous week) and put the primary long run on the weekend. "
+    "Follow the availability, long-run, elevation, and race-timing "
+    "rules in the runner summary exactly. Do not give medical advice."
 )
 
 _UNITS_SENTENCE = {
@@ -110,9 +111,8 @@ class AIPlanNotConfigured(Exception):
 
 
 def _next_monday(today):
-    """The Monday of this week (today when today is a Monday).
-    Training weeks run Monday to Sunday, like the COROS calendar."""
-    return today - timedelta(days=today.weekday())
+    """The upcoming Monday (today when today is a Monday)."""
+    return today + timedelta(days=(7 - today.weekday()) % 7)
 
 
 def _is_int(value):
@@ -163,18 +163,49 @@ def _recent_stats(activities, today):
     }
 
 
+def _form_int(form, key, default):
+    try:
+        return int(form.get(key))
+    except (TypeError, ValueError):
+        return default
+
+
+def _race_timing(start, weeks, race_day):
+    """Classify optional race timing against the requested block."""
+    end = start + timedelta(days=weeks * 7 - 1)
+    if race_day is None:
+        return ("none", end,
+                "No race date was provided. Build a training block "
+                "with cutback weeks, but do not add a fake race taper.")
+    if race_day < end - timedelta(days=13):
+        return ("before_block_end", end,
+                f"Warning: the race date {race_day.isoformat()} is "
+                f"before this block ends on {end.isoformat()}. Taper "
+                "to the race, then make the remaining days recovery "
+                "only; do not pretend the runner peaks after race day. "
+                "Shortening the block would usually fit better.")
+    if race_day <= end + timedelta(days=7):
+        return ("near_block_end", end,
+                f"The race date {race_day.isoformat()} is near the "
+                "end of this block. Taper into race day and reduce "
+                "the final long run.")
+    return ("after_block", end,
+            f"The race date {race_day.isoformat()} is after this "
+            f"block ends on {end.isoformat()}. Build toward the race "
+            "without a race taper; this block ends before race day.")
+
+
 def build_plan_inputs(user, activities, race_plan, fitness, form,
                       today=None):
-    """The runner's numbers as a summary dict, plus the chat messages
-    to send. Only numbers: no GPS points, no lat/lon, no filenames.
-    Distances and paces are in the user's display units; the same set
-    of metrics is sent either way, only the units change.
+    """The runner's numbers as a summary dict, plus chat messages.
 
-    form carries the onboarding answers: days_per_week,
-    minutes_per_session, experience (first_ultra / finished_50k /
-    finished_100k), and optionally weeks, start_date, and a goal race
-    override. Missing answers fall back to the stored race plan and
-    sensible defaults."""
+    Only numbers and the explicit form answers are sent. Stored race
+    details are deliberately not used as a silent fallback: race
+    name/date/elevation are optional, while plan length, goal
+    distance, training days, weekday availability, weekend long-run
+    availability, experience, and start date are explicit inputs.
+    race_plan remains in the signature for call-site compatibility.
+    """
     if today is None:
         today = date.today()
     units = user.get("units") if isinstance(user, dict) else None
@@ -186,42 +217,36 @@ def build_plan_inputs(user, activities, race_plan, fitness, form,
         start = today
     if (start - today).days > MAX_PUSH_START_DAYS:
         start = today + timedelta(days=MAX_PUSH_START_DAYS)
-    goal_name = form.get("goal_race_name")
-    goal_date = form.get("goal_race_date")
+    goal_name = (form.get("goal_race_name") or "").strip() or None
+    goal_date = (form.get("goal_race_date") or "").strip() or None
+    race_day = _parse_date(goal_date) if goal_date else None
+    if goal_date and race_day is None:
+        goal_date = None
     goal_km = form.get("goal_distance_km")
-    if goal_name is None and race_plan:
-        goal_name = race_plan.get("race_name")
-    if goal_date is None and race_plan:
-        goal_date = race_plan.get("race_date")
-    if goal_km is None and race_plan:
-        goal_km = race_plan.get("distance_km")
-    if goal_date is None:
-        goal_date = (user or {}).get("race_date")
-    weeks = form.get("weeks")
-    if weeks is not None:
-        try:
-            weeks = int(weeks)
-        except (TypeError, ValueError):
-            weeks = None
-    if weeks is None:
-        race_day = _parse_date(goal_date) if goal_date else None
-        if race_day is not None:
-            weeks = math.ceil((race_day - start).days / 7)
-        else:
-            weeks = 8
+    try:
+        goal_km = float(goal_km) if goal_km is not None else None
+    except (TypeError, ValueError):
+        goal_km = None
+    if goal_km is not None and goal_km <= 0:
+        goal_km = None
+    elevation_m = form.get("goal_elevation_m")
+    try:
+        elevation_m = (float(elevation_m)
+                       if elevation_m is not None else None)
+    except (TypeError, ValueError):
+        elevation_m = None
+    if elevation_m is not None and elevation_m < 0:
+        elevation_m = None
+    weeks = _form_int(form, "weeks", 8)
     weeks = max(MIN_WEEKS, min(MAX_WEEKS, weeks))
-    days_per_week = form.get("days_per_week", 5)
-    try:
-        days_per_week = int(days_per_week)
-    except (TypeError, ValueError):
-        days_per_week = 5
-    days_per_week = max(3, min(7, days_per_week))
-    minutes = form.get("minutes_per_session", 60)
-    try:
-        minutes = int(minutes)
-    except (TypeError, ValueError):
-        minutes = 60
-    minutes = max(30, min(180, minutes))
+    days_per_week = max(3, min(7, _form_int(form, "days_per_week", 5)))
+    weekday_minutes = _form_int(
+        form, "weekday_minutes",
+        _form_int(form, "minutes_per_session", 60))
+    weekday_minutes = max(20, min(240, weekday_minutes))
+    weekend_minutes = _form_int(
+        form, "weekend_long_minutes", max(120, weekday_minutes * 2))
+    weekend_minutes = max(45, min(720, weekend_minutes))
     experience = form.get("experience")
     if experience not in EXPERIENCE_LEVELS:
         experience = "first_ultra"
@@ -232,16 +257,31 @@ def build_plan_inputs(user, activities, race_plan, fitness, form,
     stats = _recent_stats(activities or [], today)
     unit_label = distance_label(units)
     pace = pace_label(units)
+    elevation_unit = "ft" if units == UNITS_MI else "m"
+    elevation_display = None
+    if elevation_m is not None:
+        elevation_display = round(
+            elevation_m * 3.28084 if units == UNITS_MI else elevation_m)
+    timing, end, timing_note = _race_timing(start, weeks, race_day)
     values = {
         "goal_race": goal_name,
         "goal_race_date": goal_date,
         "goal_distance": (round(convert_distance(goal_km, units), 1)
                           if goal_km else None),
         "goal_distance_unit": unit_label,
+        "goal_elevation_m": elevation_m,
+        "goal_elevation": elevation_display,
+        "goal_elevation_unit": elevation_unit,
         "weeks": weeks,
         "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "race_timing": timing,
+        "race_timing_note": timing_note,
         "days_per_week": days_per_week,
-        "minutes_per_session": minutes,
+        "weekday_minutes": weekday_minutes,
+        "weekend_long_minutes": weekend_minutes,
+        # Compatibility alias only; prompts use the split fields.
+        "minutes_per_session": weekday_minutes,
         "experience": experience,
         "threshold_pace": (format_pace(
             pace_s_per_unit(threshold, units), 1) if threshold else None),
@@ -249,7 +289,8 @@ def build_plan_inputs(user, activities, race_plan, fitness, form,
         "ctl": load["ctl"] if load else None,
         "atl": load["atl"] if load else None,
         "tsb": load["tsb"] if load else None,
-        "km_last_28d": (round(convert_distance(stats["km_last_28d"], units), 1)),
+        "km_last_28d": round(
+            convert_distance(stats["km_last_28d"], units), 1),
         "runs_per_week": stats["runs_per_week"],
         "longest_km_56d": (round(convert_distance(
             stats["longest_km_56d"], units), 1)
@@ -257,70 +298,96 @@ def build_plan_inputs(user, activities, race_plan, fitness, form,
         "units": units,
     }
     lines = ["Runner summary for a training plan:"]
-    if values["goal_race"]:
-        lines.append(f"- Goal race: {values['goal_race']}")
-    if values["goal_race_date"]:
-        lines.append(f"- Goal race date: {values['goal_race_date']}")
+    lines.append(f"- Plan length: {weeks} weeks, starting "
+                 f"{start.isoformat()} and ending {end.isoformat()}")
     if values["goal_distance"] is not None:
-        lines.append(
-            f"- Goal distance: {values['goal_distance']} {unit_label}")
-    lines.append(f"- Plan length: {weeks} weeks, starting {start.isoformat()}")
+        lines.append(f"- Goal distance: {values['goal_distance']} "
+                     f"{unit_label}")
     lines.append(f"- Training days per week: {days_per_week}")
-    lines.append(f"- Minutes per session: {minutes}")
+    lines.append(f"- Weekday time available: {weekday_minutes} minutes")
+    lines.append("- Weekend long-run time available: "
+                 f"{weekend_minutes} minutes")
     lines.append(f"- Experience: {experience}")
+    if goal_name:
+        lines.append(f"- Optional race name: {goal_name}")
+    if goal_date:
+        lines.append(f"- Optional race date: {goal_date}")
+    if elevation_display is not None:
+        lines.append("- Optional race elevation gain: "
+                     f"{elevation_display} {elevation_unit}")
+    else:
+        lines.append("- Race elevation gain: not provided (unknown, "
+                     "not flat)")
     if values["threshold_pace"]:
-        lines.append(
-            f"- Threshold pace: {values['threshold_pace']} {pace}")
+        lines.append(f"- Threshold pace: {values['threshold_pace']} {pace}")
     if values["vo2max"] is not None:
         lines.append(f"- VO2max: {values['vo2max']}")
     if values["ctl"] is not None:
-        lines.append(
-            f"- Fitness (CTL): {values['ctl']}, fatigue (ATL): "
-            f"{values['atl']}, form (TSB): {values['tsb']}")
-    lines.append(
-        f"- Volume last 28 days: {values['km_last_28d']} {unit_label}")
+        lines.append(f"- Fitness (CTL): {values['ctl']}, fatigue "
+                     f"(ATL): {values['atl']}, form (TSB): "
+                     f"{values['tsb']}")
+    lines.append(f"- Volume last 28 days: {values['km_last_28d']} "
+                 f"{unit_label}")
     lines.append(f"- Runs per week recently: {values['runs_per_week']}")
     if values["longest_km_56d"] is not None:
-        lines.append(
-            f"- Longest run last 8 weeks: {values['longest_km_56d']} "
-            f"{unit_label}")
-    # Hard rules, computed server-side. The model must not do its
-    # own calendar arithmetic: live plans were rejected for weeks
-    # labels and dates that did not match the requested block, and
-    # for weekly distance jumps over the 30% ramp guard, which the
-    # prompt only mentioned in passing. State every number the
-    # validator enforces so the first attempt usually passes.
-    end = start + timedelta(days=weeks * 7 - 1)
+        lines.append("- Longest run last 8 weeks: "
+                     f"{values['longest_km_56d']} {unit_label}")
     final_week_start = start + timedelta(days=(weeks - 1) * 7)
-    lines.append("")
-    lines.append("Hard rules - a plan that breaks any of these is "
-                 "rejected automatically:")
-    lines.append(f"- Set \"weeks\" to exactly {weeks} and "
-                 f"\"start_date\" to exactly {start.isoformat()}.")
-    lines.append(f"- Every workout date must fall between "
-                 f"{start.isoformat()} and {end.isoformat()} "
-                 f"inclusive, in date order, one workout per date.")
-    lines.append(f"- The first workout must fall on or before "
-                 f"{(start + timedelta(days=6)).isoformat()}, and at "
-                 f"least one workout must fall in the final week, "
-                 f"{final_week_start.isoformat()} to "
-                 f"{end.isoformat()}.")
-    lines.append(f"- Exactly {days_per_week} training days in each "
-                 f"of the {weeks} weeks (rest days may be included "
-                 f"as kind \"rest\" with empty steps, or left out).")
-    lines.append(f"- Sessions are about {minutes} minutes; the "
-                 f"weekend long run may run longer. Every "
-                 f"duration_min must be a whole number 10-600 and "
-                 f"every distance_km 1-200.")
-    lines.append("- Weekly distance totals: add up each week's "
-                 "distance_km. No week may total more than 30% "
-                 "above the week before it - aim for at most 20% "
-                 "to stay safely inside the limit, and make taper "
-                 "weeks lower, never higher. Check your weekly "
-                 "totals before replying.")
-    lines.append("- Step repeats must be a whole number 2-30, or "
-                 "null when the step runs once - never 1. Names "
-                 "must be under 100 characters.")
+    lines.extend([
+        "",
+        "Hard rules - a plan that breaks any of these is rejected "
+        "automatically:",
+        f"- Set \"weeks\" to exactly {weeks} and \"start_date\" to "
+        f"exactly {start.isoformat()}.",
+        f"- Every workout date must fall between {start.isoformat()} "
+        f"and {end.isoformat()} inclusive, in date order, one "
+        "workout per date.",
+        f"- The first workout must fall on or before "
+        f"{(start + timedelta(days=6)).isoformat()}, and at least "
+        f"one workout must fall in the final week, "
+        f"{final_week_start.isoformat()} to {end.isoformat()}.",
+        f"- Exactly {days_per_week} training days in each of the "
+        f"{weeks} weeks (rest days may be included as kind \"rest\" "
+        "with empty steps, or left out).",
+        f"- Weekday and other non-long sessions must stay within "
+        f"{weekday_minutes} minutes total. Do not treat every "
+        "session as the same length.",
+        f"- Exactly one primary long run each week may use up to "
+        f"{weekend_minutes} minutes. When that cap allows, make it "
+        "significantly longer than weekday sessions. Progress it "
+        "sensibly from the runner's recent longest run and volume "
+        "toward the goal distance and experience; do not jump "
+        "straight to the cap in week 1.",
+        "- A second back-to-back long run is optional only when "
+        "training days and experience justify it; it must be "
+        "shorter than that week's primary long run and also stay "
+        f"within {weekend_minutes} minutes. Never schedule more "
+        "than two long runs in a week.",
+        "- Cutback and taper weeks must reduce the primary long "
+        "run as well as total volume.",
+        "- Every non-rest day and every step must include a whole-"
+        "number duration_min so availability caps can be checked. "
+        "Distance may also be included. Day duration_min is the "
+        "total of its steps, counting repeats.",
+        "- Weekly distance totals: add up each week's distance_km. "
+        "No week may total more than 30% above the week before it "
+        "- aim for at most 20% to stay safely inside the limit, "
+        "and make taper weeks lower, never higher. Check your "
+        "weekly totals before replying.",
+        "- Step repeats must be a whole number 2-30, or null when "
+        "the step runs once - never 1. Names must be under 100 "
+        "characters.",
+        f"- Race timing: {timing_note}",
+    ])
+    if elevation_display is not None:
+        lines.append(
+            "- Because race elevation was provided, bias suitable "
+            "long runs and workouts toward climbing, hiking, and "
+            "descent durability in proportion to that gain.")
+    else:
+        lines.append(
+            "- Elevation is unknown, so do not assume the goal is "
+            "flat or prescribe elevation-specific work as if it were.")
     values["text"] = "\n".join(lines)
     values["messages"] = [
         {"role": "system", "content": _system_prompt(units)},
@@ -355,7 +422,7 @@ def _quoted(value):
 
 
 def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
-                  ramp_as_warning=False):
+                  ramp_as_warning=False, constraints=None):
     """Check a plan dict against the strict schema. Returns the plan
     unchanged when it passes. Raises AIPlanError listing every problem
     when it does not. Never let model output past this check reach
@@ -503,11 +570,97 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
                 f"the plan is labeled {weeks} weeks but its "
                 f"workouts end on {last.isoformat()}, before the "
                 "final week")
+    if constraints:
+        _check_availability(days, errors, start, constraints)
     if not errors and not ramp_as_warning:
         _check_weekly_ramp(days, errors, start)
     if errors:
         raise AIPlanError("Plan failed validation: " + "; ".join(errors))
     return plan
+
+
+def _day_duration_minutes(day):
+    """Total prescribed minutes, or None when not enforceable."""
+    steps = day.get("steps") if isinstance(day, dict) else None
+    if isinstance(steps, list) and steps:
+        total = 0
+        for step in steps:
+            if not isinstance(step, dict) \
+                    or not _is_int(step.get("duration_min")):
+                return None
+            repeats = step.get("repeats")
+            total += step["duration_min"] * (
+                repeats if _is_int(repeats) else 1)
+        return total
+    duration = day.get("duration_min") if isinstance(day, dict) else None
+    return duration if _is_int(duration) else None
+
+
+def _check_availability(days, errors, start, constraints):
+    """Enforce split weekday/weekend availability for AI plans."""
+    weekday_cap = constraints.get("weekday_minutes")
+    weekend_cap = constraints.get("weekend_long_minutes")
+    if not _is_int(weekday_cap) or not _is_int(weekend_cap):
+        return
+    long_by_week = {}
+    for i, day in enumerate(days):
+        if not isinstance(day, dict) or day.get("kind") == "rest":
+            continue
+        label = f"day {i + 1}"
+        steps = day.get("steps") or []
+        if any(not isinstance(step, dict)
+               or not _is_int(step.get("duration_min"))
+               for step in steps):
+            errors.append(
+                f"{label}: every step needs duration_min so the "
+                "time-available limits can be checked")
+            continue
+        duration = _day_duration_minutes(day)
+        if duration is None:
+            errors.append(f"{label}: duration_min is required")
+            continue
+        if day.get("kind") == "long":
+            if duration > weekend_cap:
+                errors.append(
+                    f"{label}: long run is {duration} minutes, over "
+                    f"the {weekend_cap}-minute weekend long-run limit")
+            day_date = _parse_date(day.get("date"))
+            if day_date is not None:
+                week = _plan_week_number(day_date, start)
+                long_by_week.setdefault(week, []).append(duration)
+        elif duration > weekday_cap:
+            errors.append(
+                f"{label}: non-long session is {duration} minutes, "
+                f"over the {weekday_cap}-minute weekday limit")
+    weeks = constraints.get("weeks")
+    if _is_int(weeks):
+        for week in range(weeks):
+            longs = sorted(long_by_week.get(week, []), reverse=True)
+            if not longs:
+                errors.append(
+                    f"week {week + 1}: needs exactly one primary "
+                    "long run")
+                continue
+            if len(longs) > 2:
+                errors.append(
+                    f"week {week + 1}: no more than two long runs")
+            if len(longs) == 2:
+                if longs[1] >= longs[0]:
+                    errors.append(
+                        f"week {week + 1}: the second back-to-back "
+                        "long run must be shorter than the primary")
+                if constraints.get("days_per_week", 0) < 5 or \
+                        constraints.get("experience") == "first_ultra":
+                    errors.append(
+                        f"week {week + 1}: a second back-to-back "
+                        "long run is not justified by the training "
+                        "days and experience provided")
+            if weekend_cap > weekday_cap and longs[0] <= weekday_cap \
+                    and week != weeks - 1:
+                errors.append(
+                    f"week {week + 1}: primary long run must be "
+                    f"longer than the {weekday_cap}-minute weekday "
+                    "sessions when weekend time allows")
 
 
 def _plan_week_number(day_date, start):
@@ -851,7 +1004,8 @@ def request_ai_plan(plan_inputs, api_key=None, http_client=None,
                                     http_client=http_client)
         plan = _reconcile_ai_plan_labels(plan, plan_inputs)
         try:
-            return validate_plan(plan, today=today)
+            return validate_plan(plan, today=today,
+                                 constraints=plan_inputs)
         except AIPlanError as exc:
             logger.warning(
                 "ai plan validation failed attempt %s: %s | %s",
@@ -873,9 +1027,11 @@ def request_ai_plan(plan_inputs, api_key=None, http_client=None,
                     "the weeks and start_date labels, every date "
                     "inside the plan window in order with one "
                     "workout per date, a workout in the final "
-                    "week, and each week's total distance_km at "
-                    "most 30% above the week before it (aim for "
-                    "at most 20%).")},
+                    "week, each week's total distance_km at most "
+                    "30% above the week before it (aim for at most "
+                    "20%), non-long sessions within the weekday "
+                    "minute limit, long runs within the weekend "
+                    "minute limit, and duration_min on every step.")},
             ]
     raise AIPlanError(  # pragma: no cover
         "Plan failed validation: repair attempts exhausted")

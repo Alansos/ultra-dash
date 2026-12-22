@@ -2,6 +2,7 @@
 {% block content %}
 <style>
   .cal-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin:1rem 0; }
+  @media (max-width:760px) { .cal-actions > * { flex:1 1 100%; } .cal-actions button, .cal-actions a { width:100%; box-sizing:border-box; text-align:center; } }
   .cal-day { border:1px solid var(--border); border-radius:12px; padding:1rem; margin-bottom:.75rem; background:var(--midnight); }
   .cal-day-head { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
   .cal-day-head strong { font-family:'Oswald', 'Inter', sans-serif; letter-spacing:.06em; text-transform:uppercase; }
@@ -37,13 +38,16 @@
   <form action="/plan/push" method="post">
     <button type="submit" data-slow-label="Pushing to COROS...">Push plan to COROS</button>
   </form>
+  <form action="/plan/push/check" method="post">
+    <button type="submit" class="btn-secondary">Check COROS push</button>
+  </form>
   <a class="btn btn-secondary" href="/plan">New AI plan</a>
   <a class="btn btn-secondary" href="/plan/import">Import a coach plan</a>
   <form action="/plan/delete" method="post" onsubmit="return confirm('Delete this plan from Tsukiyo? Workouts already pushed stay on your COROS calendar.');">
     <button type="submit" class="btn-danger">Delete plan</button>
   </form>
 </div>
-<p class="muted">Pushing sends every upcoming workout inside COROS's 90-day window, one COROS call per workout, so a full plan can take a minute or two. Keep this page open until the summary appears at the top. Days already on the watch are skipped, so pushing again never duplicates. Rest days need no push; strength days stay here because COROS workouts cover run, cycle, and trail only. Replacing this plan does not remove workouts already pushed to COROS.</p>
+<p class="muted">Check COROS push is a dry run: it sends nothing and only proves Tsukiyo can build the workout payloads. Pushing sends every upcoming workout inside COROS's 90-day window, one COROS call per workout, so a full plan can take a minute or two. Keep this page open until the summary appears at the top. Days already on the watch are skipped, so pushing again never duplicates. Rest days need no push; strength days stay here because COROS workouts cover run, cycle, and trail only. Replacing this plan does not remove workouts already pushed to COROS.</p>
 
 {% for week in weeks_list %}
 <h2>Week {{ week.number }} <span class="muted">({{ week.label }})</span></h2>

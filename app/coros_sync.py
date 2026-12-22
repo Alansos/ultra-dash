@@ -275,22 +275,14 @@ def _plan_day_description(plan_name, day, notes):
     return " ".join(parts)[:1000]
 
 
-def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
-                        today=None):
-    """Push the active plan's upcoming days to the COROS schedule.
+def _prepare_plan_push(user_id, today=None):
+    """Classify and locally build every active-plan day.
 
-    One workout per day through the same library+schedule flow as
-    the builder push, so the duplicate guard holds per day: a day
-    already scheduled is skipped, and re-pushing a plan only sends
-    the days not yet on the watch. Only days inside COROS's window
-    (today through today+90) are pushed; rest days need no push and
-    strength days stay on the Tsukiyo calendar (COROS write tools
-    are run/cycle/trail only). Every skip and failure is reported
-    per day in the returned summary; one bad day never blocks the
-    rest, and a retry pushes only what is still missing.
-
-    Raises CorosNotConnected when there are days to push but no
-    COROS connection, CorosSyncError when there is no plan."""
+    This is the single eligibility/normalization/course-building
+    path shared by the real push and the dry-run check. It reads
+    Tsukiyo's plan/ledger only: no COROS connection, network call,
+    or database write happens here.
+    """
     if today is None:
         today = date.today()
     plan = db.get_training_plan(user_id)
@@ -299,9 +291,10 @@ def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
             "No training plan yet. Generate or import a plan first, "
             "then push it to COROS.")
     days = db.list_plan_days(user_id, plan["id"])
-    summary = {"pushed": [], "already": [], "rest": [],
-               "strength": [], "outside_window": [], "failed": [],
-               "normalized": []}
+    summary = {"pushed": [], "ready": [], "already": [], "rest": [],
+               "strength": [], "past": [], "outside_window": [],
+               "failed": [], "blocked": [], "normalized": [],
+               "adjusted": []}
     pending = []
     window_end = today + timedelta(days=PLAN_PUSH_WINDOW_DAYS)
     for day in days:
@@ -315,16 +308,103 @@ def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
         try:
             day_date = date.fromisoformat(day["date"])
         except (TypeError, ValueError):
-            summary["failed"].append(
-                dict(entry, error="This day has an unreadable date."))
+            blocked = dict(entry, error="This day has an unreadable date.")
+            summary["failed"].append(blocked)
+            summary["blocked"].append(blocked)
             continue
         if day.get("coros_scheduled"):
             summary["already"].append(entry)
             continue
-        if day_date < today or day_date > window_end:
+        if day_date < today:
+            summary["past"].append(entry)
+            continue
+        if day_date > window_end:
             summary["outside_window"].append(entry)
             continue
-        pending.append((day, day_date, entry))
+        try:
+            steps, notes = normalize_plan_steps(day)
+            course = build_course(
+                day.get("name"),
+                _plan_day_description(
+                    plan.get("name") or "your plan", day, notes),
+                day.get("sport"), steps)
+        except WorkoutCourseError as exc:
+            blocked = dict(entry, error=str(exc))
+            summary["failed"].append(blocked)
+            summary["blocked"].append(blocked)
+            continue
+        ready = dict(entry, notes=notes)
+        summary["ready"].append(ready)
+        if notes:
+            summary["normalized"].append(ready)
+            summary["adjusted"].append(ready)
+        pending.append({
+            "day": day, "date": day_date, "entry": entry,
+            "notes": notes, "course": course,
+        })
+    return plan, summary, pending
+
+
+def check_plan_push(user_id, today=None):
+    """Dry-run the active plan's COROS push.
+
+    Returns the shared classification summary. This deliberately
+    does not load a COROS connection, create a client, call the
+    network, or write the push ledger. It proves only that
+    Tsukiyo-side eligibility, normalization, and course payloads
+    are valid; live COROS acceptance, token validity, and watch
+    sync can only be proven by the real push.
+    """
+    _plan, summary, _pending = _prepare_plan_push(
+        user_id, today=today)
+    return summary
+
+
+def plan_push_dry_run_text(summary):
+    """Plain-English dry-run result for the calendar."""
+    ready = summary.get("ready") or []
+    adjusted = summary.get("adjusted") or []
+    blocked = summary.get("blocked") or []
+    parts = [
+        "COROS push check (dry run - nothing was sent): "
+        f"{len(ready)} workout(s) ready to push, "
+        f"{len(summary.get('already') or [])} already pushed, "
+        f"{len(adjusted)} adjusted for COROS, "
+        f"{len(summary.get('past') or [])} past, "
+        f"{len(summary.get('outside_window') or [])} outside the "
+        "90-day window, "
+        f"{len(summary.get('rest') or [])} rest, "
+        f"{len(summary.get('strength') or [])} strength, and "
+        f"{len(blocked)} blocked."
+    ]
+    for item in adjusted:
+        notes = " ".join(item.get("notes") or [])
+        parts.append(
+            f"Adjusted {item['date']} ({item['name']}): {notes}")
+    for item in blocked:
+        parts.append(
+            f"Blocked {item['date']} ({item['name']}): "
+            f"{item['error']}")
+    parts.append(
+        "This check proves Tsukiyo can build valid COROS workout "
+        "payloads only. It does not prove COROS will accept them, "
+        "that your COROS login/token is valid, or that your watch "
+        "will sync.")
+    return " ".join(parts)
+
+
+def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
+                        today=None):
+    """Push the active plan's upcoming days to the COROS schedule.
+
+    Eligibility, normalization, and course building come from
+    _prepare_plan_push, the same path as check_plan_push. Only
+    ready days reach COROS, through the library+schedule flow so
+    the duplicate guard holds per day.
+    """
+    if today is None:
+        today = date.today()
+    _plan, summary, pending = _prepare_plan_push(user_id, today=today)
     if not pending:
         return summary
     connection = db.get_coros_connection(user_id)
@@ -332,8 +412,8 @@ def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
         raise CorosNotConnected(
             "Connect your COROS account first, then push the plan. "
             f"{len(pending)} workout(s) are ready to push.")
-    access_token = _ensure_access_token(connection,
-                                        http_client=http_client)
+    access_token = _ensure_access_token(
+        connection, http_client=http_client)
     if client_factory is None:
         def client_factory(token, _http_client=http_client):
             return CorosMcpClient(token, http_client=_http_client)
@@ -345,17 +425,13 @@ def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
             raise CorosSyncError(
                 f"Could not reach COROS to push the plan: {exc} "
                 "Nothing was pushed; try again.") from exc
-        for day, day_date, entry in pending:
+        for item in pending:
+            day = item["day"]
+            entry = item["entry"]
             try:
-                steps, notes = normalize_plan_steps(day)
-                course = build_course(
-                    day.get("name"),
-                    _plan_day_description(
-                        plan.get("name") or "your plan", day, notes),
-                    day.get("sport"), steps)
                 library_id = day.get("coros_library_workout_id")
                 if not library_id:
-                    created = client.create_single_workout(course)
+                    created = client.create_single_workout(item["course"])
                     library_id = created.get("workout_id")
                     if not library_id:
                         raise CorosSyncError(
@@ -367,19 +443,18 @@ def _push_plan_to_coros(user_id, client_factory=None, http_client=None,
                     db.set_plan_day_coros_library(
                         user_id, day["id"], library_id)
                 scheduled = client.schedule_workout(
-                    library_id, day_date, today=today)
+                    library_id, item["date"], today=today)
             except (CorosMcpError, CorosSyncError,
                     WorkoutCourseError) as exc:
-                summary["failed"].append(dict(entry, error=str(exc)))
+                failed = dict(entry, error=str(exc))
+                summary["failed"].append(failed)
+                summary["blocked"].append(failed)
                 continue
             db.set_plan_day_scheduled(
                 user_id, day["id"],
                 coros_library_workout_id=library_id,
                 coros_scheduled_id=scheduled.get("id_in_plan"))
             summary["pushed"].append(entry)
-            if notes:
-                summary["normalized"].append(
-                    dict(entry, notes=notes))
     finally:
         close = getattr(client, "close", None)
         if callable(close):
@@ -417,8 +492,11 @@ def plan_push_summary_text(summary):
     if outside:
         parts.append(
             f"{len(outside)} day(s) are outside COROS's 90-day "
-            "window (or already past) and will push when they come "
-            "into range - push again closer to those dates.")
+            "window and will push when they come into range - push "
+            "again closer to those dates.")
+    past = summary.get("past") or []
+    if past:
+        parts.append(f"{len(past)} past day(s) were skipped.")
     strength = len(summary.get("strength") or [])
     if strength:
         parts.append(
@@ -435,7 +513,10 @@ def plan_push_summary_text(summary):
             f"{len(failed)} day(s) failed, starting with "
             f"{first['date']} ({first['name']}): {first['error']} "
             "Push again to retry just the missing days.")
-    normalized = summary.get("normalized") or []
+    pushed_keys = {(d.get("date"), d.get("name"))
+                   for d in summary.get("pushed") or []}
+    normalized = [d for d in summary.get("normalized") or []
+                  if (d.get("date"), d.get("name")) in pushed_keys]
     if normalized:
         parts.append(
             f"{len(normalized)} day(s) had step(s) adjusted for "

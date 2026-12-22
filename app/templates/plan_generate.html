@@ -3,14 +3,20 @@
 <style>
   .plan-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; }
   .plan-grid .wide { grid-column:1 / -1; }
-  .plan-grid input, .plan-grid select, .plan-grid textarea { width:100%; box-sizing:border-box; }
+  .plan-grid input, .plan-grid select { width:100%; box-sizing:border-box; }
   .plan-actions { display:flex; gap:.75rem; flex-wrap:wrap; margin-top:1rem; }
-  @media (max-width:760px) { .plan-grid { grid-template-columns:1fr; } }
+  .long-time { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; }
+  .field-note { display:block; margin-top:.3rem; }
+  .optional-box { border:1px solid var(--border); border-radius:12px; padding:1rem; margin-top:1rem; }
+  @media (max-width:760px) {
+    .plan-grid { grid-template-columns:1fr; }
+    .plan-actions > * { flex:1 1 100%; }
+  }
 </style>
 
 <h1>AI training plan</h1>
-{% if plan_message %}<p class="muted">{{ plan_message }}</p>{% endif %}
-<p class="muted">The AI builds a plan from your summarized training numbers - threshold pace, fitness, recent volume - and your goal race. No GPS or raw activity data leaves Tsukiyo. You review the whole plan on the calendar before anything is saved or pushed.</p>
+{% if plan_message %}<p class="notice" role="status">{{ plan_message }}</p>{% endif %}
+<p class="muted">Tell Tsukiyo the training block you want. Race details are optional. The AI uses summarized training numbers only - no GPS or raw activity data leaves Tsukiyo - and you review the whole plan before anything is saved or pushed.</p>
 {% if has_plan %}
 <p class="warn">You already have a plan. Confirming a new one replaces it here; workouts already pushed stay on your COROS calendar.</p>
 {% endif %}
@@ -18,42 +24,71 @@
 <form action="/plan/generate" method="post">
   <div class="plan-grid">
     <div>
-      <label>Goal race</label>
-      <input type="text" name="goal_race_name" value="{{ values.goal_race_name }}" placeholder="Frozen Gnome 50K">
+      <label for="weeks">Plan length (weeks)</label>
+      <input id="weeks" type="number" name="weeks" value="{{ values.weeks }}" min="4" max="16" step="1" inputmode="numeric" required>
+      <span class="muted field-note">4 to 16 weeks.</span>
     </div>
     <div>
-      <label>Race date</label>
-      <input type="date" name="goal_race_date" value="{{ values.goal_race_date }}">
+      <label for="goal-distance">Goal distance ({{ unit_label }})</label>
+      <input id="goal-distance" type="number" name="goal_distance" value="{{ values.goal_distance }}" min="0" step="any" inputmode="decimal" required>
     </div>
     <div>
-      <label>Race distance ({{ unit_label }})</label>
-      <input type="number" name="goal_distance" value="{{ values.goal_distance }}" min="0" step="any" inputmode="decimal">
+      <label for="days-per-week">Training days per week</label>
+      <input id="days-per-week" type="number" name="days_per_week" value="{{ values.days_per_week }}" min="3" max="7" step="1" inputmode="numeric" required>
     </div>
     <div>
-      <label>Plan start date</label>
-      <input type="date" name="start_date" value="{{ values.start_date }}" min="{{ today }}" max="{{ max_start }}">
-    </div>
-    <div>
-      <label>Weeks (4-16, blank = until race day)</label>
-      <input type="number" name="weeks" value="{{ values.weeks }}" min="4" max="16" step="1" inputmode="numeric">
-    </div>
-    <div>
-      <label>Training days per week</label>
-      <input type="number" name="days_per_week" value="{{ values.days_per_week }}" min="3" max="7" step="1" inputmode="numeric">
-    </div>
-    <div>
-      <label>Minutes per session</label>
-      <input type="number" name="minutes_per_session" value="{{ values.minutes_per_session }}" min="30" max="180" step="5" inputmode="numeric">
-    </div>
-    <div>
-      <label>Experience</label>
-      <select name="experience">
+      <label for="experience">Experience</label>
+      <select id="experience" name="experience" required>
         <option value="first_ultra"{% if values.experience == 'first_ultra' %} selected{% endif %}>Training for my first ultra</option>
         <option value="finished_50k"{% if values.experience == 'finished_50k' %} selected{% endif %}>Finished a 50K</option>
         <option value="finished_100k"{% if values.experience == 'finished_100k' %} selected{% endif %}>Finished 100K or longer</option>
       </select>
     </div>
+    <div>
+      <label for="weekday-minutes">Weekday time available (minutes)</label>
+      <input id="weekday-minutes" type="number" name="weekday_minutes" value="{{ values.weekday_minutes }}" min="20" max="240" step="5" inputmode="numeric" required>
+      <span class="muted field-note">For normal weekday sessions, not the long run.</span>
+    </div>
+    <div>
+      <label>Weekend long-run time available</label>
+      <div class="long-time">
+        <div>
+          <label for="weekend-long-hours">Hours</label>
+          <input id="weekend-long-hours" type="number" name="weekend_long_hours" value="{{ values.weekend_long_hours }}" min="0" max="12" step="1" inputmode="numeric" required>
+        </div>
+        <div>
+          <label for="weekend-long-extra-minutes">Minutes</label>
+          <input id="weekend_long_extra_minutes" type="number" name="weekend_long_extra_minutes" value="{{ values.weekend_long_extra_minutes }}" min="0" max="59" step="5" inputmode="numeric" required>
+        </div>
+      </div>
+      <span class="muted field-note">The long run can be significantly longer than weekday sessions.</span>
+    </div>
+    <div>
+      <label for="start-date">Start date</label>
+      <input id="start-date" type="date" name="start_date" value="{{ values.start_date }}" min="{{ today }}" max="{{ max_start }}" required>
+      <span class="muted field-note">Defaults to next Monday; change it if needed.</span>
+    </div>
   </div>
+
+  <fieldset class="optional-box">
+    <legend>Race details (optional)</legend>
+    <div class="plan-grid">
+      <div>
+        <label for="goal-race-name">Race name</label>
+        <input id="goal-race-name" type="text" name="goal_race_name" value="{{ values.goal_race_name }}" placeholder="Optional">
+      </div>
+      <div>
+        <label for="goal-race-date">Race date</label>
+        <input id="goal-race-date" type="date" name="goal_race_date" value="{{ values.goal_race_date }}">
+      </div>
+      <div>
+        <label for="goal-elevation">Total elevation gain ({{ elevation_unit_label }})</label>
+        <input id="goal-elevation" type="number" name="goal_elevation" value="{{ values.goal_elevation }}" min="0" step="any" inputmode="decimal" placeholder="Optional">
+        <span class="muted field-note">Leave blank if unknown; blank does not mean flat.</span>
+      </div>
+    </div>
+  </fieldset>
+
   <div class="plan-actions">
     <button type="submit">Generate plan</button>
     <a class="btn btn-secondary" href="/calendar">Back to calendar</a>

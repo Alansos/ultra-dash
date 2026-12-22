@@ -41,8 +41,9 @@ from app.garmin_sync import process_ping as garmin_process_ping
 from app.token_crypto import TokenCryptoError
 from app.coros_sync import (CorosNotConnected, CorosSyncError,
                             CorosWorkoutAlreadyPushed,
-                            backfill_all_users, plan_push_summary_text,
-                            push_plan_to_coros,
+                            backfill_all_users, check_plan_push,
+                            plan_push_dry_run_text,
+                            plan_push_summary_text, push_plan_to_coros,
                             push_saved_workout_to_coros,
                             sync_recent_activities, sync_summary_text)
 from app.workout_course import (WorkoutCourseError, build_course,
@@ -837,6 +838,7 @@ def race_plan_page(request: Request, q: str = ""):
         "race_plan": ctx,
         "threshold_pace_display": format_pace(threshold, 1) if threshold else None,
         "unit_label": distance_label(units),
+        "elevation_unit_label": "ft" if units == UNITS_MI else "m",
         "pace_label": pace_label(units),
         "guidance": guidance,
         "taper_pct": taper_pct,
@@ -1277,6 +1279,7 @@ def _plan_page_context(request, user):
         "display_name": display_name_for(user),
         "units": units,
         "unit_label": distance_label(units),
+        "elevation_unit_label": "ft" if units == UNITS_MI else "m",
         "pace_label": pace_label(units),
         "coros_connected": get_coros_connection(user["id"]) is not None,
         "today": today.isoformat(),
@@ -1478,81 +1481,167 @@ def calendar_page(request: Request):
 
 @app.get("/plan")
 def plan_generate_page(request: Request):
-    """AI plan onboarding form, prefilled from the saved race plan."""
+    """Simpler AI plan form: training block first, race optional."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     ctx = _plan_page_context(request, user)
-    race_plan = get_race_plan(user["id"]) or {}
-    goal_km = race_plan.get("distance_km")
     ctx["has_plan"] = get_training_plan(user["id"]) is not None
     ctx["values"] = {
-        "goal_race_name": race_plan.get("race_name") or "",
-        "goal_race_date": (race_plan.get("race_date")
-                           or user.get("race_date") or ""),
-        "goal_distance": (round(convert_distance(goal_km, ctx["units"]), 1)
-                          if goal_km else ""),
-        "start_date": _next_monday(date.today()).isoformat(),
-        "weeks": "",
+        "weeks": 8,
+        "goal_distance": "",
         "days_per_week": 5,
-        "minutes_per_session": 60,
+        "weekday_minutes": 60,
+        "weekend_long_hours": 4,
+        "weekend_long_extra_minutes": 0,
         "experience": "first_ultra",
+        "start_date": _next_monday(date.today()).isoformat(),
+        "goal_race_name": "",
+        "goal_race_date": "",
+        "goal_elevation": "",
     }
-    # A failed generation redirects back here; restore exactly what
-    # the user submitted instead of resetting the form to defaults.
     submitted = request.session.pop("plan_form_values", None)
     if isinstance(submitted, dict):
         ctx["values"].update(submitted)
     return templates.TemplateResponse(request, "plan_generate.html", ctx)
 
 
+def _form_int_value(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 @app.post("/plan/generate")
 @limiter.limit("10/hour")
 def plan_generate_route(request: Request,
+                        weeks: str = Form(""),
+                        goal_distance: str = Form(""),
+                        days_per_week: str = Form(""),
+                        weekday_minutes: str = Form(""),
+                        weekend_long_hours: str = Form(""),
+                        weekend_long_extra_minutes: str = Form("0"),
+                        experience: str = Form(""),
+                        start_date: str = Form(""),
                         goal_race_name: str = Form(""),
                         goal_race_date: str = Form(""),
-                        goal_distance: str = Form(""),
-                        start_date: str = Form(""),
-                        weeks: str = Form(""),
-                        days_per_week: str = Form("5"),
-                        minutes_per_session: str = Form("60"),
-                        experience: str = Form("first_ultra")):
-    """Generate an AI plan and show it for review. Nothing is stored
-    until the user confirms on the review page."""
+                        goal_elevation: str = Form("")):
+    """Generate an AI plan and show it for review. Nothing stored
+    until confirm. Required answers are explicit; race details are
+    optional and never filled secretly from a stored race plan."""
     user = current_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     units = units_for(user)
-    distance_value = _parse_float(goal_distance)
-    goal_km = None
-    if distance_value is not None and distance_value > 0:
-        goal_km = (distance_value * MI_TO_KM if units == UNITS_MI
-                   else distance_value)
-    form = {
-        "goal_race_name": goal_race_name.strip() or None,
-        "goal_race_date": goal_race_date.strip() or None,
-        "goal_distance_km": goal_km,
-        "start_date": start_date.strip() or None,
-        "weeks": weeks.strip() or None,
-        "days_per_week": days_per_week,
-        "minutes_per_session": minutes_per_session,
-        "experience": experience if experience in EXPERIENCE_LEVELS
-        else "first_ultra",
-    }
-    race_plan = get_race_plan(user["id"])
-    inputs = build_plan_inputs(
-        user, get_activities_for_user(user["id"]), race_plan,
-        get_fitness_assessment(user["id"]), form)
     submitted_values = {
+        "weeks": weeks, "goal_distance": goal_distance,
+        "days_per_week": days_per_week,
+        "weekday_minutes": weekday_minutes,
+        "weekend_long_hours": weekend_long_hours,
+        "weekend_long_extra_minutes": weekend_long_extra_minutes,
+        "experience": experience, "start_date": start_date,
         "goal_race_name": goal_race_name,
         "goal_race_date": goal_race_date,
-        "goal_distance": goal_distance,
-        "start_date": start_date,
-        "weeks": weeks,
-        "days_per_week": days_per_week,
-        "minutes_per_session": minutes_per_session,
-        "experience": experience,
+        "goal_elevation": goal_elevation,
     }
+    errors = []
+    weeks_value = _form_int_value(weeks)
+    if weeks_value is None or not 4 <= weeks_value <= 16:
+        errors.append("Plan length must be 4 to 16 weeks.")
+    distance_value = _parse_float(goal_distance)
+    if distance_value is None or distance_value <= 0:
+        errors.append("Goal distance is required.")
+        goal_km = None
+    else:
+        goal_km = (distance_value * MI_TO_KM if units == UNITS_MI
+                   else distance_value)
+        if goal_km > 500:
+            errors.append("Goal distance looks too large; check it.")
+    days_value = _form_int_value(days_per_week)
+    if days_value is None or not 3 <= days_value <= 7:
+        errors.append("Training days per week must be 3 to 7.")
+    weekday_value = _form_int_value(weekday_minutes)
+    if weekday_value is None or not 20 <= weekday_value <= 240:
+        errors.append(
+            "Weekday time available must be 20 to 240 minutes.")
+    long_hours = _form_int_value(weekend_long_hours)
+    long_extra = _form_int_value(weekend_long_extra_minutes)
+    weekend_value = None
+    if long_hours is None or long_extra is None \
+            or not 0 <= long_hours <= 12 \
+            or not 0 <= long_extra <= 59:
+        errors.append(
+            "Weekend long-run time must be entered as hours and "
+            "minutes (minutes from 0 to 59).")
+    else:
+        weekend_value = long_hours * 60 + long_extra
+        if not 45 <= weekend_value <= 720:
+            errors.append(
+                "Weekend long-run time must total 45 minutes to "
+                "12 hours.")
+        elif weekday_value is not None \
+                and weekend_value < weekday_value:
+            errors.append(
+                "Weekend long-run time should be at least your "
+                "weekday time, because long runs are longer.")
+    if experience not in EXPERIENCE_LEVELS:
+        errors.append("Choose your experience level.")
+    today = date.today()
+    start_text = start_date.strip()
+    if not start_text:
+        start_value = _next_monday(today)
+        submitted_values["start_date"] = start_value.isoformat()
+    else:
+        try:
+            start_value = date.fromisoformat(start_text)
+        except ValueError:
+            start_value = None
+            errors.append("Start date must be a valid date.")
+        else:
+            if start_value < today or \
+                    (start_value - today).days > 14:
+                errors.append(
+                    "Start date must be today through 14 days from "
+                    "today.")
+    race_date_text = goal_race_date.strip()
+    if race_date_text:
+        try:
+            date.fromisoformat(race_date_text)
+        except ValueError:
+            errors.append("Race date must be a valid date, or blank.")
+    elevation_value = None
+    if goal_elevation.strip():
+        elevation_number = _parse_float(goal_elevation)
+        if elevation_number is None or elevation_number < 0:
+            errors.append(
+                "Race elevation gain must be zero or more, or blank.")
+        else:
+            elevation_value = (
+                elevation_number / 3.28084 if units == UNITS_MI
+                else elevation_number)
+            if elevation_value > 20000:
+                errors.append(
+                    "Race elevation gain looks too large; check it.")
+    if errors:
+        request.session["plan_form_values"] = submitted_values
+        request.session["plan_message"] = " ".join(errors)
+        return RedirectResponse("/plan", status_code=303)
+    form = {
+        "weeks": weeks_value,
+        "goal_distance_km": goal_km,
+        "days_per_week": days_value,
+        "weekday_minutes": weekday_value,
+        "weekend_long_minutes": weekend_value,
+        "experience": experience,
+        "start_date": start_value.isoformat(),
+        "goal_race_name": goal_race_name.strip() or None,
+        "goal_race_date": race_date_text or None,
+        "goal_elevation_m": elevation_value,
+    }
+    inputs = build_plan_inputs(
+        user, get_activities_for_user(user["id"]), None,
+        get_fitness_assessment(user["id"]), form)
     try:
         plan = request_ai_plan(inputs)
     except AIPlanNotConfigured:
@@ -1577,10 +1666,10 @@ def plan_generate_route(request: Request,
     return _plan_review_response(
         request, user, plan, "ai",
         "Generated by the AI from your training numbers.",
+        import_notes=inputs.get("race_timing_note") or "",
         goal_race_name=inputs.get("goal_race") or "",
         goal_race_date=inputs.get("goal_race_date") or "",
-        goal_distance_km=goal_km if goal_km is not None else
-        ((race_plan or {}).get("distance_km") or ""))
+        goal_distance_km=goal_km)
 
 
 @app.get("/plan/import")
@@ -1745,6 +1834,25 @@ async def plan_confirm_route(request: Request):
     request.session["plan_message"] = (
         f"Saved '{plan['name']}'. Push it to COROS when ready - "
         "every upcoming workout lands on your watch.")
+    return RedirectResponse("/calendar", status_code=303)
+
+
+@app.post("/plan/push/check")
+def plan_push_check_route(request: Request):
+    """Dry-run COROS push eligibility for the current user's plan.
+
+    Login-required and owner-scoped through check_plan_push(user id).
+    It makes no COROS/network call and writes no push ledger rows.
+    """
+    user = current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    try:
+        summary = check_plan_push(user["id"])
+    except CorosSyncError as exc:
+        request.session["plan_message"] = str(exc)
+    else:
+        request.session["plan_message"] = plan_push_dry_run_text(summary)
     return RedirectResponse("/calendar", status_code=303)
 
 
@@ -2226,6 +2334,7 @@ def activity_detail(request: Request, activity_id: int):
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
+        "elevation_unit_label": "ft" if units == UNITS_MI else "m",
         "pace_label": pace_label(units),
         "activity": a,
         "has_gps": bool(points),
@@ -2463,6 +2572,7 @@ def activities(request: Request):
         "user": user,
         "units": units,
         "unit_label": distance_label(units),
+        "elevation_unit_label": "ft" if units == UNITS_MI else "m",
         "pace_label": pace_label(units),
         "activities": visible,
         "show_all": show_all,
@@ -2577,6 +2687,7 @@ def public_profile(request: Request, username: str):
         "member_since": (user.get("created_at") or "")[:10],
         "units": units,
         "unit_label": distance_label(units),
+        "elevation_unit_label": "ft" if units == UNITS_MI else "m",
         "pace_label": pace_label(units),
         "stats": dashboard_stats(acts, units=units),
         "run_count": len(acts),
