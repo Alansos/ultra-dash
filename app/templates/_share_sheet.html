@@ -1,35 +1,60 @@
 {# The in-page share sheet: opened by the Share button on every
-   device, every time - never skipped for the native sheet. Save
-   shares the PNG as a file when the browser can share files
-   (on iOS that opens the native sheet with "Save Image" one tap
-   away, straight to Photos, instead of the download link's
-   file-preview screen) and falls back to the plain download link
-   otherwise; the rest are buttons the script below wires up.
+   device, every time - never skipped for the native sheet.
+   Save shares a PNG File that was prepared (fetched and built)
+   when the sheet opened or the format/style last changed, so
+   the Save tap itself calls navigator.share synchronously -
+   no fetch inside the tap, which keeps the tap's user
+   activation intact on iOS. On iOS that opens the native sheet
+   with "Save Image" one tap away, straight to Photos. iOS
+   never falls back to the download link: a download there
+   lands on a generic PNG file-preview screen instead of
+   Photos, so a failed or unsupported iOS save keeps this
+   sheet open with a long-press recovery path instead. Desktop
+   and other non-iOS browsers keep the plain download fallback.
    Instagram Stories and Snapchat cannot receive an image from
    the web directly, so those two copy the image and tell the
    runner to paste it in the app. More options opens the system
-   share sheet (Web Share API) for anything else; it is hidden
-   by JS when the browser has no Web Share at all, and a failed
-   system share just shows a status message - the sheet itself
-   never breaks. The format picker at the top lists every card
-   format (Route, Stats, Minimal, Fade, Fuel, Story) with a large
-   thumbnail preview of the rendered card for that format, so the
-   runner can see each card before picking it: picking one
-   retargets every action in the sheet - Save, Copy Link, Copy to
-   Clipboard, Instagram Stories, Snapchat, More options - at
-   that format's PNG, so the shared file always matches the
-   format the runner picked. #}
+   share sheet (Web Share API) with the same prepared file; it
+   is hidden by JS when the browser has no Web Share at all,
+   and a failed system share just shows a status message - the
+   sheet itself never breaks. The format picker at the top
+   lists every card format (Route, Stats, Minimal, Fade, Fuel,
+   Story) with a thumbnail preview of the rendered card for
+   that format (skeleton placeholder while it loads), and the
+   Dark / Transparent toggle under it picks the card style in
+   the open, so a transparent card is never saved silently.
+   Fade and Fuel are disabled with a plain reason when the run
+   has no fade data / no fuel logged. Picking a format or a
+   style retargets every action in the sheet - Save, Copy
+   Link, Copy to Clipboard, Instagram Stories, Snapchat, More
+   options - and prepares a fresh file, so the shared file
+   always matches what the runner picked. #}
+{% set current_style = style | default('dark') %}
+{% set current_template = template | default('route') %}
 <style>
 .share-format-picker { margin-bottom: 8px; }
 .share-format-label { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--silver); margin-bottom: 8px; }
 .share-format-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .share-format { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; text-align: left; font-size: 1rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .share-format:hover { background: var(--elevated); color: var(--moonlight); }
-.share-format-thumb { width: 100%; height: 160px; object-fit: contain; background: var(--elevated); border-radius: 6px; display: block; }
+.share-format:disabled { opacity: .55; cursor: not-allowed; }
+.share-format:disabled:hover { background: transparent; }
+.share-format-thumb-wrap { display: block; width: 100%; height: 160px; border-radius: 6px; overflow: hidden; background: linear-gradient(100deg, var(--elevated) 40%, var(--border) 50%, var(--elevated) 60%); background-size: 200% 100%; animation: share-thumb-skeleton 1.2s ease-in-out infinite; }
+.share-format-thumb-wrap.loaded { animation: none; background: var(--elevated); }
+@keyframes share-thumb-skeleton { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+.share-format-thumb { width: 100%; height: 160px; object-fit: contain; background: var(--elevated); border-radius: 6px; display: block; opacity: 0; transition: opacity .25s ease; }
+.share-format-thumb.loaded { opacity: 1; }
 .share-format-name { font-weight: 600; }
 .share-format-sub { font-size: .78rem; color: var(--silver); }
 .share-format.selected { border-color: var(--hero); background: var(--elevated); }
 .share-format.selected .share-format-name { color: var(--hero); }
+.share-style-toggle { margin: 4px 0 8px; }
+.share-style-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.share-style-option { padding: .55rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--moonlight); cursor: pointer; font-size: .95rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.share-style-option:hover { background: var(--elevated); color: var(--moonlight); }
+.share-style-option.selected { border-color: var(--hero); background: var(--elevated); color: var(--hero); font-weight: 600; }
+.share-option.share-busy { opacity: .55; }
+#share-recovery { margin: .5rem 0 0; }
 </style>
 <div id="share-backdrop" class="share-backdrop" hidden></div>
 <section id="share-sheet" class="share-sheet" role="dialog" aria-modal="true" aria-label="Share options" hidden>
@@ -38,25 +63,33 @@
     <strong>Share</strong>
     <button type="button" id="share-close" class="share-close" aria-label="Close share options">&times;</button>
   </div>
-  <div id="share-format-picker" class="share-format-picker" data-activity-id="{{ activity.id }}" data-style="{{ style | default('dark') }}" data-current-template="{{ template | default('route') }}">
+  <div id="share-format-picker" class="share-format-picker" data-activity-id="{{ activity.id }}" data-style="{{ current_style }}" data-current-template="{{ current_template }}">
     <div class="share-format-label">Format</div>
     <div class="share-format-grid">
-      <button type="button" class="share-format{% if (template | default('route')) == 'route' %} selected{% endif %}" data-template="route" aria-pressed="{% if (template | default('route')) == 'route' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=route&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Route</span><span class="share-format-sub">GPS trace</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'stats' %} selected{% endif %}" data-template="stats" aria-pressed="{% if (template | default('route')) == 'stats' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=stats&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Stats</span><span class="share-format-sub">Big numbers</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'minimal' %} selected{% endif %}" data-template="minimal" aria-pressed="{% if (template | default('route')) == 'minimal' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=minimal&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Minimal</span><span class="share-format-sub">Route + stats</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'fade' %} selected{% endif %}" data-template="fade" aria-pressed="{% if (template | default('route')) == 'fade' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fade&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Fade</span><span class="share-format-sub">Fade by quarter</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'fuel' %} selected{% endif %}" data-template="fuel" aria-pressed="{% if (template | default('route')) == 'fuel' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fuel&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Fuel</span><span class="share-format-sub">Fuel vs target</span></button>
-      <button type="button" class="share-format{% if (template | default('route')) == 'story' %} selected{% endif %}" data-template="story" aria-pressed="{% if (template | default('route')) == 'story' %}true{% else %}false{% endif %}"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=story&amp;style={{ style | default('dark') }}" loading="lazy" alt=""><span class="share-format-name">Story</span><span class="share-format-sub">9:16 for Stories</span></button>
+      <button type="button" class="share-format{% if current_template == 'route' %} selected{% endif %}" data-template="route" aria-pressed="{% if current_template == 'route' %}true{% else %}false{% endif %}"><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=route&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Route</span><span class="share-format-sub">GPS trace</span></button>
+      <button type="button" class="share-format{% if current_template == 'stats' %} selected{% endif %}" data-template="stats" aria-pressed="{% if current_template == 'stats' %}true{% else %}false{% endif %}"><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=stats&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Stats</span><span class="share-format-sub">Big numbers</span></button>
+      <button type="button" class="share-format{% if current_template == 'minimal' %} selected{% endif %}" data-template="minimal" aria-pressed="{% if current_template == 'minimal' %}true{% else %}false{% endif %}"><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=minimal&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Minimal</span><span class="share-format-sub">Route + stats</span></button>
+      <button type="button" class="share-format{% if current_template == 'fade' %} selected{% endif %}" data-template="fade" aria-pressed="{% if current_template == 'fade' %}true{% else %}false{% endif %}"{% if not share_has_fade %} disabled aria-disabled="true"{% endif %}><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fade&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Fade</span><span class="share-format-sub">{% if share_has_fade %}Fade by quarter{% else %}No fade data{% endif %}</span></button>
+      <button type="button" class="share-format{% if current_template == 'fuel' %} selected{% endif %}" data-template="fuel" aria-pressed="{% if current_template == 'fuel' %}true{% else %}false{% endif %}"{% if not share_has_fuel %} disabled aria-disabled="true"{% endif %}><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=fuel&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Fuel</span><span class="share-format-sub">{% if share_has_fuel %}Fuel vs target{% else %}No fuel logged{% endif %}</span></button>
+      <button type="button" class="share-format{% if current_template == 'story' %} selected{% endif %}" data-template="story" aria-pressed="{% if current_template == 'story' %}true{% else %}false{% endif %}"><span class="share-format-thumb-wrap"><img class="share-format-thumb" src="/activities/{{ activity.id }}/share-image.png?template=story&amp;style={{ current_style }}" loading="lazy" alt="" onload="this.classList.add('loaded');this.parentNode.classList.add('loaded')" onerror="this.classList.add('loaded');this.parentNode.classList.add('loaded')"></span><span class="share-format-name">Story</span><span class="share-format-sub">9:16 for Stories</span></button>
+    </div>
+    <div class="share-style-toggle" role="group" aria-label="Card style">
+      <div class="share-format-label">Style</div>
+      <div class="share-style-options">
+        <button type="button" class="share-style-option{% if current_style == 'dark' %} selected{% endif %}" data-style-option="dark" aria-pressed="{% if current_style == 'dark' %}true{% else %}false{% endif %}">Dark</button>
+        <button type="button" class="share-style-option{% if current_style == 'transparent' %} selected{% endif %}" data-style-option="transparent" aria-pressed="{% if current_style == 'transparent' %}true{% else %}false{% endif %}">Transparent</button>
+      </div>
     </div>
   </div>
-  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ template | default('route') }}&amp;style={{ style | default('dark') }}&amp;download=1" download><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label">Save</span><span class="share-option-sub">Download the PNG</span></span></a>
+  <a id="share-save" class="share-option" href="/activities/{{ activity.id }}/share-image.png?template={{ current_template }}&amp;style={{ current_style }}&amp;download=1" download aria-disabled="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16 V4"/><path d="M7 9 L12 4 L17 9"/><path d="M4 12 v7 a2 2 0 0 0 2 2 h12 a2 2 0 0 0 2-2 v-7"/></svg><span class="share-option-text"><span class="share-option-label" id="share-save-label">Save</span><span class="share-option-sub" id="share-save-sub">Download the PNG</span></span></a>
   <button type="button" id="share-copy-link" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11.5 5.5"/><path d="M14 10a5 5 0 0 0-7.07 0L4.1 12.83a5 5 0 0 0 7.07 7.07L12.5 18.5"/></svg><span class="share-option-text"><span class="share-option-label">Copy Link</span><span class="share-option-sub">Copy the link to this image</span></span></button>
   <button type="button" id="share-copy-image" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span class="share-option-text"><span class="share-option-label">Copy to Clipboard</span><span class="share-option-sub">Copy the image itself</span></span></button>
   <button type="button" id="share-instagram" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"/></svg><span class="share-option-text"><span class="share-option-label">Instagram Stories</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
   <button type="button" id="share-snapchat" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="share-option-text"><span class="share-option-label">Snapchat</span><span class="share-option-sub">Copy the image, then paste it in the app</span></span></button>
   <div class="share-divider" aria-hidden="true"></div>
-  <button type="button" id="share-more" class="share-option"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg><span class="share-option-text"><span class="share-option-label">More options</span><span class="share-option-sub">System share sheet</span></span></button>
+  <button type="button" id="share-more" class="share-option" aria-disabled="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg><span class="share-option-text"><span class="share-option-label">More options</span><span class="share-option-sub">System share sheet</span></span></button>
   <p id="share-status" class="ajax-msg muted" role="status"></p>
+  <p id="share-recovery" hidden><a id="share-open-full" href="/activities/{{ activity.id }}/share-image?template={{ current_template }}&amp;style={{ current_style }}">Open full image</a> <span class="muted">then long-press it and tap Save to Photos.</span></p>
 </section>
 <script>
 // Share sheet: the Share button ALWAYS opens the in-page sheet
@@ -65,17 +98,33 @@
 // only reached from the More options row inside the sheet - the
 // old behavior jumped straight to navigator.share on phones,
 // which in the installed PWA fell back to a URL share, and iOS
-// offers no Instagram or Snapchat for a URL share. Save shares
-// the PNG as a file when the browser can share files, else
-// downloads it from the link; Copy Link copies this page's URL,
-// Copy to Clipboard copies the image itself, and Instagram
-// Stories / Snapchat copy the image with a note to paste it in
-// the app - the web cannot hand an image to those apps directly.
-// The format picker at the top retargets every action at the
-// picked format's PNG: pngUrl and fileName are the single source
-// of truth, and setFormat rewrites them both (plus the Save link
-// and the share-image page's card and template picker), so no
-// action can ever use a stale format.
+// offers no Instagram or Snapchat for a URL share.
+//
+// The PNG File is PREPARED ahead of the tap: opening the sheet
+// (and every format/style change) fetches the current card and
+// builds the File, so the Save tap calls navigator.share
+// synchronously with the tap's user activation still intact -
+// no fetch inside the tap. While the file is being prepared
+// Save shows "Preparing image..." and ignores taps. A format
+// or style change invalidates the prepared file, and a stale
+// fetch that finishes late can never become the saved card.
+// Save and More options ignore re-entry while a system share
+// is in progress, so a double tap cannot stack two sheets.
+//
+// On iOS/iPadOS Save NEVER falls back to the download link:
+// that path ends on a generic PNG file-preview screen instead
+// of Photos. If file sharing is unavailable or fails there,
+// the sheet stays open with a long-press recovery (the full
+// card image on the share-image page, or an "Open full image"
+// link from the activity page). Desktop and other non-iOS
+// browsers keep the plain download fallback. Copy Link copies
+// this page's URL, Copy to Clipboard copies the image itself,
+// and Instagram Stories / Snapchat copy the image with a note
+// to paste it in the app - the web cannot hand an image to
+// those apps directly. pngUrl and fileName are the single
+// source of truth; setFormat/setStyle rewrite them both (plus
+// the Save link, the thumbnails, and the share-image page's
+// card and pickers), so no action can use a stale card.
 (function () {
   var btn = document.getElementById('share-btn');
   var sheet = document.getElementById('share-sheet');
@@ -88,11 +137,109 @@
   var shareUrl = btn.getAttribute('data-share-url');
   var picker = document.getElementById('share-format-picker');
   var saveLink = document.getElementById('share-save');
+  var saveLabel = document.getElementById('share-save-label');
+  var saveSub = document.getElementById('share-save-sub');
+  var moreBtn = document.getElementById('share-more');
+  var recoveryEl = document.getElementById('share-recovery');
+  var openFullLink = document.getElementById('share-open-full');
+
+  // iPhone/iPod/iPad, plus iPadOS reporting a desktop Mac UA
+  // (MacIntel platform with touch points).
+  var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel'
+        && navigator.maxTouchPoints > 1);
+  if (isIOS && saveLabel && saveSub) {
+    saveLabel.textContent = 'Save to Photos';
+    saveSub.textContent = 'Opens the Apple sheet - tap Save Image';
+  }
+  var saveSubDefault = saveSub ? saveSub.textContent : '';
+
+  // Prepared-file state. preparedKey/preparingKey pin a File (or
+  // an in-flight fetch) to the exact format+style it was built
+  // for; anything else is stale and must not be saved.
+  var preparedFile = null;
+  var preparedKey = null;
+  var preparingKey = null;
+  var preparedFailed = false;
+  var shareInProgress = false;
+
+  function currentKey() {
+    return pngUrl + '|' + fileName;
+  }
+
+  function currentPreparedFile() {
+    return (preparedFile && preparedKey === currentKey())
+      ? preparedFile : null;
+  }
 
   function setStatus(text, ok) {
     if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.className = 'ajax-msg ' + (ok ? 'good' : 'flag');
+  }
+
+  function refreshSaveState() {
+    var preparing = preparingKey === currentKey();
+    var busy = preparing || shareInProgress;
+    if (saveLink) {
+      saveLink.setAttribute('aria-disabled', busy ? 'true' : 'false');
+      saveLink.classList.toggle('share-busy', busy);
+    }
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-disabled', busy ? 'true' : 'false');
+      moreBtn.classList.toggle('share-busy', busy);
+    }
+    if (saveSub) {
+      saveSub.textContent = preparing
+        ? 'Preparing image...' : saveSubDefault;
+    }
+  }
+
+  // Fetch and build the File for the current format+style now,
+  // ahead of any tap. Safe to call repeatedly: a ready or
+  // in-flight file for the same key is reused, and a fetch
+  // that finishes after the runner changed format/style is
+  // dropped instead of becoming the saved card.
+  function prepareFile() {
+    var key = currentKey();
+    if (currentPreparedFile() || preparingKey === key) {
+      refreshSaveState();
+      return;
+    }
+    preparedFile = null;
+    preparedKey = null;
+    preparedFailed = false;
+    preparingKey = key;
+    refreshSaveState();
+    fetch(pngUrl, { credentials: 'same-origin' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('PNG fetch failed');
+        return res.blob();
+      })
+      .then(function (blob) {
+        if (preparingKey !== key) return; // stale: card changed
+        preparedFile = new File([blob], fileName, { type: 'image/png' });
+        preparedKey = key;
+        preparingKey = null;
+        refreshSaveState();
+      })
+      .catch(function (err) {
+        if (preparingKey !== key) return; // stale: card changed
+        preparingKey = null;
+        preparedFailed = true;
+        refreshSaveState();
+        if (!sheet.hidden) {
+          setStatus('Could not prepare the image - check your '
+            + 'connection, then tap Save to try again.', false);
+        }
+      });
+  }
+
+  function invalidatePrepared() {
+    preparedFile = null;
+    preparedKey = null;
+    preparingKey = null;
+    preparedFailed = false;
   }
 
   function pngUrlFor(template) {
@@ -108,6 +255,12 @@
       name += '-transparent';
     }
     return name + '.png';
+  }
+
+  function viewerUrlFor(template) {
+    return '/activities/' + picker.getAttribute('data-activity-id')
+      + '/share-image?template=' + template
+      + '&style=' + picker.getAttribute('data-style');
   }
 
   // Keep the share-image page in sync when it is the page showing
@@ -153,6 +306,9 @@
     if (saveLink) saveLink.setAttribute('href', pngUrl + '&download=1');
     btn.setAttribute('data-png-url', pngUrl);
     btn.setAttribute('data-file-name', fileName);
+    if (openFullLink) {
+      openFullLink.setAttribute('href', viewerUrlFor(template));
+    }
     var buttons = picker.querySelectorAll('.share-format');
     for (var i = 0; i < buttons.length; i++) {
       var isCurrent = buttons[i].getAttribute('data-template') === template;
@@ -165,15 +321,74 @@
     }
     picker.setAttribute('data-current-template', template);
     syncPagePicker(template);
+    // The prepared file was for the old card: drop it and, if
+    // the sheet is open, prepare the new one right away.
+    invalidatePrepared();
+    refreshSaveState();
+    if (!sheet.hidden) prepareFile();
+  }
+
+  // Dark / Transparent toggle: retargets the thumbnails, the
+  // prepared file, the file name, every sheet action, and the
+  // share-image page's card and style link, so the style the
+  // runner sees selected is the style that gets saved.
+  function setStyle(style) {
+    if (!picker) return;
+    if (style !== 'dark' && style !== 'transparent') return;
+    if (picker.getAttribute('data-style') === style) return;
+    picker.setAttribute('data-style', style);
+    var options = picker.querySelectorAll('[data-style-option]');
+    for (var i = 0; i < options.length; i++) {
+      var isCurrent = options[i].getAttribute('data-style-option') === style;
+      options[i].classList.toggle('selected', isCurrent);
+      options[i].setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+    }
+    var thumbs = picker.querySelectorAll('.share-format');
+    for (var j = 0; j < thumbs.length; j++) {
+      var img = thumbs[j].querySelector('.share-format-thumb');
+      if (!img) continue;
+      img.classList.remove('loaded');
+      if (img.parentNode) img.parentNode.classList.remove('loaded');
+      img.setAttribute(
+        'src', pngUrlFor(thumbs[j].getAttribute('data-template')));
+    }
+    var pagePicker = document.getElementById('share-template-picker');
+    if (pagePicker) pagePicker.setAttribute('data-style', style);
+    var styleToggle = document.getElementById('share-style-toggle');
+    if (styleToggle) {
+      var template = picker.getAttribute('data-current-template');
+      var id = picker.getAttribute('data-activity-id');
+      styleToggle.setAttribute(
+        'href',
+        '/activities/' + id + '/share-image?template=' + template
+          + (style === 'dark' ? '&style=transparent' : ''));
+      styleToggle.textContent = style === 'dark'
+        ? 'Transparent version' : 'Dark version';
+    }
+    setFormat(picker.getAttribute('data-current-template'));
   }
 
   if (picker) {
     var formatButtons = picker.querySelectorAll('.share-format');
     for (var i = 0; i < formatButtons.length; i++) {
       formatButtons[i].addEventListener('click', function () {
+        if (this.disabled) return;
         setFormat(this.getAttribute('data-template'));
       });
     }
+    var styleOptions = picker.querySelectorAll('[data-style-option]');
+    for (var k = 0; k < styleOptions.length; k++) {
+      styleOptions[k].addEventListener('click', function () {
+        setStyle(this.getAttribute('data-style-option'));
+      });
+    }
+    // The page can be opened on a format this run cannot use
+    // (?template=fuel with no fuel logged): the sheet starts on
+    // Route instead of offering to save the empty card.
+    var currentBtn = picker.querySelector(
+      '[data-template="'
+        + picker.getAttribute('data-current-template') + '"]');
+    if (currentBtn && currentBtn.disabled) setFormat('route');
   }
 
   // Body scroll lock while the sheet is open: without it, wheel
@@ -213,6 +428,9 @@
     backdrop.hidden = false;
     sheet.scrollTop = 0;
     lockBodyScroll();
+    // Prepare the file now so the Save tap can share it
+    // synchronously, with no fetch inside the tap.
+    prepareFile();
   }
 
   function closeSheet() {
@@ -225,6 +443,14 @@
     var res = await fetch(pngUrl, { credentials: 'same-origin' });
     if (!res.ok) throw new Error('PNG fetch failed');
     return await res.blob();
+  }
+
+  // Copy actions reuse the prepared file when it matches the
+  // current card; the File is a Blob, so it copies as-is.
+  async function currentImageBlob() {
+    var file = currentPreparedFile();
+    if (file) return file;
+    return await fetchPngBlob();
   }
 
   async function copyImageBlob(blob) {
@@ -252,29 +478,81 @@
     document.body.removeChild(ta);
   }
 
+  // iOS recovery when saving cannot use the system sheet: keep
+  // this sheet open and point at the long-press path, which is
+  // the other way iOS offers Save to Photos for a rendered
+  // image. Never a download - that is the file-preview screen.
+  function showIOSRecovery() {
+    var cardImg = document.getElementById('share-card-img');
+    if (cardImg) {
+      if (recoveryEl) recoveryEl.hidden = true;
+      setStatus('Save did not finish. Try again, or close this '
+        + 'sheet, long-press the full card image, and tap '
+        + 'Save to Photos.', false);
+    } else {
+      if (recoveryEl) recoveryEl.hidden = false;
+      setStatus('Save did not finish. Try again, or open the '
+        + 'full image below and long-press it to save to '
+        + 'Photos.', false);
+    }
+  }
+
+  // Non-iOS fallback: the plain download link, exactly as
+  // before. Only reached off iOS - see showIOSRecovery.
+  function downloadFallback() {
+    var fallback = document.createElement('a');
+    fallback.href = saveLink.getAttribute('href');
+    fallback.setAttribute('download', fileName);
+    document.body.appendChild(fallback);
+    fallback.click();
+    document.body.removeChild(fallback);
+    closeSheet();
+    setStatus('Saving...', true);
+  }
+
+  function beginShare() {
+    shareInProgress = true;
+    refreshSaveState();
+  }
+
+  function endShare() {
+    shareInProgress = false;
+    refreshSaveState();
+  }
+
   // System share, only from the More options row inside the
-  // sheet. Files when the browser can share them, else the URL.
-  // A missing or failed system share never breaks the sheet: the
-  // row stays hidden when Web Share is absent, and a failure
-  // just shows a status message with the sheet still open.
-  var moreBtn = document.getElementById('share-more');
+  // sheet. The prepared file when the browser can share files,
+  // else the URL. A missing or failed system share never
+  // breaks the sheet: the row stays hidden when Web Share is
+  // absent, and a failure just shows a status message with
+  // the sheet still open. No download fallback on any device.
   if (moreBtn) {
     if (!navigator.share) { moreBtn.hidden = true; }
-    moreBtn.addEventListener('click', async function () {
-      try {
-        var blob = await fetchPngBlob();
-        var file = new File([blob], fileName, { type: 'image/png' });
-        if (window.navigator.canShare
-            && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: 'Tsukiyo run' });
-        } else {
-          await navigator.share({ title: 'Tsukiyo run', url: shareUrl });
-        }
-        closeSheet();
-      } catch (err) {
-        if (err && err.name === 'AbortError') return; // user cancelled
-        setStatus('System share is not available here - use the options above.', false);
+    moreBtn.addEventListener('click', function () {
+      if (shareInProgress) return;
+      var file = currentPreparedFile();
+      if (!file && preparingKey === currentKey()) {
+        setStatus('Preparing image...', true);
+        return;
       }
+      beginShare();
+      var sharePromise;
+      if (file && window.navigator.canShare
+          && navigator.canShare({ files: [file] })) {
+        sharePromise = navigator.share(
+          { files: [file], title: 'Tsukiyo run' });
+      } else {
+        sharePromise = navigator.share(
+          { title: 'Tsukiyo run', url: shareUrl });
+      }
+      sharePromise.then(function () {
+        endShare();
+        closeSheet();
+      }, function (err) {
+        endShare();
+        if (err && err.name === 'AbortError') return; // cancelled
+        setStatus('System share is not available here - use the options above.', false);
+      });
     });
   }
 
@@ -287,38 +565,43 @@
     if (e.key === 'Escape' && !sheet.hidden) closeSheet();
   });
 
-  // Save: share the PNG as a file when the browser can share
-  // files - on iOS that opens the native sheet with "Save Image"
-  // one tap away, straight to Photos, instead of the download
-  // link's file-preview screen. When file sharing is not
-  // supported (desktop browsers, older browsers) or the share
-  // fails, fall back to the plain download link: a temporary
-  // anchor pointed at the same href the Save link already
-  // carries (pngUrl + '&download=1'), so Save still downloads
-  // the PNG exactly as before.
-  saveLink.addEventListener('click', async function (e) {
+  // Save: share the PREPARED file, synchronously inside this
+  // tap - no fetch first, so iOS keeps the tap's user
+  // activation and opens the native sheet with "Save Image"
+  // one tap away, straight to Photos. If the file is still
+  // preparing, say so and ignore the tap. On iOS a missing or
+  // failed file share shows the long-press recovery and never
+  // downloads; off iOS it falls back to the download link.
+  saveLink.addEventListener('click', function (e) {
     e.preventDefault();
-    try {
-      var blob = await fetchPngBlob();
-      var file = new File([blob], fileName, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        closeSheet();
-        setStatus('Shared - pick "Save Image" to save it to Photos.', true);
+    if (shareInProgress) return;
+    var file = currentPreparedFile();
+    if (!file) {
+      if (preparingKey === currentKey() || !preparedFailed) {
+        setStatus('Preparing image...', true);
+        prepareFile();
         return;
       }
-    } catch (err) {
-      if (err && err.name === 'AbortError') return; // user cancelled
-      // Any other failure falls through to the download link.
+      if (isIOS) { showIOSRecovery(); return; }
+      downloadFallback();
+      return;
     }
-    var fallback = document.createElement('a');
-    fallback.href = saveLink.getAttribute('href');
-    fallback.setAttribute('download', fileName);
-    document.body.appendChild(fallback);
-    fallback.click();
-    document.body.removeChild(fallback);
-    closeSheet();
-    setStatus('Saving...', true);
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      beginShare();
+      navigator.share({ files: [file] }).then(function () {
+        endShare();
+        closeSheet();
+        setStatus('Shared - pick "Save Image" to save it to Photos.', true);
+      }, function (err) {
+        endShare();
+        if (err && err.name === 'AbortError') return; // cancelled
+        if (isIOS) { showIOSRecovery(); return; }
+        downloadFallback();
+      });
+      return;
+    }
+    if (isIOS) { showIOSRecovery(); return; }
+    downloadFallback();
   });
 
   document.getElementById('share-copy-link').addEventListener('click', async function () {
@@ -332,7 +615,7 @@
 
   document.getElementById('share-copy-image').addEventListener('click', async function () {
     try {
-      await copyImageBlob(await fetchPngBlob());
+      await copyImageBlob(await currentImageBlob());
       setStatus('Image copied.', true);
     } catch (err) {
       if (err && err.message === 'no-clipboard-image') {
@@ -346,7 +629,7 @@
   function copyImageForApp(appName) {
     return async function () {
       try {
-        await copyImageBlob(await fetchPngBlob());
+        await copyImageBlob(await currentImageBlob());
         setStatus('Image copied - open ' + appName + ' and paste it into your story.', true);
       } catch (err) {
         if (err && err.message === 'no-clipboard-image') {
@@ -360,5 +643,7 @@
 
   document.getElementById('share-instagram').addEventListener('click', copyImageForApp('Instagram'));
   document.getElementById('share-snapchat').addEventListener('click', copyImageForApp('Snapchat'));
+
+  refreshSaveState();
 })();
 </script>

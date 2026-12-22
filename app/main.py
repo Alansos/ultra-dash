@@ -373,6 +373,21 @@ def _fuel_rows(activity, user):
     }
 
 
+def _share_format_availability(activity):
+    """Which share-card formats have real data for this run, for
+    the share sheet's format picker. Fade needs both half NGPs
+    (the same condition that makes fade_pct non-None on the
+    card); Fuel needs at least one logged fuel hour (the same
+    rows the fuel card draws). The sheet disables the rest with
+    a plain reason instead of offering an empty card."""
+    return {
+        "share_has_fade": bool(
+            activity.get("ngp_first_half_s_per_km")
+            and activity.get("ngp_second_half_s_per_km")),
+        "share_has_fuel": bool(get_fuel_logs(activity["id"])),
+    }
+
+
 def _fuel_log_fragment(activity, user) -> str:
     """The fuel-log card body, re-rendered after a fuel save."""
     ctx = _fuel_rows(activity, user)
@@ -2344,6 +2359,7 @@ def activity_detail(request: Request, activity_id: int):
         "fuel_all_hit": fuel["fuel_all_hit"],
         "notes_message": request.session.pop("notes_message", None),
         "ai_feedback_message": request.session.pop("ai_feedback_message", None),
+        **_share_format_availability(a),
     })
 
 @app.get("/activities/{activity_id}/share-image.png")
@@ -2418,6 +2434,7 @@ def activity_share_image_page(request: Request, activity_id: int,
         "activity": a,
         "style": "transparent" if style == "transparent" else "dark",
         "template": t,
+        **_share_format_availability(a),
     })
 
 
