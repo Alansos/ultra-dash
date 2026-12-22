@@ -40,6 +40,7 @@ from app.ai_plan import (AIPlanError, AIPlanNotConfigured, MAX_WEEKS,
                          MIN_IMPORT_WEEKS, MODEL, OPENAI_API_URL,
                          STEP_TYPES, call_openai_for_plan,
                          validate_plan)
+from app.workout_course import classify_target_text
 
 # Bounds. A coach plan is a few pages or a few hundred spreadsheet
 # rows; anything past these caps is not a training plan.
@@ -74,8 +75,14 @@ IMPORT_SYSTEM_PROMPT = (
     "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
     "\"steps\": [{\"type\": \"warmup|run|recovery|cooldown|interval|rest\", "
     "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
-    "\"target\": \"pace or effort note or null\", "
+    "\"target\": \"structured intensity target or null\", "
     "\"repeats\": <count or null>}]}]}. "
+    "Step target must be null or a structured intensity COROS can "
+    "enforce, such as 'Zone 2', '120-135 bpm', '8:00/mi', or "
+    "'85-90% LTHR'. Preserve descriptive effort language such as "
+    "easy jog, conversational, tempo, threshold, strides, walk, "
+    "hike, or RPE in the day name, never in target; do not invent "
+    "a zone or pace for it. "
     "Rules: start_date is the date given in the user message, and the "
     "first training week of the source plan starts on that date; map "
     "each source week onto consecutive calendar weeks from there. "
@@ -419,6 +426,57 @@ def _step_type_key(value):
     return key.strip("_")
 
 
+def _normalize_import_descriptive_targets(plan, notes):
+    """Move descriptive effort targets out of step.target.
+
+    Coach wording such as "easy jog" is intent, not a COROS
+    intensity. Preserve it in the day name when it is not already
+    there, set target to null, and report the change for review.
+    Structured targets stay; unknown targets stay for validation
+    to reject rather than being silently weakened."""
+    if not isinstance(plan, dict):
+        return notes
+    days = plan.get("days")
+    if not isinstance(days, list):
+        return notes
+    examples = []
+    count = 0
+    for day in days:
+        if not isinstance(day, dict):
+            continue
+        if day.get("kind") in ("strength", "rest"):
+            continue
+        steps = day.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            target = step.get("target")
+            if classify_target_text(target) != "descriptive":
+                continue
+            wording = target.strip()
+            step["target"] = None
+            count += 1
+            if wording not in examples and len(examples) < 3:
+                examples.append(wording)
+            name = day.get("name")
+            if isinstance(name, str) and name.strip():
+                if wording.lower() not in name.lower():
+                    candidate = f"{name.strip()} - {wording}"
+                    if len(candidate) <= 100:
+                        day["name"] = candidate
+    if not count:
+        return notes
+    step_word = "step" if count == 1 else "steps"
+    shown = ", ".join(f'"{example}"' for example in examples)
+    note = (
+        f"Descriptive effort targets ({shown}; {count} {step_word}) "
+        "were kept as day-name guidance with no COROS intensity "
+        "target invented. Check those days before confirming.")
+    return f"{note} {notes}".strip()[:2000]
+
+
 def _normalize_import_step_types(plan, notes):
     """Map known step-type aliases to schema step types, with a
     visible review note. Import door only: AI-generated plans never
@@ -576,6 +634,7 @@ def translate_plan_text(plan_text, start_date, api_key=None,
         raw_notes = plan.pop("import_notes", "")
         if isinstance(raw_notes, str):
             notes = raw_notes.strip()[:2000]
+    notes = _normalize_import_descriptive_targets(plan, notes)
     notes = _normalize_import_step_types(plan, notes)
     notes = _normalize_import_weeks(plan, notes)
     if validate:

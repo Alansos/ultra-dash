@@ -52,6 +52,7 @@ from app.token_crypto import TokenCryptoError
 from app.fit_parser import parse_fit
 from app.metrics import day_chunks_json, descent_columns, fade_columns, normalized_graded_pace, rtss
 from app.workout_course import (WorkoutCourseError, build_course,
+                                classify_target_text,
                                 parse_schedule_date)
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 
@@ -219,17 +220,32 @@ PLAN_PUSH_WINDOW_DAYS = 90
 def normalize_plan_steps(day):
     """Plan steps made pushable, plus plain notes about any change.
 
+    Descriptive effort targets from AI/coach plans ("easy jog",
+    "conversational pace", "RPE 6") cannot be enforced by COROS.
+    They are removed from the step target, preserved verbatim in
+    the workout description notes, and sent with no invented zone
+    or pace. Structured targets pass through. Unknown targets also
+    pass through so the course builder can reject them explicitly
+    instead of silently changing a maximal/ambiguous instruction.
+
     COROS trail-running workouts cannot use a time target (distance,
     climb, or open-ended only), but AI and coach plans often write
     trail steps as durations. A duration-only trail step becomes
     open-ended on the watch - the athlete laps it when the planned
     time is up - and the change is reported, never silent. Steps
     that already carry a distance are left alone: the course builder
-    prefers distance for trail. Other sports pass through unchanged.
-    Returns (steps, notes)."""
+    prefers distance for trail. Returns (steps, notes)."""
     steps = [dict(step) for step in day.get("steps") or []
              if isinstance(step, dict)]
     notes = []
+    for index, step in enumerate(steps, start=1):
+        target = step.get("target")
+        if classify_target_text(target) == "descriptive":
+            step["target"] = None
+            notes.append(
+                f"Step {index} target {target.strip()!r} is kept "
+                "as descriptive guidance; no COROS intensity "
+                "target was invented for it.")
     if (day.get("sport") or "run") != "trail":
         return steps, notes
     for step in steps:
@@ -422,9 +438,9 @@ def plan_push_summary_text(summary):
     normalized = summary.get("normalized") or []
     if normalized:
         parts.append(
-            f"{len(normalized)} trail day(s) had time-based steps "
-            "made open-ended for COROS; the planned minutes are in "
-            "the workout description on the watch.")
+            f"{len(normalized)} day(s) had step(s) adjusted for "
+            "COROS; the original guidance is preserved in the "
+            "workout description on the watch.")
     if not parts:
         return "Nothing to push: every plan day is already handled."
     return " ".join(parts)

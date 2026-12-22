@@ -30,6 +30,7 @@ import httpx
 from app.metrics import format_pace, pmc
 from app.units import (UNITS_KM, UNITS_MI, convert_distance,
                        distance_label, pace_label, pace_s_per_unit)
+from app.workout_course import classify_target_text
 
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 MODEL = "gpt-5.4-mini"
@@ -71,8 +72,13 @@ SYSTEM_PROMPT = (
     "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
     "\"steps\": [{\"type\": \"warmup|run|recovery|cooldown|interval|rest\", "
     "\"duration_min\": <minutes or null>, \"distance_km\": <km or null>, "
-    "\"target\": \"pace or effort note or null\", "
+    "\"target\": \"structured intensity target or null\", "
     "\"repeats\": <count or null>}]}]}. "
+    "Step target must be null or a structured intensity COROS can "
+    "enforce, such as 'Zone 2', '120-135 bpm', '8:00/mi', or "
+    "'85-90% LTHR'. Put descriptive effort language such as easy, "
+    "conversational, tempo, threshold, strides, walk, or hike in "
+    "the day name, never in target. "
     "One day per date, dates in order, first day on start_date. "
     "Rest days have kind \"rest\" and empty steps. Every other day has "
     "at least one step, and every step has a duration or a distance. "
@@ -469,6 +475,19 @@ def validate_plan(plan, today=None, min_weeks=MIN_WEEKS,
             if target is not None and (not isinstance(target, str)
                                        or len(target) > 120):
                 errors.append(f"{step_label}: target must be short text")
+            elif target is not None:
+                target_kind = classify_target_text(target)
+                import_door = min_weeks < MIN_WEEKS or ramp_as_warning
+                if day.get("kind") in ("strength", "rest"):
+                    target_kind = "structured"
+                if target_kind == "unknown" or (
+                        target_kind == "descriptive"
+                        and not import_door):
+                    errors.append(
+                        f"{step_label}: target must be null or a "
+                        "structured intensity such as 'Zone 2', "
+                        "'120-135 bpm', or '8:00/mi'; put descriptive "
+                        "effort language in the day name")
             repeats = step.get("repeats")
             if repeats is not None and (not _is_int(repeats)
                                         or not 2 <= repeats <= 30):

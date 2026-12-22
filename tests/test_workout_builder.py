@@ -198,7 +198,7 @@ def test_build_course_legacy_targets_and_ai_shape():
     with pytest.raises(WorkoutCourseError, match="cannot be sent"):
         build_course("Bad", None, "run", [
             {"type": "training", "duration_min": 10,
-             "target": "comfortably hard"}])
+             "target": "all-out until collapse"}])
 
 
 def test_build_course_rejects_invalid_workouts():

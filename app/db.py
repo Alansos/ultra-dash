@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   race_date TEXT,
   share_token TEXT,
+  session_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -87,6 +88,7 @@ def init_db():
     _migrate_planned_workouts_builder()
     _migrate_activities_filename_unique_per_user()
     _migrate_users_google_id_unique()
+    _migrate_users_session_version()
 
 
 
@@ -206,6 +208,26 @@ def _migrate_users_google_id():
     cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
     if "google_id" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN google_id TEXT")
+        conn.commit()
+    conn.close()
+
+
+def _migrate_users_session_version():
+    """Add the session_version column to a pre-existing users table.
+
+    Session cookies carry the version they were issued at; bumping
+    the stored version (password reset/change, Google pre-hijack
+    claim) revokes every cookie issued before the bump. Existing
+    rows start at 0, and pre-fix cookies (which carry no version)
+    are treated as version 0, so nobody is logged out by the
+    migration itself - only by a later credential change.
+    Idempotent."""
+    conn = get_connection()
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "session_version" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN session_version "
+            "INTEGER NOT NULL DEFAULT 0")
         conn.commit()
     conn.close()
 

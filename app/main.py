@@ -151,9 +151,38 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 ADMIN_USER_ID = 7
 
 def current_user(request: Request):
-    """Return the logged-in user, or None."""
+    """Return the logged-in user, or None.
+
+    The cookie must carry the user's current session_version.
+    Credential changes (password reset/change, Google pre-hijack
+    claim) bump the stored version, which revokes every cookie
+    issued before the bump. Pre-fix cookies carry no version and
+    count as version 0, so they keep working until the first bump
+    - the migration itself logs nobody out."""
     user_id = request.session.get("user_id")
-    return get_user_by_id(user_id) if user_id else None
+    if not user_id:
+        return None
+    user = get_user_by_id(user_id)
+    if user is None:
+        return None
+    if request.session.get("session_version", 0) != user.get(
+            "session_version", 0):
+        request.session.pop("user_id", None)
+        request.session.pop("session_version", None)
+        return None
+    return user
+
+
+def _start_session(request: Request, user_id):
+    """Stamp the session cookie with user_id + current
+    session_version. Re-reads the row so a version bumped moments
+    earlier in the same request (Google claim, password reset) is
+    the one stamped - the legitimate session survives the bump
+    that kills every older cookie."""
+    user = get_user_by_id(user_id)
+    request.session["user_id"] = user_id
+    request.session["session_version"] = (
+        user.get("session_version", 0) if user else 0)
 
 
 def _is_ajax(request: Request) -> bool:
@@ -3137,6 +3166,9 @@ def save_new_password(request: Request, current_password: str = Form(""), new_pa
         return _login_response(request)
     try:
         change_password(user["id"], current_password, new_password, confirm_password)
+        # change_password bumped session_version, revoking every
+        # other cookie; re-stamp this one so the user stays in.
+        _start_session(request, user["id"])
         message = "Password changed."
     except ValueError as exc:
         message = str(exc)
@@ -3216,7 +3248,7 @@ def register(request: Request, email: str = Form(...), password: str = Form(...)
             {"error": "That email is already registered."}, status_code=400,
         )
     log_event(user["id"], "register")
-    request.session["user_id"] = user["id"]
+    _start_session(request, user["id"])
     try:
         send_verification_email(user["id"], str(request.base_url))
     except EmailError:
@@ -3317,7 +3349,7 @@ def google_callback(request: Request, code: str = "", state: str = "",
             else:
                 set_email_verified(user["id"])
                 set_google_id(user["id"], profile["sub"])
-                request.session["user_id"] = user["id"]
+                _start_session(request, user["id"])
                 return RedirectResponse("/", status_code=303)
         linked = user.get("google_id")
         if linked and linked != profile["sub"]:
@@ -3333,7 +3365,7 @@ def google_callback(request: Request, code: str = "", state: str = "",
             invalidate_password(user["id"])
             set_email_verified(user["id"])
         set_google_id(user["id"], profile["sub"])
-    request.session["user_id"] = user["id"]
+    _start_session(request, user["id"])
     return RedirectResponse("/", status_code=303)
 
 
@@ -3362,7 +3394,7 @@ def login(request: Request, email: str = Form(...), password: str = Form(...)):
             {"error": "Invalid email or password."}, status_code=400,
         )
     log_event(user["id"], "login")
-    request.session["user_id"] = user["id"]
+    _start_session(request, user["id"])
     return RedirectResponse("/", status_code=303)
 
 
@@ -3430,7 +3462,7 @@ def reset_password(request: Request, token: str, new_password: str = Form(""), c
             {"token": token, "valid": valid, "error": str(exc)},
             status_code=400 if valid else 404,
         )
-    request.session["user_id"] = user["id"]
+    _start_session(request, user["id"])
     request.session["dashboard_message"] = "Password reset. You are logged in."
     return RedirectResponse("/", status_code=303)
 
@@ -3447,7 +3479,7 @@ def verify_email(request: Request, token: str):
             "message": "This verification link is invalid or has expired.",
         })
     set_email_verified(user_id)
-    request.session["user_id"] = user_id
+    _start_session(request, user_id)
     return templates.TemplateResponse(request, "verify_result.html", {
         "ok": True,
         "message": "Email verified. Thanks - you are logged in.",

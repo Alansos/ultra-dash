@@ -54,7 +54,7 @@ def create_user(email: str, password: str, race_date: str = None):
         conn.close()
         return None
     row = conn.execute(
-      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, email_verified, created_at FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, username, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, email_verified, session_version, created_at FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     conn.close()
     return dict(row)
@@ -116,14 +116,44 @@ def invalidate_password(user_id: int):
     registration's password - possibly an attacker's, planted before
     the real owner arrived (account pre-hijacking) - must stop
     working. The owner can set a fresh password via Forgot password.
+    Bumps session_version too, so any session cookie the planter
+    already holds dies with the password.
     """
     conn = get_connection()
     conn.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
+        "UPDATE users SET password_hash = ?, "
+        "session_version = session_version + 1 WHERE id = ?",
         (hash_password(secrets.token_urlsafe(32)), user_id),
     )
     conn.commit()
     conn.close()
+
+
+def bump_session_version(user_id: int):
+    """Revoke every session cookie issued so far for this user.
+
+    Cookies carry the session_version they were issued at and
+    current_user() rejects any whose version no longer matches the
+    stored one. Returns the new version (so a caller keeping the
+    current session alive can stamp it), or None if no such user.
+    Password change/reset and the Google claim bump inline in their
+    UPDATEs; this helper is for a future log-out-everywhere."""
+    conn = get_connection()
+    cur = conn.execute(
+        "UPDATE users SET session_version = session_version + 1 "
+        "WHERE id = ?",
+        (user_id,),
+    )
+    conn.commit()
+    if cur.rowcount == 0:
+        conn.close()
+        return None
+    row = conn.execute(
+        "SELECT session_version FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    return row["session_version"]
+
 
 def get_user_by_id(user_id: int):
     """Return the user (id, email, display_name, username, email_opt_in, email_verified, google_id, race_date, share_token, units, created_at, has_photo) or None.
@@ -133,7 +163,7 @@ def get_user_by_id(user_id: int):
     initial otherwise) without dragging a BLOB through each request."""
     conn = get_connection()
     row = conn.execute(
-      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, google_id, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, created_at, (photo IS NOT NULL) AS has_photo FROM users WHERE id = ?", (user_id,)
+      "SELECT id, email, display_name, bio, username, email_opt_in, email_verified, google_id, onboarding_dismissed, race_date, share_token, threshold_pace_s_per_km, ultrasignup_url, ultrasignup_age_group, units, session_version, created_at, (photo IS NOT NULL) AS has_photo FROM users WHERE id = ?", (user_id,)
 
     ).fetchone()
     conn.close()
@@ -502,7 +532,8 @@ def change_password(user_id: int, current_password: str, new_password: str,
         raise ValueError("New passwords do not match.")
     conn = get_connection()
     conn.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
+        "UPDATE users SET password_hash = ?, "
+        "session_version = session_version + 1 WHERE id = ?",
         (hash_password(new_password), user_id),
     )
     conn.commit()
@@ -608,7 +639,8 @@ def reset_password_with_token(token: str, new_password: str,
         raise ValueError("This reset link is invalid or has expired.")
     conn = get_connection()
     conn.execute(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
+        "UPDATE users SET password_hash = ?, "
+        "session_version = session_version + 1 WHERE id = ?",
         (hash_password(new_password), user_id),
     )
     conn.commit()

@@ -261,11 +261,96 @@ _ZONE_RE = re.compile(
     r"\s*zone\s*([1-7])\b", re.I)
 
 
+_DESCRIPTIVE_TARGET_PHRASES = {
+    "aerobic", "aerobic effort", "aerobic pace", "aerobic run",
+    "base building", "base effort", "base pace", "by feel",
+    "comfortable", "comfortable effort", "comfortable pace",
+    "comfortably hard", "controlled hard", "conversational",
+    "conversational effort", "conversational pace",
+    "conversational run", "cruise effort", "cruise intervals",
+    "easy", "easy aerobic", "easy effort", "easy jog",
+    "easy jogging", "easy pace", "easy run", "easy running",
+    "effort based", "endurance effort", "endurance pace",
+    "endurance run", "fartlek", "fast finish", "float",
+    "goal effort", "goal pace", "gym", "gym session", "strength",
+    "strength session", "core", "lifting", "weights",
+    "cross training", "half marathon effort",
+    "half marathon pace", "hard but controlled", "hike", "hiking",
+    "hike the climbs", "incline walk", "incline walking", "jog",
+    "jogging", "long run effort", "long run pace",
+    "marathon effort", "marathon pace", "moderate",
+    "moderate effort", "moderate pace", "moderately hard",
+    "negative split", "no watch", "perceived effort",
+    "power hike", "power hiking", "progression",
+    "progression run", "race effort", "race pace", "recovery",
+    "recovery effort", "recovery jog", "recovery pace",
+    "recovery run", "recovery shuffle", "relaxed",
+    "relaxed effort", "relaxed pace", "relaxed run",
+    "relaxed strides", "run walk", "shakeout", "shakeout jog",
+    "shakeout run", "shuffle", "steady", "steady effort",
+    "steady pace", "steady run", "stride", "strides",
+    "strong", "strong finish", "tempo", "tempo effort",
+    "tempo pace", "tempo run", "threshold", "threshold effort",
+    "threshold pace", "threshold run", "very easy",
+    "very easy jog", "very easy pace", "very easy run",
+    "walk", "walking", "walk breaks", "walk the hills",
+    "walk the climbs", "5k effort", "5k pace", "10k effort",
+    "10k pace",
+}
+_RPE_TARGET_RE = re.compile(
+    r"^(?:rpe|effort|perceived effort)\s*"
+    r"\d{1,2}(?:\s+\d{1,2})?$")
+_RPE_TARGET_REVERSE_RE = re.compile(
+    r"^\d{1,2}(?:\s+\d{1,2})?\s*(?:rpe|effort)$")
+
+
+def _normalized_target_phrase(text):
+    phrase = text.strip().lower().replace("-", " ").replace("/", " ")
+    phrase = re.sub(r"[^a-z0-9 ]+", " ", phrase)
+    return " ".join(phrase.split())
+
+
+def classify_target_text(text):
+    """Classify a legacy text target for plan validation and push.
+
+    Returns "none", "structured", "descriptive", or "unknown".
+    Descriptive targets are common coach language ("easy jog",
+    "conversational pace", "RPE 6") that COROS cannot enforce as an
+    intensity. They may be preserved as wording, but Tsukiyo must
+    not invent a zone or pace for them. Unknown text stays unknown:
+    especially maximal or ambiguous instructions are not silently
+    downgraded to no target."""
+    if text is None:
+        return "none"
+    if not isinstance(text, str) or not text.strip():
+        return "unknown"
+    raw = text.strip()
+    low = raw.lower()
+    if low in ("none", "no target", "no intensity target", "open"):
+        return "none"
+    percent = _PERCENT_RANGE_RE.search(raw)
+    if percent and percent.group(3):
+        return "structured"
+    if (_PACE_RE.search(raw) or _HR_RANGE_RE.search(raw)
+            or _POWER_RANGE_RE.search(raw) or _ZONE_RE.search(raw)
+            or _HR_ONE_RE.search(raw) or _POWER_ONE_RE.search(raw)):
+        return "structured"
+    phrase = _normalized_target_phrase(raw)
+    if phrase in _DESCRIPTIVE_TARGET_PHRASES:
+        return "descriptive"
+    if (_RPE_TARGET_RE.match(phrase)
+            or _RPE_TARGET_REVERSE_RE.match(phrase)):
+        return "descriptive"
+    return "unknown"
+
+
 def _intensity_from_target_text(text, label):
     """Parse the small set of legacy text targets we can map safely.
 
-    Anything else is an error rather than a silently dropped target:
-    the athlete would otherwise get a different workout than the one
+    Known descriptive effort language maps to no COROS intensity;
+    plan push preserves that wording in the description. Unknown
+    text is an error rather than a silently dropped target: the
+    athlete would otherwise get a different workout than the one
     shown in Tsukiyo."""
     if text is None:
         return None
@@ -274,6 +359,8 @@ def _intensity_from_target_text(text, label):
     raw = text.strip()
     low = raw.lower()
     if low in ("none", "no target", "no intensity target", "open"):
+        return None
+    if classify_target_text(raw) == "descriptive":
         return None
     match = _PACE_RE.search(raw)
     if match:
@@ -339,7 +426,8 @@ def _intensity_from_target_text(text, label):
                 "value_end": value}
     raise WorkoutCourseError(
         f"{label} target {raw!r} cannot be sent to COROS as written. "
-        "Use a zone, an HR/pace/power range, or no intensity target.")
+        "Use a zone, an HR/pace/power range, a common descriptive "
+        "effort such as 'easy jog', or no intensity target.")
 
 
 def _intensity_fields(step, sport_type, label):
